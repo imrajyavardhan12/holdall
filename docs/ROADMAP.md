@@ -1,0 +1,58 @@
+# Roadmap
+
+Each milestone ships something usable on its own.
+
+## v0.1 — Core loop ✅ in progress
+
+- [x] Menu-bar app (no Dock icon), launch at login
+- [x] Shake-to-open during any content drag, three sensitivities; optional modifier-key trigger
+- [x] Floating, non-activating shelf on every Space and over full-screen apps
+- [x] Drop files, file promises, images, text, web links; non-file content saved as real files
+- [x] Drag items back out; shelf closes after a move, stays after a copy
+- [x] Recent-shelf archive with bookmark-based restore that follows moved files
+- [x] Liquid Glass shelf (macOS 26+), Glass/Clear styles, blurred fallback on macOS 14–15
+- [x] Content previews: Quick Look thumbnails for files and images; page title and preview image for links
+- [x] Browser drags: inline image bytes preferred over file promises; promise timeout with fallback
+- [x] Item pile: newest in front, older items fanned at alternating angles, photo-card previews, drop-in spring
+- [x] Drop feedback: animated accent ring with glow, pile lift, "Drop to Add" caption, flash on drop
+- [x] Count badge, hover-only close button, fade in/out, dimmed pile while dragging out; Reduce Motion respected
+- [ ] Manual QA pass on real drags (Finder ✅, Safari ✅, Brave ✅, Photos, Mail)
+- [ ] Verify quarantine attributes on materialized files never trigger Gatekeeper prompts when opened
+- [ ] App icon
+
+## v0.2 — Shelf ergonomics
+
+- Detail view: grid/list of items, Quick Look, rename, remove single items, reveal in Finder
+- Pin, rename and color shelves; recent and pinned shelves in the menu
+- Dock shelves to the left/right screen edge, with snapping and fling-to-dock
+- Global keyboard shortcuts (new shelf, new shelf from clipboard, reopen last, close all)
+- Default shelf location; ignored-apps list for the shake gesture
+- Drop target over the MacBook notch
+- Clean up materialized item files that no shelf or archive references any more
+- Settings window (replacing the menu-based settings)
+
+## v0.3 — More ways in
+
+- `holdall://` URL scheme, Services menu item, App Intents for Shortcuts
+- Share extension
+- Folder monitoring with rules (name, extension, kind, size)
+- Screenshot shelf: new screenshots appear on a shelf automatically
+
+## v0.4 — Actions
+
+- Command palette over shelf items
+- Image: resize, convert, compress, stitch, to PDF, strip metadata, extract text (OCR)
+- PDF: merge, password-protect
+- Files: zip, batch rename, copy/move to a saved folder, trash, copy path/text
+- User scripts (sandbox-approved script folder), saved presets and chained actions
+
+## v0.5 — Sharing
+
+- Upload and copy link: S3 / S3-compatible first, then Dropbox, Google Drive, OneDrive, Imgur
+- Upload history with revoke; credentials in the Keychain
+
+## v1.0 — Release
+
+- Signed with Developer ID, notarized DMG, Sparkle auto-updates, Homebrew cask
+- Onboarding, localization, accessibility audit
+- On-device shelf naming with Apple Intelligence (macOS 26+, metadata only, opt-in)

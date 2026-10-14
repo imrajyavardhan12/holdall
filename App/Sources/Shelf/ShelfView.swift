@@ -1,0 +1,443 @@
+import AppKit
+import ShelfCore
+
+@MainActor
+protocol ShelfViewDelegate: AnyObject {
+    /// Returns whether the drop was accepted.
+    func shelfView(_ view: ShelfView, acceptDropFrom pasteboard: NSPasteboard) -> Bool
+    func shelfView(_ view: ShelfView, didEndDraggingItemsWith operation: NSDragOperation)
+    func shelfViewDidRequestClose(_ view: ShelfView)
+}
+
+/// Content of a shelf: the item pile and caption, a drop target, and a drag source.
+///
+/// Dragging from the pile drags the items out. Dragging anywhere else moves the window.
+final class ShelfView: NSView {
+    weak var delegate: ShelfViewDelegate?
+
+    private(set) var items: [ShelfItem] = []
+    /// Content previews keyed by item; items without one show their file icon.
+    private var thumbnails: [UUID: NSImage] = [:]
+
+    var appearanceStyle: ShelfAppearance {
+        didSet { backdrop.style = appearanceStyle }
+    }
+
+    /// Whether dropped content is still arriving (file promises, link previews); shows a spinner.
+    var isReceiving = false {
+        didSet { if isReceiving != oldValue { renderChrome() } }
+    }
+
+    private let backdrop: ShelfBackdrop
+    private let content = NSView()
+    private let pileView = ItemPileView()
+    private let emptyStateView = NSImageView()
+    private let captionField = NSTextField(labelWithString: "")
+    private let badge = CountBadge()
+    private let closeButton = NSButton()
+    private let spinner = NSProgressIndicator()
+    private let dropHighlight: DropHighlightView
+
+    private var mouseDownEvent: NSEvent?
+    private var dragHasStarted = false
+    private var isHovered = false {
+        didSet { if isHovered != oldValue { updateCloseButtonVisibility() } }
+    }
+    private var isDropTargeted = false {
+        didSet {
+            guard isDropTargeted != oldValue else { return }
+            dropHighlight.setActive(isDropTargeted)
+            backdrop.isHighlighted = isDropTargeted
+            pileView.isLifted = isDropTargeted
+            renderChrome()
+        }
+    }
+
+    /// Pointer travel, in points, before a press becomes a drag.
+    private static let dragThreshold: CGFloat = 4
+    static let cornerRadius: CGFloat = 24
+    private static let pileSide: CGFloat = 96
+
+    /// Side length, in points, of the preview area; thumbnails are requested at this size.
+    static var previewSide: CGFloat { pileSide }
+
+    init(frame frameRect: NSRect, appearance: ShelfAppearance) {
+        appearanceStyle = appearance
+        backdrop = ShelfBackdrop.make(cornerRadius: Self.cornerRadius)
+        dropHighlight = DropHighlightView(cornerRadius: Self.cornerRadius)
+        super.init(frame: frameRect)
+        configureSubviews()
+        backdrop.style = appearance
+        updateBackdropForAppearance()
+        registerForDraggedTypes(DroppedContent.acceptedTypes)
+        renderItems(animated: false)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    /// Whether the backdrop draws its own edge and shadow (Liquid Glass); the window then shouldn't.
+    var backdropDrawsOwnShadow: Bool { backdrop.drawsOwnShadow }
+
+    func setItems(_ items: [ShelfItem]) {
+        self.items = items
+        let ids = Set(items.map(\.id))
+        thumbnails = thumbnails.filter { ids.contains($0.key) }
+        renderItems(animated: true)
+    }
+
+    func setThumbnail(_ image: NSImage, for itemID: UUID) {
+        guard items.contains(where: { $0.id == itemID }) else { return }
+        thumbnails[itemID] = image
+        renderItems(animated: false)
+    }
+
+    #if DEBUG
+        /// Layers to draw for a snapshot, with their origins in this view. The glass backdrop is
+        /// composited by the window server and is skipped.
+        var debugSnapshotLayers: [(layer: CALayer, origin: CGPoint)] {
+            [content, dropHighlight].compactMap { view in
+                view.layer.map { ($0, view.convert(view.bounds, to: self).origin) }
+            }
+        }
+
+        var debugPileSummary: String { pileView.debugLayerSummary }
+
+        func debugSetDropHighlight(_ highlighted: Bool) {
+            isDropTargeted = highlighted
+            dropHighlight.layer?.removeAllAnimations()
+            dropHighlight.layer?.opacity = highlighted ? 1 : 0
+        }
+    #endif
+
+    /// Confirms a successful drop with a brief flash of the ring.
+    func confirmDrop() {
+        dropHighlight.flashAndHide()
+    }
+
+    // MARK: Appearance
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateBackdropForAppearance()
+    }
+
+    private func updateBackdropForAppearance() {
+        backdrop.isDark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    }
+
+    // MARK: Layout and rendering
+
+    private func configureSubviews() {
+        wantsLayer = true
+
+        emptyStateView.image = NSImage(systemSymbolName: "tray.and.arrow.down", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 38, weight: .light))
+        emptyStateView.contentTintColor = .secondaryLabelColor
+        emptyStateView.unregisterDraggedTypes()  // The shelf view handles all drops itself.
+
+        captionField.alignment = .center
+        captionField.lineBreakMode = .byTruncatingMiddle
+        captionField.maximumNumberOfLines = 1
+        captionField.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
+        captionField.textColor = .labelColor
+
+        closeButton.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Close Shelf")?
+            .withSymbolConfiguration(.init(pointSize: 15, weight: .regular))
+        closeButton.isBordered = false
+        closeButton.imagePosition = .imageOnly
+        closeButton.contentTintColor = .secondaryLabelColor
+        closeButton.target = self
+        closeButton.action = #selector(closeClicked)
+        closeButton.toolTip = "Close Shelf"
+        closeButton.alphaValue = 0
+
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.isDisplayedWhenStopped = false
+
+        for subview in [pileView, emptyStateView, badge, captionField, closeButton, spinner] {
+            subview.translatesAutoresizingMaskIntoConstraints = false
+            content.addSubview(subview)
+        }
+        for subview in [backdrop.view, dropHighlight] {
+            subview.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(subview)
+        }
+        backdrop.setContent(content)
+
+        NSLayoutConstraint.activate([
+            backdrop.view.leadingAnchor.constraint(equalTo: leadingAnchor),
+            backdrop.view.trailingAnchor.constraint(equalTo: trailingAnchor),
+            backdrop.view.topAnchor.constraint(equalTo: topAnchor),
+            backdrop.view.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            dropHighlight.leadingAnchor.constraint(equalTo: leadingAnchor),
+            dropHighlight.trailingAnchor.constraint(equalTo: trailingAnchor),
+            dropHighlight.topAnchor.constraint(equalTo: topAnchor),
+            dropHighlight.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            pileView.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            pileView.centerYAnchor.constraint(equalTo: content.centerYAnchor, constant: -10),
+            pileView.widthAnchor.constraint(equalToConstant: Self.pileSide),
+            pileView.heightAnchor.constraint(equalToConstant: Self.pileSide),
+
+            emptyStateView.centerXAnchor.constraint(equalTo: pileView.centerXAnchor),
+            emptyStateView.centerYAnchor.constraint(equalTo: pileView.centerYAnchor),
+
+            spinner.centerXAnchor.constraint(equalTo: pileView.centerXAnchor),
+            spinner.centerYAnchor.constraint(equalTo: pileView.centerYAnchor),
+
+            badge.centerXAnchor.constraint(equalTo: pileView.trailingAnchor, constant: -6),
+            badge.centerYAnchor.constraint(equalTo: pileView.topAnchor, constant: 8),
+
+            captionField.topAnchor.constraint(equalTo: pileView.bottomAnchor, constant: 6),
+            captionField.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 14),
+            captionField.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -14),
+
+            closeButton.topAnchor.constraint(equalTo: content.topAnchor, constant: 10),
+            closeButton.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 10),
+        ])
+    }
+
+    private func renderItems(animated: Bool) {
+        // Newest item in front.
+        let entries = items.reversed().map { item in
+            ItemPileView.Entry(
+                id: item.id,
+                image: thumbnails[item.id] ?? NSWorkspace.shared.icon(forFile: item.url.path),
+                isPreview: thumbnails[item.id] != nil
+            )
+        }
+        pileView.setEntries(entries, animated: animated)
+        renderChrome()
+    }
+
+    /// Caption, badge, empty state, and spinner, which depend on items, hover, and drop state.
+    private func renderChrome() {
+        let isEmpty = items.isEmpty
+        emptyStateView.isHidden = !isEmpty || isReceiving
+        badge.count = items.count > 1 ? items.count : nil
+
+        if isDropTargeted {
+            captionField.stringValue = "Drop to Add"
+        } else if isEmpty {
+            captionField.stringValue = isReceiving ? "Receiving…" : "Drop Here"
+        } else {
+            captionField.stringValue = items.count == 1 ? items[0].displayName : "\(items.count) Items"
+        }
+        captionField.textColor = isDropTargeted ? .controlAccentColor : .labelColor
+
+        if isReceiving {
+            spinner.startAnimation(nil)
+        } else {
+            spinner.stopAnimation(nil)
+        }
+        updateCloseButtonVisibility()
+        setAccessibilityLabel(isEmpty ? "Empty shelf" : "Shelf with \(captionField.stringValue)")
+    }
+
+    private func updateCloseButtonVisibility() {
+        // Hidden until the pointer is over the shelf, keeping the resting state clean. An empty shelf
+        // always shows it, since closing is the only thing to do there.
+        let visible = isHovered || items.isEmpty
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.15
+            closeButton.animator().alphaValue = visible ? 1 : 0
+        }
+    }
+
+    // MARK: Hover
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(
+            NSTrackingArea(
+                rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovered = true }
+    override func mouseExited(with event: NSEvent) { isHovered = false }
+
+    // MARK: Mouse handling
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// Routes every click to this view except clicks on the close button, so subviews never
+    /// swallow the press that starts a drag.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard frame.contains(point) else { return nil }
+        let local = convert(point, from: superview)
+        if closeButton.alphaValue > 0, closeButton.convert(closeButton.bounds, to: self).contains(local) {
+            return closeButton
+        }
+        return self
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        mouseDownEvent = event
+        dragHasStarted = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let mouseDownEvent, !dragHasStarted else { return }
+        let start = mouseDownEvent.locationInWindow
+        let current = event.locationInWindow
+        guard hypot(current.x - start.x, current.y - start.y) >= Self.dragThreshold else { return }
+        dragHasStarted = true
+
+        let pressPoint = convert(start, from: nil)
+        if !items.isEmpty, pileFrame.insetBy(dx: -8, dy: -8).contains(pressPoint) {
+            beginDraggingItems(with: mouseDownEvent)
+        } else {
+            window?.performDrag(with: mouseDownEvent)
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        mouseDownEvent = nil
+        dragHasStarted = false
+    }
+
+    @objc private func closeClicked() {
+        delegate?.shelfViewDidRequestClose(self)
+    }
+
+    private var pileFrame: NSRect {
+        pileView.convert(pileView.bounds, to: self)
+    }
+
+    private func beginDraggingItems(with event: NSEvent) {
+        let frontFrame = pileView.convert(pileView.frontItemFrame, to: self)
+        let draggingItems = items.reversed().enumerated().map { index, item in
+            let draggingItem = NSDraggingItem(pasteboardWriter: item.url as NSURL)
+            let image = thumbnails[item.id] ?? NSWorkspace.shared.icon(forFile: item.url.path)
+            let offset = CGFloat(min(index, 4)) * 3
+            draggingItem.setDraggingFrame(frontFrame.offsetBy(dx: offset, dy: -offset), contents: image)
+            return draggingItem
+        }
+        let session = beginDraggingSession(with: draggingItems, event: event, source: self)
+        session.draggingFormation = .pile
+        session.animatesToStartingPositionsOnCancelOrFail = true
+        pileView.isDimmed = true
+    }
+}
+
+// MARK: - Drag source
+
+extension ShelfView: NSDraggingSource {
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext)
+        -> NSDragOperation
+    {
+        // Let the destination decide: Finder moves within a volume and copies across volumes.
+        context == .outsideApplication ? [.copy, .move, .link, .generic, .delete] : [.copy, .generic]
+    }
+
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        mouseDownEvent = nil
+        dragHasStarted = false
+        pileView.isDimmed = false
+        delegate?.shelfView(self, didEndDraggingItemsWith: operation)
+    }
+}
+
+// MARK: - Drop target
+
+extension ShelfView {
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let operation = dropOperation(for: sender)
+        isDropTargeted = operation != []
+        if operation == [] {
+            Log.shelf.notice(
+                "Rejecting drag; source allows \(sender.draggingSourceOperationMask.rawValue, privacy: .public)")
+        }
+        return operation
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        dropOperation(for: sender)
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        isDropTargeted = false
+    }
+
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        isDropTargeted = false
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let accepted = delegate?.shelfView(self, acceptDropFrom: sender.draggingPasteboard) ?? false
+        if accepted {
+            confirmDrop()
+        }
+        isDropTargeted = false
+        return accepted
+    }
+
+    private func dropOperation(for sender: NSDraggingInfo) -> NSDragOperation {
+        // Dropping a shelf's items back onto the same shelf is a no-op.
+        if let source = sender.draggingSource as? ShelfView, source === self {
+            return []
+        }
+        let mask = sender.draggingSourceOperationMask
+        if mask.contains(.copy) { return .copy }
+        if mask.contains(.generic) { return .generic }
+        if mask.contains(.link) { return .link }
+        return []
+    }
+}
+
+/// Small capsule showing how many items a shelf holds.
+private final class CountBadge: NSView {
+    var count: Int? {
+        didSet {
+            label.stringValue = count.map(String.init) ?? ""
+            isHidden = count == nil
+        }
+    }
+
+    private let label = NSTextField(labelWithString: "")
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerCurve = .continuous
+        layer?.shadowColor = NSColor.black.cgColor
+        layer?.shadowOpacity = 0.25
+        layer?.shadowRadius = 2
+        layer?.shadowOffset = CGSize(width: 0, height: -1)
+        label.font = .monospacedDigitSystemFont(ofSize: 11, weight: .bold)
+        label.textColor = .white
+        label.alignment = .center
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 20),
+            widthAnchor.constraint(greaterThanOrEqualTo: heightAnchor),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+        ])
+        isHidden = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override func layout() {
+        super.layout()
+        layer?.cornerRadius = bounds.height / 2
+    }
+
+    override func updateLayer() {
+        layer?.backgroundColor = NSColor.controlAccentColor.cgColor
+    }
+
+    override var wantsUpdateLayer: Bool { true }
+}

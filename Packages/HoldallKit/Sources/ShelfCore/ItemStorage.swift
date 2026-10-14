@@ -1,0 +1,105 @@
+import Foundation
+import UniformTypeIdentifiers
+
+/// Turns dropped content that has no file of its own into real files.
+///
+/// Each materialized item lives alone in its own directory (`<root>/<uuid>/<name>`), so files
+/// keep human-readable names without ever colliding.
+public struct ItemStorage: Sendable {
+    public let rootDirectory: URL
+
+    public init(rootDirectory: URL) {
+        self.rootDirectory = rootDirectory
+    }
+
+    /// Storage under the app's Application Support directory (the sandbox container when sandboxed).
+    public static func applicationDefault(fileManager: FileManager = .default) throws -> ItemStorage {
+        let support = try fileManager.url(
+            for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true
+        )
+        return ItemStorage(rootDirectory: support.appendingPathComponent("Items", isDirectory: true))
+    }
+
+    /// Creates an empty directory to receive one item, such as a file promise.
+    public func makeItemDirectory() throws -> URL {
+        let directory = rootDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
+    }
+
+    public func writeText(_ text: String) throws -> URL {
+        let name = Self.fileName(fromText: text) + ".txt"
+        return try write(Data(text.utf8), named: name)
+    }
+
+    /// Writes image bytes, named after `suggestedName` when the source offered one.
+    public func writeImage(_ data: Data, type: UTType, suggestedName: String? = nil) throws -> URL {
+        try write(data, named: Self.imageFileName(suggestedName: suggestedName, type: type))
+    }
+
+    /// Writes a `.webloc` file, which Finder and browsers open as a link.
+    ///
+    /// The file is named after the page `title` when known, else the host name.
+    public func writeWebLink(_ url: URL, title: String? = nil) throws -> URL {
+        let plist = try PropertyListSerialization.data(
+            fromPropertyList: ["URL": url.absoluteString], format: .xml, options: 0
+        )
+        return try write(plist, named: Self.webLinkFileName(for: url, title: title))
+    }
+
+    static func webLinkFileName(for url: URL, title: String?) -> String {
+        let host = sanitizedFileName(url.host() ?? "Link", fallback: "Link")
+        let trimmedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let base = trimmedTitle.isEmpty ? host : sanitizedFileName(String(trimmedTitle.prefix(80)), fallback: host)
+        return base + ".webloc"
+    }
+
+    /// Whether `url` is a file this storage created.
+    public func owns(_ url: URL) -> Bool {
+        let root = rootDirectory.standardizedFileURL.path
+        return url.standardizedFileURL.path.hasPrefix(root + "/")
+    }
+
+    private func write(_ data: Data, named name: String) throws -> URL {
+        let url = try makeItemDirectory().appendingPathComponent(name, isDirectory: false)
+        try data.write(to: url, options: .atomic)
+        return url
+    }
+
+    /// Builds an image file name whose extension always matches the bytes' actual type.
+    ///
+    /// The suggested name keeps its extension when that extension already denotes `type`
+    /// (`photo.jpeg` for JPEG data); otherwise the type's preferred extension replaces it.
+    static func imageFileName(suggestedName: String?, type: UTType) -> String {
+        let preferredExtension = type.preferredFilenameExtension ?? "img"
+        guard let suggestedName, !suggestedName.isEmpty else { return "Image.\(preferredExtension)" }
+
+        let suggested = suggestedName as NSString
+        let suggestedExtension = suggested.pathExtension
+        let extensionMatches = UTType(filenameExtension: suggestedExtension)?.conforms(to: type) ?? false
+        let base = extensionMatches || suggestedExtension.isEmpty ? suggested.deletingPathExtension : suggestedName
+        let safeBase = sanitizedFileName(String(base.prefix(80)), fallback: "Image")
+        return "\(safeBase).\(extensionMatches ? suggestedExtension : preferredExtension)"
+    }
+
+    /// Derives a short file name from the first non-empty line of `text`.
+    static func fileName(fromText text: String) -> String {
+        let firstLine =
+            text
+            .split(whereSeparator: \.isNewline)
+            .lazy
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { !$0.isEmpty } ?? ""
+        return sanitizedFileName(String(firstLine.prefix(40)), fallback: "Text")
+    }
+
+    /// Replaces characters that are unsafe in file names and trims the result.
+    static func sanitizedFileName(_ candidate: String, fallback: String) -> String {
+        let forbidden = CharacterSet(charactersIn: "/:\\").union(.controlCharacters)
+        let cleaned = candidate.unicodeScalars
+            .map { forbidden.contains($0) ? "-" : String($0) }
+            .joined()
+            .trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: ".")))
+        return cleaned.isEmpty ? fallback : cleaned
+    }
+}

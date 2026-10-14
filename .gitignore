@@ -1,0 +1,14 @@
+# Build output
+.build/
+DerivedData/
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+.swiftpm/
+
+# macOS
+.DS_Store
+
+# Private, never committed
+research/
+CLAUDE.local.md

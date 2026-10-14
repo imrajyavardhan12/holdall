@@ -1,0 +1,72 @@
+import Activation
+import AppKit
+import ShelfCore
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let preferences = Preferences()
+    private let activationMonitor = DragActivationMonitor()
+    private var coordinator: ShelfCoordinator?
+    private var statusItemController: StatusItemController?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let coordinator = ShelfCoordinator(storage: makeItemStorage(), archive: loadArchive())
+        self.coordinator = coordinator
+        statusItemController = StatusItemController(coordinator: coordinator, preferences: preferences)
+
+        preferences.onChange = { [weak self] in self?.applyPreferences() }
+        applyPreferences()
+
+        activationMonitor.onTrigger = { [weak coordinator] trigger in
+            Log.activation.notice("Opening shelf (\(String(describing: trigger.reason), privacy: .public))")
+            coordinator?.openShelf(at: trigger.location)
+        }
+        activationMonitor.start()
+
+        #if DEBUG
+            DebugDrop.performIfRequested(coordinator: coordinator)
+            DebugSnapshot.performIfRequested(coordinator: coordinator)
+        #endif
+    }
+
+    /// Launching the app again (from Finder or Spotlight) while it runs opens a new shelf.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        coordinator?.openShelf()
+        return false
+    }
+
+    /// Open shelves are archived on quit so they can be restored next time.
+    func applicationWillTerminate(_ notification: Notification) {
+        activationMonitor.stop()
+        coordinator?.closeAll()
+    }
+
+    private func applyPreferences() {
+        activationMonitor.shakeSensitivity = preferences.shakeSensitivity
+        activationMonitor.triggerModifiers = preferences.triggerModifier.flags
+        coordinator?.appearance = preferences.shelfAppearance
+        coordinator?.fetchesLinkPreviews = preferences.fetchesLinkPreviews
+    }
+
+    private func makeItemStorage() -> ItemStorage {
+        do {
+            return try ItemStorage.applicationDefault()
+        } catch {
+            // Application Support should always exist; fall back to the temporary directory.
+            Log.app.fault("Application Support unavailable: \(error.localizedDescription, privacy: .public)")
+            return ItemStorage(rootDirectory: FileManager.default.temporaryDirectory.appendingPathComponent("Items"))
+        }
+    }
+
+    private func loadArchive() -> RecentShelfArchive? {
+        do {
+            let archive = try RecentShelfArchive.applicationDefault()
+            try archive.load()
+            return archive
+        } catch {
+            // Never overwrite a file we failed to read; run without recent shelves instead.
+            Log.app.error("Recent shelves unavailable: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+    }
+}

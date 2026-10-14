@@ -1,0 +1,42 @@
+# Holdall
+
+Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14+, direct distribution.
+
+## Commands
+
+- `make test`: unit tests for `Packages/HoldallKit` (run after every change to package code)
+- `make build`: regenerate the Xcode project from `project.yml` and build the app
+- `make run`: build and relaunch the app
+- `make lint` / `make format`: swift-format check / fix (config in `.swift-format`)
+- Debug builds accept `open Holdall.app --args -HoldallDebugDrop "<url or text>"` to exercise a drop end to end,
+  and `-HoldallDebugSnapshot YES` to render a sample shelf (resting and drop-highlight states) to PNGs in
+  `~/Library/Containers/io.github.imrajyavardhan12.Holdall/Data/tmp/Snapshots/`. Review UI changes this way.
+- Logs: `/usr/bin/log show --last 10m --predicate 'subsystem == "io.github.imrajyavardhan12.Holdall"'`
+  (use the full path: in zsh, `log` is a shell builtin).
+
+Never edit or commit `Holdall.xcodeproj`; change `project.yml` and run `make project`.
+
+## Layout
+
+- `App/Sources`: AppKit app target. `AppDelegate` wires everything; `Shelf/` holds the shelf window
+  (`ShelfPanel`), its view and glass `ShelfBackdrop`, `ShelfController` (one shelf), `ShelfCoordinator`
+  (all shelves plus the archive), `DropIngestor` (content to items), `ThumbnailProvider`, `LinkPreviewFetcher`.
+- `Packages/HoldallKit/Sources/ShakeDetection`: pure gesture logic. No AppKit, no clocks; timestamps are inputs.
+- `Packages/HoldallKit/Sources/ShelfCore`: `ShelfItem`, `DropPlan` (pure choice of representation),
+  `DroppedContent` (pasteboard reading), `ItemStorage`, `LinkMetadataParser`, `RecentShelfArchive`,
+  security-scope helpers.
+- `Packages/HoldallKit/Sources/Activation`: `DragActivationMonitor` (global mouse monitors and drag-pasteboard check).
+- `docs/adr/`: architecture decisions. Read them before changing sandboxing, drag detection, or the item model.
+  Add a new ADR for any decision of similar weight.
+- `docs/ROADMAP.md`: milestones. Tick items off as they ship.
+
+## Rules
+
+- No feature may require Accessibility, Input Monitoring, Screen Recording or Full Disk Access (ADR 0002, 0003).
+- Keep the entitlement set minimal; justify any new entitlement in an ADR.
+- Put logic in `HoldallKit` with tests; keep the app target thin. New package code needs Swift Testing coverage.
+- UI and AppKit types are `@MainActor`. Do not silence concurrency diagnostics with `@unchecked Sendable` or
+  `nonisolated(unsafe)` unless an ADR or comment explains why it is safe.
+- Persisted formats are versioned. Never overwrite a file that failed to load.
+- Clean-room: implement behavior from first principles and public Apple documentation only. Do not copy code,
+  strings, assets, or identifiers from other apps.
