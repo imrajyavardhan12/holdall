@@ -10,30 +10,26 @@ struct LinkPreview {
 /// Fetches a page's preview metadata (title, `og:image`, icon). Requires `network.client` (ADR 0005).
 ///
 /// LinkPresentation is not used: it refuses to fetch for a background (menu-bar) app, and a shelf
-/// must never steal focus. This fetcher reads only the page head and one image, with strict size
-/// and time limits, through an ephemeral session that stores no cookies or cache.
+/// must never steal focus. Every request goes through ``BoundedDownloader``: public hosts only
+/// (pages choose the image and icon URLs, so they must not be able to reach the local network),
+/// a size cap enforced while streaming, a timeout, and no cookies or cache.
 @MainActor
 enum LinkPreviewFetcher {
-    /// Overall budget for one link: page plus image.
+    /// Budget for each request (the page, then one image).
     static let timeout: TimeInterval = 6
     private static let maximumPageBytes = 4 * 1024 * 1024
     private static let maximumImageBytes = 8 * 1024 * 1024
 
-    private static let session: URLSession = {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = timeout
-        configuration.timeoutIntervalForResource = timeout
-        configuration.httpAdditionalHeaders = [
-            "User-Agent":
-                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Holdall/1.0 (link preview)",
-            "Accept-Language": Locale.preferredLanguages.prefix(3).joined(separator: ", "),
-        ]
-        return URLSession(configuration: configuration)
-    }()
+    private static let headers = [
+        "User-Agent":
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Holdall/1.0 (link preview)",
+        "Accept-Language": Locale.preferredLanguages.prefix(3).joined(separator: ", "),
+    ]
 
     static func fetch(_ url: URL) async -> LinkPreview? {
         do {
-            let (page, response) = try await download(url, limit: maximumPageBytes)
+            let (page, response) = try await BoundedDownloader.fetch(
+                url, limit: maximumPageBytes, timeout: timeout, headers: headers)
             guard response.mimeType?.contains("html") ?? true else {
                 return nil  // Not a web page (a PDF, an image file, ...): no preview metadata.
             }
@@ -52,19 +48,9 @@ enum LinkPreviewFetcher {
     }
 
     private static func downloadImage(_ url: URL) async throws -> NSImage? {
-        let (data, response) = try await download(url, limit: maximumImageBytes)
+        let (data, response) = try await BoundedDownloader.fetch(
+            url, limit: maximumImageBytes, timeout: timeout, headers: headers)
         guard response.mimeType?.hasPrefix("image/") ?? true else { return nil }
         return NSImage(data: data)
-    }
-
-    /// Downloads a resource, refusing bodies the server declares larger than `limit`.
-    /// Bodies of unknown length are bounded by the session timeout.
-    private static func download(_ url: URL, limit: Int) async throws -> (Data, URLResponse) {
-        let (data, response) = try await session.data(from: url)
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            throw URLError(.badServerResponse)
-        }
-        guard data.count <= limit else { throw URLError(.dataLengthExceedsMaximum) }
-        return (data, response)
     }
 }
