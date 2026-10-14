@@ -63,6 +63,16 @@ public enum NetworkPolicy {
         return sawAddress
     }
 
+    /// Whether `address`, an IPv4 or IPv6 literal such as a connection's peer, is public.
+    /// Anything that is not an address literal is reported as not public, including legacy IPv4
+    /// shorthand such as `8.8.8`, which `IPv4Address` would otherwise expand.
+    public static func isPublicAddress(_ address: String) -> Bool {
+        let isDottedQuad = address.split(separator: ".", omittingEmptySubsequences: false).count == 4
+        if isDottedQuad, let ipv4 = IPv4Address(address) { return isPublic(ipv4) }
+        if let ipv6 = IPv6Address(address) { return isPublic(ipv6) }
+        return false
+    }
+
     // MARK: Rules
 
     /// Names that only make sense on a local network or this machine.
@@ -82,6 +92,7 @@ public enum NetworkPolicy {
         case (100, 64...127): return false  // carrier-grade NAT
         case (169, 254): return false  // link-local
         case (172, 16...31): return false  // private
+        case (192, 88) where b[2] == 99: return false  // deprecated 6to4 relay anycast
         case (192, 168): return false  // private
         case (192, 0) where b[2] == 0 || b[2] == 2: return false  // IETF protocol assignments, TEST-NET-1
         case (198, 18...19): return false  // benchmarking
@@ -92,20 +103,40 @@ public enum NetworkPolicy {
         }
     }
 
+    /// IPv6 is judged by allow-list: only global unicast (`2000::/3`) can be public, minus the
+    /// special-purpose blocks inside it. Ranges outside `2000::/3` (unspecified, loopback, discard
+    /// `100::/64`, IPv4-compatible, unique local, link-local, deprecated site-local `fec0::/10`,
+    /// multicast, unallocated space) are rejected without being listed. Two forms outside it carry a
+    /// routable IPv4 address and are judged by that address instead: IPv4-mapped and well-known NAT64,
+    /// which DNS64 networks return for IPv4-only sites.
     static func isPublic(_ address: IPv6Address) -> Bool {
         let b = [UInt8](address.rawValue)
         guard b.count == 16 else { return false }
-        if b.allSatisfy({ $0 == 0 }) { return false }  // unspecified ::
-        if b[0..<15].allSatisfy({ $0 == 0 }) && b[15] == 1 { return false }  // loopback ::1
-        if b[0] & 0xFE == 0xFC { return false }  // unique local fc00::/7
-        if b[0] == 0xFE && b[1] & 0xC0 == 0x80 { return false }  // link-local fe80::/10
-        if b[0] == 0xFF { return false }  // multicast
-        // IPv4-mapped (::ffff:a.b.c.d) and NAT64 (64:ff9b::a.b.c.d) embed an IPv4 address: judge that.
+
         let isMapped = b[0..<10].allSatisfy { $0 == 0 } && b[10] == 0xFF && b[11] == 0xFF
         let isNAT64 = b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xFF && b[3] == 0x9B && b[4..<12].allSatisfy { $0 == 0 }
-        if isMapped || isNAT64, let embedded = IPv4Address(Data(b[12..<16])) {
+        if isMapped || isNAT64 {
+            guard let embedded = IPv4Address(Data(b[12..<16])) else { return false }
             return isPublic(embedded)
         }
-        return true
+
+        guard b[0] & 0xE0 == 0x20 else { return false }  // outside global unicast 2000::/3
+        return !blockedGlobalIPv6.contains { matches(b, prefix: $0.prefix, length: $0.length) }
+    }
+
+    /// Special-purpose blocks inside `2000::/3` that never host public web pages.
+    private static let blockedGlobalIPv6: [(prefix: [UInt8], length: Int)] = [
+        ([0x20, 0x01, 0x00], 23),  // IETF protocol assignments 2001::/23, including Teredo 2001::/32
+        ([0x20, 0x01, 0x0D, 0xB8], 32),  // documentation 2001:db8::/32
+        ([0x20, 0x02], 16),  // 6to4 2002::/16, which tunnels to an embedded IPv4 address
+        ([0x3F, 0xFF, 0x00], 20),  // documentation 3fff::/20
+    ]
+
+    /// Whether the first `length` bits of `bytes` equal those of `prefix`.
+    private static func matches(_ bytes: [UInt8], prefix: [UInt8], length: Int) -> Bool {
+        (0..<length).allSatisfy { bit in
+            let mask = UInt8(0x80) >> (bit % 8)
+            return bytes[bit / 8] & mask == prefix[bit / 8] & mask
+        }
     }
 }

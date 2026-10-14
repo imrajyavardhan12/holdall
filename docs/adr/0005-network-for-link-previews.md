@@ -28,17 +28,35 @@ Pages choose the image and icon URLs, and servers choose redirects, so preview f
 untrusted (fixed after a security review of the first implementation):
 
 - **No local-network requests (SSRF).** `NetworkPolicy` admits only `http`/`https` URLs whose host is a
-  public address. It rejects loopback, private, link-local, CGNAT, multicast and reserved ranges (IPv4 and
-  IPv6, including IPv4-mapped and NAT64 forms), `localhost`, `.local`/`.lan`/`.internal`-style names and
-  single-label hosts. Each host is also **resolved before connecting**, and every **redirect** is checked
-  the same way, so names that point at private addresses and numeric tricks such as `0x7f.1` are caught.
-  This applies to the dropped page itself as well: links to local-network pages are saved without a preview.
+  public address. It rejects `localhost`, `.local`/`.lan`/`.internal`-style names and single-label hosts.
+  - IPv4 uses a deny-list of the IANA special-purpose ranges that are not globally reachable: loopback,
+    private, link-local, CGNAT, benchmarking, documentation, the deprecated 6to4 relay `192.88.99.0/24`,
+    multicast and reserved.
+  - IPv6 uses an allow-list: only global unicast `2000::/3` can be public, minus the IETF protocol block
+    `2001::/23` (which includes Teredo), 6to4 `2002::/16` and the documentation prefixes. Everything else
+    (unique local, link-local, site-local, discard, IPv4-compatible, multicast, unallocated) is rejected
+    without being listed, so newly assigned special ranges fail closed. IPv4-mapped and well-known NAT64
+    addresses are judged by the IPv4 address they carry, so previews keep working on DNS64 networks.
+    6to4 and Teredo are rejected outright because they tunnel to an IPv4 address that may be private.
+
+  Host names are also **resolved before connecting**, and every **redirect** is checked the same way, so
+  names that point at private addresses and numeric tricks such as `0x7f.1` are caught. This applies to the
+  dropped page itself as well: links to local-network pages are saved without a preview.
 - **Bounded memory.** `BoundedDownloader` cancels a transfer when a declared `Content-Length` exceeds the
   limit, or as soon as the streamed body does (4 MB page, 8 MB image), instead of buffering it first.
 - **No ambient state.** One ephemeral session per request: no cookies, cache or stored credentials.
+- **Connected peers are re-checked (DNS rebinding).** A name can resolve to a public address for the check
+  and to a private one for the connection. After each transfer, `BoundedDownloader` reads the address every
+  hop actually reached from `URLSessionTaskMetrics` and discards the response unless all of them are public.
+  Missing metrics count as a failure. Proxied hops are exempt: the proxy resolves the name, and its own
+  address is often private.
 
-Residual risk: DNS rebinding between the pre-connect check and the connection itself is not prevented. The
-impact is limited to a GET whose response is only parsed for preview tags and never sent anywhere.
+Residual risk: a rebinding race can still deliver one GET request (no cookies or credentials) to a device on
+the local network. Its response is discarded, so nothing from the local network reaches the shelf.
+
+Alternatives considered: pinning the connection to the checked address would close the race, but URLSession
+can't connect to a chosen IP while keeping the original Host header, SNI and certificate validation. Doing so
+means owning an HTTP and TLS client on `Network.framework`, which brings more risk than one blind GET.
 
 ## Consequences
 

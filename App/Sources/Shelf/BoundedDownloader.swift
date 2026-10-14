@@ -8,6 +8,8 @@ import os
 ///   so a hostile server can't make the app buffer an unbounded response.
 /// - Only public web hosts are contacted (``NetworkPolicy``). Each host is resolved and checked before
 ///   connecting, and every redirect is checked the same way.
+/// - The address each connection actually reached is checked again once the transfer ends, and the
+///   response is discarded if any hop landed on a non-public address (DNS rebinding; see ADR 0005).
 /// - The session is ephemeral (no cookies, cache, or credentials) and lives for one request.
 enum BoundedDownloader {
     enum Failure: Error, LocalizedError {
@@ -69,6 +71,8 @@ enum BoundedDownloader {
             var data = Data()
             var response: URLResponse?
             var failure: Error?
+            /// Set once task metrics confirm that every direct connection reached a public address.
+            var peersVerified = false
             var continuation: CheckedContinuation<(Data, URLResponse), Error>?
         }
 
@@ -130,6 +134,22 @@ enum BoundedDownloader {
             completionHandler(request)
         }
 
+        /// URLSession delivers metrics before `didCompleteWithError`. Proxied hops are exempt: the
+        /// proxy resolves the name, and the reported peer is the proxy itself, often on a private network.
+        func urlSession(
+            _ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics
+        ) {
+            let direct = metrics.transactionMetrics.filter {
+                $0.resourceFetchType == .networkLoad && !$0.isProxyConnection
+            }
+            let verified = direct.allSatisfy { $0.remoteAddress.map(NetworkPolicy.isPublicAddress) ?? false }
+            if !verified {
+                let peers = direct.map { $0.remoteAddress ?? "unknown" }
+                Log.shelf.error("Preview fetch reached a non-public address: \(peers, privacy: .public)")
+            }
+            state.withLock { $0.peersVerified = verified }
+        }
+
         func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
             let (continuation, result) = state.withLock {
                 state -> (CheckedContinuation<(Data, URLResponse), Error>?, Result<(Data, URLResponse), Error>) in
@@ -137,6 +157,9 @@ enum BoundedDownloader {
                 state.continuation = nil
                 if let failure = state.failure ?? error {
                     return (continuation, .failure(failure))
+                }
+                guard state.peersVerified else {
+                    return (continuation, .failure(Failure.blockedDestination))
                 }
                 guard let response = state.response else {
                     return (continuation, .failure(URLError(.badServerResponse)))
