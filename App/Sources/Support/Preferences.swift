@@ -53,6 +53,12 @@ enum ShelfAppearance: String, CaseIterable {
     }
 }
 
+/// How a shelf's item list arranges its items.
+enum ItemListMode: String {
+    case grid
+    case list
+}
+
 /// Typed access to user settings stored in `UserDefaults`.
 @MainActor
 final class Preferences {
@@ -61,6 +67,8 @@ final class Preferences {
         static let triggerModifier = "triggerModifier"
         static let shelfAppearance = "shelfAppearance"
         static let fetchesLinkPreviews = "fetchesLinkPreviews"
+        static let itemListMode = "itemListMode"
+        static let collapsesItemListOnOutsideClick = "collapsesItemListOnOutsideClick"
     }
 
     /// Stored value for a disabled shake gesture.
@@ -100,6 +108,22 @@ final class Preferences {
         get { defaults.object(forKey: Key.fetchesLinkPreviews) as? Bool ?? true }
         set {
             defaults.set(newValue, forKey: Key.fetchesLinkPreviews)
+            onChange?()
+        }
+    }
+
+    /// The item list's last-used arrangement, shared by all shelves. Not a menu setting, so changing it
+    /// doesn't notify `onChange`.
+    var itemListMode: ItemListMode {
+        get { defaults.string(forKey: Key.itemListMode).flatMap(ItemListMode.init) ?? .grid }
+        set { defaults.set(newValue.rawValue, forKey: Key.itemListMode) }
+    }
+
+    /// Collapse an open item list when the user clicks anywhere outside its shelf. On by default.
+    var collapsesItemListOnOutsideClick: Bool {
+        get { defaults.object(forKey: Key.collapsesItemListOnOutsideClick) as? Bool ?? true }
+        set {
+            defaults.set(newValue, forKey: Key.collapsesItemListOnOutsideClick)
             onChange?()
         }
     }

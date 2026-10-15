@@ -1,9 +1,11 @@
 #if DEBUG
     import AppKit
+    import QuickLookUI
 
-    /// QA hook, Debug builds only: opens a shelf filled with sample images and renders it to PNG files
-    /// in the app's temporary directory (resting state and drop-highlight state), so UI changes can be
-    /// reviewed without screen recording.
+    /// QA hook, Debug builds only: opens a shelf filled with sample images, a folder and a text item, and
+    /// renders it to PNG files in the app's temporary directory (resting, drop-highlight, item grid and
+    /// item list), so UI changes can be reviewed without screen recording. It then renames and removes an
+    /// item through the shelf's own code paths and logs the outcome.
     ///
     ///     open Holdall.app --args -HoldallDebugSnapshot YES
     ///
@@ -22,15 +24,102 @@
             let samples = (0..<4).compactMap { index in sampleImage(index: index, directory: directory) }
             let pasteboard = NSPasteboard(name: .init("Holdall.DebugSnapshot"))
             pasteboard.clearContents()
-            pasteboard.writeObjects(samples.map { $0 as NSURL })
-            let shelf = coordinator.openShelf(at: CGPoint(x: 400, y: 400))
+            pasteboard.writeObjects(
+                (samples + [sampleFolder(directory: directory)].compactMap { $0 }).map { $0 as NSURL })
+            let shelf = coordinator.openShelf(at: CGPoint(x: 400, y: 600))
+            shelf.ingest(from: pasteboard)
+            pasteboard.clearContents()
+            pasteboard.setString("Shopping list\nmilk\neggs", forType: .string)
             shelf.ingest(from: pasteboard)
 
             // Give Quick Look time to produce thumbnails and animations time to settle.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2.5))
                 shelf.debugRender(to: directory.appendingPathComponent("shelf.png"), highlighted: false)
                 shelf.debugRender(to: directory.appendingPathComponent("shelf-drop.png"), highlighted: true)
+
+                let list = shelf.debugItemList
+                list.mode = .grid
+                shelf.expand()
+                try? await Task.sleep(for: .seconds(2))
+                list.debugSelect([2])
+                shelf.debugRender(to: directory.appendingPathComponent("shelf-grid.png"), highlighted: false)
+                Log.app.notice("Item grid: \(list.debugSummary, privacy: .public)")
+                if let view = shelf.debugShelfView {
+                    Log.app.notice("Item grid routing: \(view.debugRoutingSummary, privacy: .public)")
+                }
+
+                list.mode = .list
+                try? await Task.sleep(for: .seconds(1))
+                shelf.debugRender(to: directory.appendingPathComponent("shelf-list.png"), highlighted: false)
+                Log.app.notice("Item list: \(list.debugSummary, privacy: .public)")
+
+                list.quickLookSelection(nil)
+                try? await Task.sleep(for: .seconds(1.5))
+                let preview = QLPreviewPanel.shared()
+                let previewed = (preview?.currentPreviewItem as? URL)?.lastPathComponent ?? "none"
+                Log.app.notice(
+                    "Quick Look: visible=\(preview?.isVisible == true, privacy: .public) controlled=\(preview?.dataSource === list, privacy: .public) key=\(NSApp.keyWindow?.className ?? "none", privacy: .public) item=\(previewed, privacy: .public)"
+                )
+                list.quickLookSelection(nil)
+
+                list.debugOpenFirstFolder()
+                try? await Task.sleep(for: .seconds(1))
+                shelf.debugRender(to: directory.appendingPathComponent("shelf-folder.png"), highlighted: false)
+                Log.app.notice("Folder: \(list.debugSummary, privacy: .public)")
+                list.reset()
+
+                exerciseItemActions(on: shelf)
+                try? await Task.sleep(for: .seconds(1))
+                shelf.debugRender(to: directory.appendingPathComponent("shelf-list-edited.png"), highlighted: false)
+                list.mode = .grid
+                shelf.collapse()
                 Log.app.notice("Debug snapshots written to \(directory.path, privacy: .public)")
+            }
+        }
+
+        /// Renames the text item (and tries to rename a user file), then removes one image, logging each
+        /// outcome. Exercises the same controller methods the item list calls.
+        @MainActor
+        private static func exerciseItemActions(on shelf: ShelfController) {
+            let list = shelf.debugItemList
+            if let text = shelf.items.first(where: { $0.origin == .materialized }) {
+                do {
+                    try shelf.itemListView(list, renameItemWithID: text.id, to: "Groceries")
+                    let renamed = shelf.items.first { $0.id == text.id }?.url.lastPathComponent ?? "missing"
+                    Log.app.notice("Rename materialized item: ok -> \(renamed, privacy: .public)")
+                } catch {
+                    Log.app.error("Rename materialized item failed: \(String(describing: error), privacy: .public)")
+                }
+            }
+            if let userFile = shelf.items.first(where: { $0.origin == .userFile }) {
+                do {
+                    try shelf.itemListView(list, renameItemWithID: userFile.id, to: "Nope")
+                    Log.app.error("Rename user file unexpectedly succeeded")
+                } catch {
+                    Log.app.notice("Rename user file refused: \(String(describing: error), privacy: .public)")
+                }
+            }
+            if let image = shelf.items.first(where: { $0.url.pathExtension == "png" }) {
+                let before = shelf.items.count
+                shelf.itemListView(list, removeItemsWithIDs: [image.id])
+                let stillOnDisk = FileManager.default.fileExists(atPath: image.url.path)
+                Log.app.notice(
+                    "Remove: \(before, privacy: .public) -> \(shelf.items.count, privacy: .public) items, file kept: \(stillOnDisk, privacy: .public)"
+                )
+            }
+        }
+
+        private static func sampleFolder(directory: URL) -> URL? {
+            let folder = directory.appendingPathComponent("Sample Folder", isDirectory: true)
+            try? FileManager.default.removeItem(at: folder)
+            do {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try Data(count: 150_000).write(to: folder.appendingPathComponent("Notes.bin"))
+                try Data("Hello".utf8).write(to: folder.appendingPathComponent("Readme.txt"))
+                return folder
+            } catch {
+                return nil
             }
         }
 

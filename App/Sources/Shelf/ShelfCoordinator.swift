@@ -5,6 +5,8 @@ import ShelfCore
 @MainActor
 final class ShelfCoordinator {
     private let ingestor: DropIngestor
+    private let storage: ItemStorage
+    private let preferences: Preferences
     private let thumbnails = ThumbnailProvider()
     /// `nil` when the archive could not be loaded; shelves then simply are not remembered.
     private let archive: RecentShelfArchive?
@@ -21,9 +23,11 @@ final class ShelfCoordinator {
         set { ingestor.fetchesLinkPreviews = newValue }
     }
 
-    init(storage: ItemStorage, archive: RecentShelfArchive?) {
+    init(storage: ItemStorage, archive: RecentShelfArchive?, preferences: Preferences) {
         self.ingestor = DropIngestor(storage: storage)
+        self.storage = storage
         self.archive = archive
+        self.preferences = preferences
     }
 
     var hasOpenShelves: Bool { !shelves.isEmpty }
@@ -32,7 +36,9 @@ final class ShelfCoordinator {
     /// Opens an empty shelf centered on `point`, or near the pointer when `point` is `nil`.
     @discardableResult
     func openShelf(at point: CGPoint? = nil) -> ShelfController {
-        let shelf = ShelfController(appearance: appearance, ingestor: ingestor, thumbnails: thumbnails)
+        let shelf = ShelfController(
+            appearance: appearance, ingestor: ingestor, storage: storage, preferences: preferences,
+            thumbnails: thumbnails)
         present(shelf, at: point)
         return shelf
     }
@@ -54,7 +60,7 @@ final class ShelfCoordinator {
 
         let shelf = ShelfController(
             id: latest.id, items: restored.items, accessTokens: restored.accessTokens, appearance: appearance,
-            ingestor: ingestor, thumbnails: thumbnails
+            ingestor: ingestor, storage: storage, preferences: preferences, thumbnails: thumbnails
         )
         present(shelf, at: nil)
         return true

@@ -10,7 +10,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItemController: StatusItemController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let coordinator = ShelfCoordinator(storage: makeItemStorage(), archive: loadArchive())
+        let coordinator = ShelfCoordinator(
+            storage: makeItemStorage(), archive: loadArchive(), preferences: preferences)
         self.coordinator = coordinator
         statusItemController = StatusItemController(coordinator: coordinator, preferences: preferences)
 

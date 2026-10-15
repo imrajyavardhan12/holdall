@@ -22,14 +22,15 @@ Each milestone ships something usable on its own.
 
 ## v0.2 — Shelf ergonomics
 
-- Detail view: grid/list of items, Quick Look, rename, remove single items, reveal in Finder
-- Pin, rename and color shelves; recent and pinned shelves in the menu
-- Dock shelves to the left/right screen edge, with snapping and fling-to-dock
-- Global keyboard shortcuts (new shelf, new shelf from clipboard, reopen last, close all)
-- Default shelf location; ignored-apps list for the shake gesture
-- Drop target over the MacBook notch
-- Clean up materialized item files that no shelf or archive references any more
-- Settings window (replacing the menu-based settings)
+- [x] Item list: expands the shelf in place into a grid or list with Quick Look, rename (Holdall-created items),
+  remove, reveal in Finder, open, copy, drag-out of single items, and read-only folder browsing (ADR 0006)
+- [ ] Pin, rename and color shelves; recent and pinned shelves in the menu
+- [ ] Dock shelves to the left/right screen edge, with snapping and fling-to-dock
+- [ ] Global keyboard shortcuts (new shelf, new shelf from clipboard, reopen last, close all)
+- [ ] Default shelf location; ignored-apps list for the shake gesture
+- [ ] Drop target over the MacBook notch
+- [ ] Clean up materialized item files that no shelf or archive references any more
+- [ ] Settings window (replacing the menu-based settings)
 
 ## v0.3 — More ways in
 

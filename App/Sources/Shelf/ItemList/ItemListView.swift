@@ -1,0 +1,776 @@
+import AppKit
+import QuickLookUI
+import ShelfCore
+
+@MainActor
+protocol ItemListViewDelegate: AnyObject {
+    func itemListView(_ view: ItemListView, removeItemsWithIDs ids: Set<UUID>)
+    /// Throws when the name is refused or the file can't be renamed.
+    func itemListView(_ view: ItemListView, renameItemWithID id: UUID, to name: String) throws
+    func itemListView(_ view: ItemListView, didDragOutItemsWithIDs ids: Set<UUID>, operation: NSDragOperation)
+    func itemListView(_ view: ItemListView, didSwitchTo mode: ItemListMode)
+    func itemListViewDidRequestCollapse(_ view: ItemListView)
+}
+
+/// A shelf's expanded state: every item as a grid or list, with Quick Look, rename, remove, reveal and
+/// open. Folders on the shelf can be opened and browsed (read-only).
+///
+/// The view owns presentation state only. Changes to the shelf itself (remove, rename, items dragged
+/// away) go to the delegate, which updates the shelf and hands back its new items via `setShelfItems`.
+final class ItemListView: NSView {
+    weak var delegate: ItemListViewDelegate?
+
+    var mode: ItemListMode = .grid {
+        didSet {
+            guard mode != oldValue else { return }
+            installBrowser(keepingSelection: true)
+            modeToggle.mode = mode
+        }
+    }
+
+    /// Whether dropped content is still arriving; shown in the footer.
+    var isReceiving = false {
+        didSet { if isReceiving != oldValue { renderFooter() } }
+    }
+
+    private(set) var entries: [ItemListEntry] = []
+    private var shelfItems: [ShelfItem] = []
+    /// Folders opened from the shelf, innermost last. Empty at the shelf's top level.
+    private var folderPath: [URL] = []
+    private var isLoadingFolder = false
+
+    private let thumbnails: ThumbnailProvider
+    private var images: [URL: (image: NSImage, isPreview: Bool)] = [:]
+    private var sizes: [URL: Int64] = [:]
+    private var kinds: [URL: String] = [:]
+    private var loads: [URL: Task<Void, Never>] = [:]
+    private var listingTask: Task<Void, Never>?
+    private var renameEditor: RenameEditor?
+    private var statusMessage: String?
+    private var statusResetTask: Task<Void, Never>?
+
+    private let header = NSView()
+    private let backButton = NSButton()
+    private let titleField = PassthroughLabel(labelWithString: "")
+    private let modeToggle = ModeToggle()
+    private let collapseButton = NSButton()
+    private let footerField = PassthroughLabel(labelWithString: "")
+    private let emptyField = PassthroughLabel(labelWithString: "")
+    private let grid = ItemGridBrowser()
+    private let table = ItemTableBrowser()
+    private let browserContainer = NSView()
+
+    private var browser: ItemBrowser { mode == .grid ? grid : table }
+
+    /// Side of the thumbnails requested for tiles and rows.
+    private static let thumbnailSide: CGFloat = 64
+    static let headerHeight: CGFloat = 40
+    private static let byteFormatter: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        return formatter
+    }()
+
+    init(thumbnails: ThumbnailProvider) {
+        self.thumbnails = thumbnails
+        super.init(frame: .zero)
+        configureSubviews()
+        installBrowser(keepingSelection: false)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    // MARK: Public interface
+
+    func setShelfItems(_ items: [ShelfItem]) {
+        shelfItems = items
+        if let root = folderPath.first,
+            !items.contains(where: { $0.url.standardizedFileURL == root.standardizedFileURL })
+        {
+            folderPath = []
+        }
+        if folderPath.isEmpty {
+            showEntries(items.reversed().map { ItemListEntry(url: $0.url, item: $0) })
+        }
+    }
+
+    /// Call when the list comes into view: resumes loading previews and sizes that `reset` stopped.
+    func willAppear() {
+        startLoading()
+    }
+
+    /// Gives the grid or table keyboard focus.
+    func focus() {
+        window?.makeFirstResponder(browser.keyView)
+    }
+
+    /// Returns to the shelf's top level and ends any rename, Quick Look or pending work. Keeps the
+    /// previews and sizes of shelf items, drops those of folder contents.
+    func reset() {
+        renameEditor?.commit()
+        endQuickLook()
+        listingTask?.cancel()
+        loads.values.forEach { $0.cancel() }
+        loads = [:]
+        if !folderPath.isEmpty {
+            folderPath = []
+            setShelfItems(shelfItems)
+        }
+        let kept = Set(shelfItems.map(\.url))
+        images = images.filter { kept.contains($0.key) }
+        sizes = sizes.filter { kept.contains($0.key) }
+        kinds = kinds.filter { kept.contains($0.key) }
+        browser.selectedIndexes = []
+    }
+
+    #if DEBUG
+        var debugSummary: String {
+            "mode=\(mode) entries=\(entries.count) images=\(images.count) sizes=\(sizes.count) "
+                + "footer=\"\(footerField.stringValue)\""
+        }
+
+        func debugSelect(_ indexes: IndexSet) {
+            browser.selectedIndexes = indexes
+            browserSelectionDidChange()
+        }
+
+        /// Opens the first folder entry, as a double-click would.
+        func debugOpenFirstFolder() {
+            guard let index = entries.firstIndex(where: \.isFolder) else { return }
+            browserDidDoubleClick(at: index)
+        }
+    #endif
+
+    // MARK: Layout
+
+    private func configureSubviews() {
+        backButton.image = NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "Back")?
+            .withSymbolConfiguration(.init(pointSize: 13, weight: .semibold))
+        backButton.isBordered = false
+        backButton.contentTintColor = .secondaryLabelColor
+        backButton.target = self
+        backButton.action = #selector(goBack)
+        backButton.toolTip = "Back"
+
+        titleField.alignment = .center
+        titleField.lineBreakMode = .byTruncatingMiddle
+        titleField.font = .systemFont(ofSize: 13, weight: .semibold)
+        titleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        modeToggle.onChange = { [weak self] mode in self?.modeChosen(mode) }
+
+        collapseButton.image = NSImage(
+            systemSymbolName: "chevron.up.circle.fill", accessibilityDescription: "Collapse Item List"
+        )?.withSymbolConfiguration(.init(pointSize: 15, weight: .regular))
+        collapseButton.isBordered = false
+        collapseButton.imagePosition = .imageOnly
+        collapseButton.contentTintColor = .secondaryLabelColor
+        collapseButton.target = self
+        collapseButton.action = #selector(collapse)
+        collapseButton.toolTip = "Collapse"
+
+        footerField.alignment = .center
+        footerField.lineBreakMode = .byTruncatingTail
+        footerField.font = .systemFont(ofSize: 11)
+        footerField.textColor = .secondaryLabelColor
+
+        emptyField.alignment = .center
+        emptyField.font = .systemFont(ofSize: 13, weight: .medium)
+        emptyField.textColor = .secondaryLabelColor
+
+        for subview in [backButton, titleField, modeToggle, collapseButton] {
+            subview.translatesAutoresizingMaskIntoConstraints = false
+            header.addSubview(subview)
+        }
+        for subview in [header, browserContainer, footerField, emptyField] {
+            subview.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(subview)
+        }
+
+        NSLayoutConstraint.activate([
+            header.topAnchor.constraint(equalTo: topAnchor),
+            header.leadingAnchor.constraint(equalTo: leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: trailingAnchor),
+            header.heightAnchor.constraint(equalToConstant: Self.headerHeight),
+
+            // The shelf's close button sits at the top left; the back button follows it.
+            backButton.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 34),
+            backButton.centerYAnchor.constraint(equalTo: collapseButton.centerYAnchor),
+
+            titleField.centerXAnchor.constraint(equalTo: header.centerXAnchor).withPriority(.defaultLow),
+            titleField.centerYAnchor.constraint(equalTo: collapseButton.centerYAnchor),
+            titleField.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 6),
+            titleField.trailingAnchor.constraint(lessThanOrEqualTo: modeToggle.leadingAnchor, constant: -6),
+
+            collapseButton.topAnchor.constraint(equalTo: header.topAnchor, constant: 10),
+            collapseButton.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -10),
+            modeToggle.centerYAnchor.constraint(equalTo: collapseButton.centerYAnchor),
+            modeToggle.trailingAnchor.constraint(equalTo: collapseButton.leadingAnchor, constant: -6),
+
+            browserContainer.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 2),
+            browserContainer.leadingAnchor.constraint(equalTo: leadingAnchor),
+            browserContainer.trailingAnchor.constraint(equalTo: trailingAnchor),
+            browserContainer.bottomAnchor.constraint(equalTo: footerField.topAnchor, constant: -4),
+
+            footerField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            footerField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            footerField.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+
+            emptyField.centerXAnchor.constraint(equalTo: browserContainer.centerXAnchor),
+            emptyField.centerYAnchor.constraint(equalTo: browserContainer.centerYAnchor),
+        ])
+    }
+
+    private func installBrowser(keepingSelection: Bool) {
+        let previous: ItemBrowser = mode == .grid ? table : grid
+        let selection = keepingSelection ? previous.selectedIndexes : []
+        let hadFocus = window?.firstResponder === previous.keyView
+        renameEditor?.commit()
+        previous.removeFromSuperview()
+        previous.host = nil
+
+        let current = browser
+        current.host = self
+        current.translatesAutoresizingMaskIntoConstraints = false
+        browserContainer.addSubview(current)
+        NSLayoutConstraint.activate([
+            current.topAnchor.constraint(equalTo: browserContainer.topAnchor),
+            current.bottomAnchor.constraint(equalTo: browserContainer.bottomAnchor),
+            current.leadingAnchor.constraint(equalTo: browserContainer.leadingAnchor),
+            current.trailingAnchor.constraint(equalTo: browserContainer.trailingAnchor),
+        ])
+        current.reload()
+        current.selectedIndexes = selection
+        if hadFocus {
+            focus()
+        }
+    }
+
+    // MARK: Entries
+
+    private func showEntries(_ newEntries: [ItemListEntry]) {
+        let selectedIDs = Set(
+            browser.selectedIndexes.compactMap { entries.indices.contains($0) ? entries[$0].id : nil })
+        renameEditor?.cancel()
+        // Work for entries that are no longer shown (a folder left behind) is stopped.
+        let shown = Set(newEntries.map(\.url))
+        for (url, load) in loads where !shown.contains(url) {
+            load.cancel()
+            loads[url] = nil
+        }
+        entries = newEntries
+        browser.reload()
+        browser.selectedIndexes = IndexSet(entries.indices.filter { selectedIDs.contains(entries[$0].id) })
+        startLoading()
+        renderChrome()
+    }
+
+    /// Requests thumbnails and sizes for entries not loaded yet. A finished load always stores an image
+    /// (the file icon when there is no preview), which marks the entry done even if its size was unreadable.
+    private func startLoading() {
+        let scale = window?.backingScaleFactor ?? 2
+        for entry in entries where loads[entry.url] == nil && images[entry.url] == nil {
+            let url = entry.url
+            loads[url] = Task { [weak self, thumbnails] in
+                let sizeTask = Task.detached(priority: .utility) { try FolderContents.totalSize(of: url) }
+                let thumbnail = await thumbnails.thumbnail(for: url, side: Self.thumbnailSide, scale: scale)
+                let bytes = await withTaskCancellationHandler {
+                    try? await sizeTask.value
+                } onCancel: {
+                    sizeTask.cancel()
+                }
+                guard let self, !Task.isCancelled else { return }
+                loads[url] = nil
+                images[url] = thumbnail.map { ($0, true) } ?? (NSWorkspace.shared.icon(forFile: url.path), false)
+                if let bytes {
+                    sizes[url] = bytes
+                }
+                if let index = entries.firstIndex(where: { $0.url == url }) {
+                    browser.refresh(at: [index])
+                }
+                renderFooter()
+            }
+        }
+    }
+
+    private var selectedEntries: [ItemListEntry] {
+        browser.selectedIndexes.compactMap { entries.indices.contains($0) ? entries[$0] : nil }
+    }
+
+    // MARK: Folders
+
+    private func enter(_ folder: URL) {
+        renameEditor?.commit()
+        folderPath.append(folder)
+        loadFolder(folder, selecting: nil, clearingFirst: true)
+    }
+
+    @objc private func goBack() {
+        guard let leaving = folderPath.popLast() else { return }
+        if let parent = folderPath.last {
+            loadFolder(parent, selecting: leaving, clearingFirst: true)
+        } else {
+            showEntries(shelfItems.reversed().map { ItemListEntry(url: $0.url, item: $0) })
+            select(leaving)
+        }
+    }
+
+    /// Lists the open folder again in place, after some of its contents were moved away.
+    private func reloadCurrentFolder() {
+        guard let folder = folderPath.last else { return }
+        loadFolder(folder, selecting: nil, clearingFirst: false)
+    }
+
+    /// Lists `folder` off the main thread. When `clearingFirst`, the list empties and shows "Loading…" meanwhile.
+    private func loadFolder(_ folder: URL, selecting child: URL?, clearingFirst: Bool) {
+        listingTask?.cancel()
+        if clearingFirst {
+            isLoadingFolder = true
+            showEntries([])
+        }
+        listingTask = Task { [weak self] in
+            let listed = await Task.detached(priority: .userInitiated) {
+                Result { try FolderContents.children(of: folder).map { ItemListEntry(url: $0, item: nil) } }
+            }.value
+            guard let self, !Task.isCancelled, folderPath.last == folder else { return }
+            isLoadingFolder = false
+            switch listed {
+            case .success(let children):
+                showEntries(children)
+                if let child {
+                    select(child)
+                }
+            case .failure(let error):
+                Log.shelf.error("Could not list folder: \(error.localizedDescription, privacy: .public)")
+                showEntries([])
+                flashStatus("This folder can't be opened.")
+            }
+        }
+    }
+
+    private func select(_ url: URL) {
+        guard let index = entries.firstIndex(where: { $0.url.standardizedFileURL == url.standardizedFileURL }) else {
+            return
+        }
+        browser.selectedIndexes = [index]
+    }
+
+    // MARK: Chrome
+
+    private func renderChrome() {
+        backButton.isHidden = folderPath.isEmpty
+        if let folder = folderPath.last {
+            titleField.stringValue = FileManager.default.displayName(atPath: folder.path)
+            titleField.toolTip = folder.path
+        } else {
+            titleField.stringValue = "Shelf"
+            titleField.toolTip = nil
+        }
+
+        if isLoadingFolder {
+            emptyField.stringValue = "Loading…"
+        } else if entries.isEmpty {
+            emptyField.stringValue = folderPath.isEmpty ? "No Items" : "Empty Folder"
+        }
+        emptyField.isHidden = !entries.isEmpty && !isLoadingFolder
+        renderFooter()
+    }
+
+    private func renderFooter() {
+        if let statusMessage {
+            footerField.stringValue = statusMessage
+            footerField.textColor = .systemRed
+            return
+        }
+        footerField.textColor = .secondaryLabelColor
+        if isReceiving {
+            footerField.stringValue = "Adding…"
+            return
+        }
+        let selection = selectedEntries
+        let counted = selection.isEmpty ? entries : selection
+        var parts: [String] = []
+        if selection.isEmpty {
+            parts.append(entries.count == 1 ? "1 item" : "\(entries.count) items")
+        } else {
+            parts.append("\(selection.count) of \(entries.count) selected")
+        }
+        let knownSizes = counted.compactMap { sizes[$0.url] }
+        if !counted.isEmpty, knownSizes.count == counted.count {
+            parts.append(Self.byteFormatter.string(fromByteCount: knownSizes.reduce(0, +)))
+        }
+        footerField.stringValue = parts.joined(separator: " · ")
+    }
+
+    /// Shows a short message in the footer, such as why a rename was refused.
+    private func flashStatus(_ message: String) {
+        statusMessage = message
+        renderFooter()
+        statusResetTask?.cancel()
+        statusResetTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard let self, !Task.isCancelled else { return }
+            statusMessage = nil
+            renderFooter()
+        }
+    }
+
+    private func modeChosen(_ chosen: ItemListMode) {
+        mode = chosen
+        delegate?.itemListView(self, didSwitchTo: chosen)
+    }
+
+    @objc private func collapse() {
+        delegate?.itemListViewDidRequestCollapse(self)
+    }
+
+    // MARK: Actions
+
+    @objc func quickLookSelection(_ sender: Any?) {
+        guard let panel = QLPreviewPanel.shared() else { return }
+        if QLPreviewPanel.sharedPreviewPanelExists(), panel.isVisible {
+            panel.orderOut(nil)
+        } else {
+            panel.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    @objc func openSelection(_ sender: Any?) {
+        let selection = selectedEntries
+        if selection.count == 1, let entry = selection.first, entry.isFolder {
+            enter(entry.url)
+            return
+        }
+        for entry in selection {
+            NSWorkspace.shared.open(entry.url)
+        }
+    }
+
+    @objc func revealSelection(_ sender: Any?) {
+        let urls = selectedEntries.map(\.url)
+        guard !urls.isEmpty else { return }
+        NSWorkspace.shared.activateFileViewerSelecting(urls)
+    }
+
+    @objc func copy(_ sender: Any?) {
+        let urls = selectedEntries.map { $0.url as NSURL }
+        guard !urls.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects(urls)
+    }
+
+    @objc func removeSelection(_ sender: Any?) {
+        let ids = Set(selectedEntries.compactMap(\.item?.id))
+        guard !ids.isEmpty, folderPath.isEmpty else {
+            NSSound.beep()
+            return
+        }
+        delegate?.itemListView(self, removeItemsWithIDs: ids)
+    }
+
+    @objc func renameSelection(_ sender: Any?) {
+        let selection = browser.selectedIndexes
+        guard selection.count == 1, let index = selection.first, entries[index].canRename,
+            let item = entries[index].item, let field = browser.nameField(at: index)
+        else {
+            NSSound.beep()
+            if selectedEntries.count == 1, selectedEntries.first?.canRename == false {
+                flashStatus("Only items Holdall created can be renamed.")
+            }
+            return
+        }
+        renameEditor?.commit()
+        let editor = RenameEditor(
+            field: field, fileName: item.url.lastPathComponent, displayName: entries[index].displayName,
+            onCommit: { [weak self] name in self?.rename(item, to: name) },
+            onFinish: { [weak self] in
+                guard let self else { return }
+                renameEditor = nil
+                focus()
+            }
+        )
+        renameEditor = editor
+        editor.begin()
+    }
+
+    private func rename(_ item: ShelfItem, to name: String) {
+        do {
+            try delegate?.itemListView(self, renameItemWithID: item.id, to: name)
+        } catch let failure as FileRename.Failure {
+            NSSound.beep()
+            flashStatus(failure.message)
+        } catch {
+            NSSound.beep()
+            Log.shelf.error("Rename failed: \(error.localizedDescription, privacy: .public)")
+            flashStatus("The item couldn't be renamed.")
+        }
+    }
+
+    // MARK: Quick Look
+
+    private var controlsQuickLook: Bool {
+        QLPreviewPanel.sharedPreviewPanelExists() && QLPreviewPanel.shared()?.dataSource === self
+    }
+
+    private func endQuickLook() {
+        guard controlsQuickLook, let panel = QLPreviewPanel.shared(), panel.isVisible else { return }
+        panel.orderOut(nil)
+    }
+
+    /// What Quick Look shows: the selection, or everything when nothing is selected.
+    private var previewEntries: [ItemListEntry] {
+        let selection = selectedEntries
+        return selection.isEmpty ? entries : selection
+    }
+
+    // Quick Look declares these on NSObject without isolation; it calls them on the main thread.
+
+    nonisolated override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { true }
+
+    nonisolated override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        MainActor.assumeIsolated {
+            panel.dataSource = self
+            panel.delegate = self
+            panel.reloadData()
+        }
+    }
+
+    nonisolated override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        MainActor.assumeIsolated {
+            panel.dataSource = nil
+            panel.delegate = nil
+        }
+    }
+}
+
+// MARK: - Browser host
+
+extension ItemListView: ItemBrowserHost {
+    func image(for entry: ItemListEntry) -> (image: NSImage, isPreview: Bool) {
+        images[entry.url] ?? (NSWorkspace.shared.icon(forFile: entry.url.path), false)
+    }
+
+    func detail(for entry: ItemListEntry) -> String {
+        let kind: String
+        if let cached = kinds[entry.url] {
+            kind = cached
+        } else {
+            kind =
+                (try? entry.url.resourceValues(forKeys: [.localizedTypeDescriptionKey]))?.localizedTypeDescription
+                ?? ""
+            kinds[entry.url] = kind
+        }
+        guard let size = sizes[entry.url] else { return kind }
+        let formatted = Self.byteFormatter.string(fromByteCount: size)
+        return kind.isEmpty ? formatted : "\(kind) · \(formatted)"
+    }
+
+    func browserSelectionDidChange() {
+        renderFooter()
+        if controlsQuickLook {
+            QLPreviewPanel.shared()?.reloadData()
+        }
+    }
+
+    func browserDidDoubleClick(at index: Int) {
+        guard entries.indices.contains(index) else { return }
+        browser.selectedIndexes = [index]
+        openSelection(nil)
+    }
+
+    func browserHandleKey(_ event: NSEvent) -> Bool {
+        guard renameEditor == nil else { return false }
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        switch (Int(event.keyCode), modifiers) {
+        case (49, []):  // Space
+            quickLookSelection(nil)
+        case (36, []), (76, []):  // Return, Enter
+            renameSelection(nil)
+        case (51, []), (51, .command), (117, []):  // Delete, Command-Delete, Forward Delete
+            removeSelection(nil)
+        case (53, []):  // Escape
+            folderPath.isEmpty ? collapse() : goBack()
+        case (125, .command):  // Command-Down
+            openSelection(nil)
+        case (126, .command):  // Command-Up
+            goBack()
+        default:
+            guard modifiers == .command else { return false }
+            switch key {
+            case "o": openSelection(nil)
+            case "r": revealSelection(nil)
+            case "c": copy(nil)
+            case "[": goBack()
+            default: return false
+            }
+        }
+        return true
+    }
+
+    func browserMenu(forSelection indexes: IndexSet) -> NSMenu? {
+        let selection = indexes.compactMap { entries.indices.contains($0) ? entries[$0] : nil }
+        guard !selection.isEmpty else { return nil }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        func add(_ title: String, _ action: Selector, enabled: Bool = true) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.isEnabled = enabled
+            menu.addItem(item)
+        }
+        add("Open", #selector(openSelection(_:)))
+        add("Quick Look", #selector(quickLookSelection(_:)))
+        add("Show in Finder", #selector(revealSelection(_:)))
+        menu.addItem(.separator())
+        add("Rename", #selector(renameSelection(_:)), enabled: selection.count == 1 && selection[0].canRename)
+        add("Copy", #selector(copy(_:)))
+        if folderPath.isEmpty {
+            menu.addItem(.separator())
+            add("Remove from Shelf", #selector(removeSelection(_:)), enabled: selection.allSatisfy(\.canRemove))
+        }
+        return menu
+    }
+
+    func browserDraggingEnded(indexes: IndexSet, operation: NSDragOperation) {
+        // Items moved or trashed elsewhere are gone from their old location.
+        guard operation.contains(.move) || operation.contains(.delete) else { return }
+        if folderPath.isEmpty {
+            let ids = Set(indexes.compactMap { entries.indices.contains($0) ? entries[$0].item?.id : nil })
+            delegate?.itemListView(self, didDragOutItemsWithIDs: ids, operation: operation)
+        } else {
+            reloadCurrentFolder()
+        }
+    }
+}
+
+// MARK: - Quick Look data source
+
+/// Quick Look's protocols predate Swift concurrency; it calls them on the main thread, which
+/// `@preconcurrency` checks at run time.
+extension ItemListView: @preconcurrency QLPreviewPanelDataSource, @preconcurrency QLPreviewPanelDelegate {
+    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {
+        previewEntries.count
+    }
+
+    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
+        let previews = previewEntries
+        return previews.indices.contains(index) ? previews[index].url as NSURL : nil
+    }
+
+    func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
+        // Arrow keys in the panel move the selection in the list, as in Finder.
+        guard let event, event.type == .keyDown else { return false }
+        browser.keyView.keyDown(with: event)
+        return true
+    }
+
+    func previewPanel(_ panel: QLPreviewPanel!, sourceFrameOnScreenFor item: (any QLPreviewItem)!) -> NSRect {
+        guard let url = (item as? NSURL) as URL?, let index = entries.firstIndex(where: { $0.url == url }) else {
+            return .zero
+        }
+        return browser.imageFrameOnScreen(at: index) ?? .zero
+    }
+}
+
+private extension FileRename.Failure {
+    var message: String {
+        switch self {
+        case .empty: "A name can't be empty."
+        case .reserved, .hidden: "Names can't start with a period."
+        case .invalidCharacter: "Names can't contain “/” or “:”."
+        case .tooLong: "That name is too long."
+        case .notOwned: "Only items Holdall created can be renamed."
+        case .nameTaken: "That name is already taken."
+        }
+    }
+}
+
+/// Grid and list buttons in the header's borderless style: the current mode sits on a soft rounded
+/// background, the other is dimmed.
+private final class ModeToggle: NSView {
+    var mode: ItemListMode = .grid {
+        didSet { render() }
+    }
+    var onChange: ((ItemListMode) -> Void)?
+
+    private let gridButton = NSButton()
+    private let listButton = NSButton()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        let stack = NSStackView(views: [gridButton, listButton])
+        stack.spacing = 2
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+        ])
+        for (button, symbol, label) in [
+            (gridButton, "square.grid.2x2", "Grid"), (listButton, "list.bullet", "List"),
+        ] {
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Show as \(label)")?
+                .withSymbolConfiguration(.init(pointSize: 12, weight: .medium))
+            button.isBordered = false
+            button.imagePosition = .imageOnly
+            button.toolTip = "Show as \(label)"
+            button.target = self
+            button.action = #selector(buttonClicked(_:))
+            button.wantsLayer = true
+            button.layer?.cornerRadius = 6
+            button.layer?.cornerCurve = .continuous
+            button.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                button.widthAnchor.constraint(equalToConstant: 26),
+                button.heightAnchor.constraint(equalToConstant: 22),
+            ])
+        }
+        render()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        render()
+    }
+
+    @objc private func buttonClicked(_ sender: NSButton) {
+        let chosen: ItemListMode = sender === gridButton ? .grid : .list
+        guard chosen != mode else { return }
+        onChange?(chosen)
+    }
+
+    private func render() {
+        for (button, buttonMode) in [(gridButton, ItemListMode.grid), (listButton, .list)] {
+            let isCurrent = buttonMode == mode
+            button.contentTintColor = isCurrent ? .labelColor : .secondaryLabelColor
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                button.layer?.backgroundColor =
+                    isCurrent ? NSColor.labelColor.withAlphaComponent(0.14).cgColor : nil
+            }
+            button.setAccessibilityValue(isCurrent ? "selected" : nil)
+        }
+    }
+}
+
+/// A label that lets clicks through, so the shelf can be moved by dragging the header or footer.
+private final class PassthroughLabel: NSTextField {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+extension NSLayoutConstraint {
+    fileprivate func withPriority(_ priority: NSLayoutConstraint.Priority) -> NSLayoutConstraint {
+        self.priority = priority
+        return self
+    }
+}

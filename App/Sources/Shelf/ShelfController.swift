@@ -5,6 +5,8 @@ import ShelfCore
 @MainActor
 final class ShelfController {
     static let size = NSSize(width: 180, height: 180)
+    /// Size with the item list open: three columns of tiles.
+    static let expandedSize = NSSize(width: 340, height: 420)
 
     let id: UUID
     private(set) var items: [ShelfItem] = []
@@ -15,7 +17,12 @@ final class ShelfController {
     private let panel: ShelfPanel
     private let shelfView: ShelfView
     private let ingestor: DropIngestor
+    private let storage: ItemStorage
+    private let preferences: Preferences
     private let thumbnails: ThumbnailProvider
+    private let itemList: ItemListView
+    /// Mouse monitors that collapse the item list on a click outside the shelf; empty while collapsed.
+    private var outsideClickMonitors: [Any] = []
     private var accessTokens: [SecurityScopedAccess]
     private var isClosed = false
     private var pendingDeliveries = 0 {
@@ -28,22 +35,31 @@ final class ShelfController {
         accessTokens: [SecurityScopedAccess] = [],
         appearance: ShelfAppearance,
         ingestor: DropIngestor,
+        storage: ItemStorage,
+        preferences: Preferences,
         thumbnails: ThumbnailProvider
     ) {
         self.id = id
         self.ingestor = ingestor
+        self.storage = storage
+        self.preferences = preferences
         self.thumbnails = thumbnails
         self.accessTokens = accessTokens
         panel = ShelfPanel(contentRect: NSRect(origin: .zero, size: Self.size))
-        shelfView = ShelfView(frame: NSRect(origin: .zero, size: Self.size), appearance: appearance)
+        itemList = ItemListView(thumbnails: thumbnails)
+        itemList.mode = preferences.itemListMode
+        shelfView = ShelfView(
+            frame: NSRect(origin: .zero, size: Self.size), appearance: appearance, itemList: itemList)
         panel.contentView = shelfView
         panel.hasShadow = !shelfView.backdropDrawsOwnShadow
         shelfView.delegate = self
+        itemList.delegate = self
         add(items)
     }
 
     #if DEBUG
         var debugShelfView: ShelfView? { shelfView }
+        var debugItemList: ItemListView { itemList }
     #endif
 
     var appearance: ShelfAppearance {
@@ -87,8 +103,96 @@ final class ShelfController {
                 panel.contentView = nil
             }
         }
+        stopWatchingOutsideClicks()
+        itemList.reset()
         accessTokens.removeAll()
         onClose?(self)
+    }
+
+    // MARK: Item list
+
+    var isExpanded: Bool { shelfView.isExpanded }
+
+    /// Opens the item list, growing the shelf downward from its top edge.
+    func expand() {
+        guard !isClosed, !isExpanded, !items.isEmpty else { return }
+        itemList.mode = preferences.itemListMode
+        resizePanel(to: Self.expandedSize)
+        shelfView.setExpanded(true, animated: !reducesMotion)
+        panel.makeKey()
+        itemList.focus()
+        if preferences.collapsesItemListOnOutsideClick {
+            watchOutsideClicks()
+        }
+    }
+
+    /// Closes the item list and shrinks the shelf back to its pile.
+    func collapse() {
+        guard isExpanded else { return }
+        stopWatchingOutsideClicks()
+        shelfView.setExpanded(false, animated: !reducesMotion)
+        resizePanel(to: Self.size)
+    }
+
+    private var reducesMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
+    private func resizePanel(to size: NSSize) {
+        let visible = (panel.screen ?? NSScreen.main)?.visibleFrame ?? panel.frame
+        let frame = PanelGeometry.resized(panel.frame, to: size, within: visible)
+        guard !reducesMotion else {
+            panel.setFrame(frame, display: true)
+            return
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.22
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            panel.animator().setFrame(frame, display: true)
+        }
+    }
+
+    /// Clicks in other apps (global monitor) or on another shelf (local monitor) collapse the list.
+    /// Clicks in this shelf, its context menus and the Quick Look panel it opened do not. Mouse monitors
+    /// need no special permission (ADR 0003).
+    private func watchOutsideClicks() {
+        guard outsideClickMonitors.isEmpty else { return }
+        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        if let global = NSEvent.addGlobalMonitorForEvents(
+            matching: mask,
+            handler: { [weak self] _ in
+                MainActor.assumeIsolated { self?.collapse() }
+            })
+        {
+            outsideClickMonitors.append(global)
+        }
+        if let local = NSEvent.addLocalMonitorForEvents(
+            matching: mask,
+            handler: { [weak self] event in
+                MainActor.assumeIsolated {
+                    guard let self, let other = event.window as? ShelfPanel, other !== self.panel else { return }
+                    self.collapse()
+                }
+                return event
+            })
+        {
+            outsideClickMonitors.append(local)
+        }
+    }
+
+    private func stopWatchingOutsideClicks() {
+        outsideClickMonitors.forEach(NSEvent.removeMonitor)
+        outsideClickMonitors.removeAll()
+    }
+
+    /// Removes items from the shelf. Their files stay where they are.
+    private func remove(_ ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        items.removeAll { ids.contains($0.id) }
+        let remaining = Set(items.map(\.url.standardizedFileURL))
+        accessTokens.removeAll { !remaining.contains($0.url.standardizedFileURL) }
+        shelfView.setItems(items)
+        if items.isEmpty {
+            collapse()
+        }
     }
 
     private func add(_ newItems: [ShelfItem]) {
@@ -128,6 +232,41 @@ extension ShelfController: ShelfViewDelegate {
 
     func shelfViewDidRequestClose(_ view: ShelfView) {
         close()
+    }
+
+    func shelfViewDidRequestExpand(_ view: ShelfView) {
+        expand()
+    }
+}
+
+extension ShelfController: ItemListViewDelegate {
+    func itemListView(_ view: ItemListView, removeItemsWithIDs ids: Set<UUID>) {
+        remove(ids)
+    }
+
+    func itemListView(_ view: ItemListView, renameItemWithID id: UUID, to name: String) throws {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        let item = items[index]
+        guard item.origin == .materialized else { throw FileRename.Failure.notOwned }
+        let renamed = try storage.rename(item.url, to: name)
+        items[index] = ShelfItem(id: item.id, url: renamed, origin: item.origin)
+        shelfView.setItems(items)
+    }
+
+    func itemListView(_ view: ItemListView, didDragOutItemsWithIDs ids: Set<UUID>, operation: NSDragOperation) {
+        remove(ids)
+        // As with the pile: once everything has been moved away, the shelf has done its job.
+        if items.isEmpty {
+            close()
+        }
+    }
+
+    func itemListView(_ view: ItemListView, didSwitchTo mode: ItemListMode) {
+        preferences.itemListMode = mode
+    }
+
+    func itemListViewDidRequestCollapse(_ view: ItemListView) {
+        collapse()
     }
 }
 

@@ -7,11 +7,13 @@ protocol ShelfViewDelegate: AnyObject {
     func shelfView(_ view: ShelfView, acceptDropFrom pasteboard: NSPasteboard) -> Bool
     func shelfView(_ view: ShelfView, didEndDraggingItemsWith operation: NSDragOperation)
     func shelfViewDidRequestClose(_ view: ShelfView)
+    func shelfViewDidRequestExpand(_ view: ShelfView)
 }
 
 /// Content of a shelf: the item pile and caption, a drop target, and a drag source.
 ///
-/// Dragging from the pile drags the items out. Dragging anywhere else moves the window.
+/// Dragging from the pile drags the items out. Dragging anywhere else moves the window. Expanded, the
+/// shelf shows its ``ItemListView`` in place of the pile; drops still land anywhere on it.
 final class ShelfView: NSView {
     weak var delegate: ShelfViewDelegate?
 
@@ -25,16 +27,28 @@ final class ShelfView: NSView {
 
     /// Whether dropped content is still arriving (file promises, link previews); shows a spinner.
     var isReceiving = false {
-        didSet { if isReceiving != oldValue { renderChrome() } }
+        didSet {
+            guard isReceiving != oldValue else { return }
+            itemList.isReceiving = isReceiving
+            renderChrome()
+        }
     }
+
+    /// Whether the item list is showing instead of the pile.
+    private(set) var isExpanded = false
+
+    let itemList: ItemListView
 
     private let backdrop: ShelfBackdrop
     private let content = NSView()
+    /// The collapsed state's views (pile, caption, badge, empty state, spinner), hidden as one.
+    private let pileContainer = NSView()
     private let pileView = ItemPileView()
     private let emptyStateView = NSImageView()
     private let captionField = NSTextField(labelWithString: "")
     private let badge = CountBadge()
     private let closeButton = NSButton()
+    private let expandButton = NSButton()
     private let spinner = NSProgressIndicator()
     private let dropHighlight: DropHighlightView
 
@@ -61,8 +75,9 @@ final class ShelfView: NSView {
     /// Side length, in points, of the preview area; thumbnails are requested at this size.
     static var previewSide: CGFloat { pileSide }
 
-    init(frame frameRect: NSRect, appearance: ShelfAppearance) {
+    init(frame frameRect: NSRect, appearance: ShelfAppearance, itemList: ItemListView) {
         appearanceStyle = appearance
+        self.itemList = itemList
         backdrop = ShelfBackdrop.make(cornerRadius: Self.cornerRadius)
         dropHighlight = DropHighlightView(cornerRadius: Self.cornerRadius)
         super.init(frame: frameRect)
@@ -86,6 +101,48 @@ final class ShelfView: NSView {
         let ids = Set(items.map(\.id))
         thumbnails = thumbnails.filter { ids.contains($0.key) }
         renderItems(animated: true)
+        itemList.setShelfItems(items)
+    }
+
+    /// Switches between the pile and the item list. The window is resized separately, by the controller.
+    func setExpanded(_ expanded: Bool, animated: Bool) {
+        guard expanded != isExpanded else { return }
+        isExpanded = expanded
+        if expanded {
+            itemList.isHidden = false
+            itemList.willAppear()
+        } else {
+            itemList.reset()
+            collapsedViews.forEach { $0.isHidden = false }
+        }
+        renderChrome()
+        guard animated else {
+            finishExpansionChange()
+            return
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.2
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            collapsedViews.forEach { $0.animator().alphaValue = expanded ? 0 : 1 }
+            itemList.animator().alphaValue = expanded ? 1 : 0
+        } completionHandler: {
+            Task { @MainActor in self.finishExpansionChange() }
+        }
+    }
+
+    /// Views shown only while collapsed.
+    private var collapsedViews: [NSView] { [pileContainer, expandButton] }
+
+    /// Settles the final state of an expand or collapse, hiding whichever side is out of view so it takes
+    /// no clicks. Safe to call after the state flipped again mid-animation.
+    private func finishExpansionChange() {
+        collapsedViews.forEach {
+            $0.alphaValue = isExpanded ? 0 : 1
+            $0.isHidden = isExpanded
+        }
+        itemList.alphaValue = isExpanded ? 1 : 0
+        itemList.isHidden = !isExpanded
+        renderChrome()
     }
 
     func setThumbnail(_ image: NSImage, for itemID: UUID) {
@@ -104,6 +161,18 @@ final class ShelfView: NSView {
         }
 
         var debugPileSummary: String { pileView.debugLayerSummary }
+
+        /// Which views a click and a drop would reach at the center of the shelf.
+        var debugRoutingSummary: String {
+            let center = NSPoint(x: frame.midX, y: frame.midY - 40)
+            let hit = hitTest(center)
+            var dropTarget: NSView? = hit
+            while let candidate = dropTarget, candidate.registeredDraggedTypes.isEmpty {
+                dropTarget = candidate.superview
+            }
+            return "click -> \(hit.map { String(describing: type(of: $0)) } ?? "nil"), "
+                + "drop -> \(dropTarget.map { String(describing: type(of: $0)) } ?? "nil")"
+        }
 
         func debugSetDropHighlight(_ highlighted: Bool) {
             isDropTargeted = highlighted
@@ -154,11 +223,30 @@ final class ShelfView: NSView {
         closeButton.toolTip = "Close Shelf"
         closeButton.alphaValue = 0
 
+        expandButton.image = NSImage(
+            systemSymbolName: "chevron.down.circle.fill", accessibilityDescription: "Show All Items"
+        )?.withSymbolConfiguration(.init(pointSize: 15, weight: .regular))
+        expandButton.isBordered = false
+        expandButton.imagePosition = .imageOnly
+        expandButton.contentTintColor = .secondaryLabelColor
+        expandButton.target = self
+        expandButton.action = #selector(expandClicked)
+        expandButton.toolTip = "Show All Items"
+        expandButton.alphaValue = 0
+
+        itemList.isHidden = true
+        itemList.alphaValue = 0
+
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
 
-        for subview in [pileView, emptyStateView, badge, captionField, closeButton, spinner] {
+        for subview in [pileView, emptyStateView, badge, captionField, spinner] {
+            subview.translatesAutoresizingMaskIntoConstraints = false
+            pileContainer.addSubview(subview)
+        }
+        // The item list goes first, so the close button stays on top of it when expanded.
+        for subview in [itemList, pileContainer, closeButton, expandButton] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(subview)
         }
@@ -199,6 +287,19 @@ final class ShelfView: NSView {
 
             closeButton.topAnchor.constraint(equalTo: content.topAnchor, constant: 10),
             closeButton.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 10),
+
+            expandButton.topAnchor.constraint(equalTo: content.topAnchor, constant: 10),
+            expandButton.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -10),
+
+            pileContainer.topAnchor.constraint(equalTo: content.topAnchor),
+            pileContainer.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            pileContainer.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            pileContainer.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+
+            itemList.topAnchor.constraint(equalTo: content.topAnchor),
+            itemList.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            itemList.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            itemList.trailingAnchor.constraint(equalTo: content.trailingAnchor),
         ])
     }
 
@@ -241,11 +342,14 @@ final class ShelfView: NSView {
 
     private func updateCloseButtonVisibility() {
         // Hidden until the pointer is over the shelf, keeping the resting state clean. An empty shelf
-        // always shows it, since closing is the only thing to do there.
-        let visible = isHovered || items.isEmpty
+        // always shows the close button, since closing is the only thing to do there; the item list
+        // always shows it too, beside its own header controls.
+        let closeVisible = isHovered || items.isEmpty || isExpanded
+        let expandVisible = isHovered && !items.isEmpty && !isExpanded && !isDropTargeted
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.15
-            closeButton.animator().alphaValue = visible ? 1 : 0
+            closeButton.animator().alphaValue = closeVisible ? 1 : 0
+            expandButton.animator().alphaValue = expandVisible ? 1 : 0
         }
     }
 
@@ -266,13 +370,18 @@ final class ShelfView: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    /// Routes every click to this view except clicks on the close button, so subviews never
-    /// swallow the press that starts a drag.
+    /// Collapsed, routes every click to this view except clicks on the close and expand buttons, so
+    /// subviews never swallow the press that starts a drag. Expanded, the item list handles its own clicks;
+    /// presses that reach this view (the header, the margins) move the window.
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard frame.contains(point) else { return nil }
+        if isExpanded {
+            return super.hitTest(point) ?? self
+        }
         let local = convert(point, from: superview)
-        if closeButton.alphaValue > 0, closeButton.convert(closeButton.bounds, to: self).contains(local) {
-            return closeButton
+        for button in [closeButton, expandButton]
+        where button.alphaValue > 0 && button.convert(button.bounds, to: self).contains(local) {
+            return button
         }
         return self
     }
@@ -290,7 +399,7 @@ final class ShelfView: NSView {
         dragHasStarted = true
 
         let pressPoint = convert(start, from: nil)
-        if !items.isEmpty, pileFrame.insetBy(dx: -8, dy: -8).contains(pressPoint) {
+        if !isExpanded, !items.isEmpty, pileFrame.insetBy(dx: -8, dy: -8).contains(pressPoint) {
             beginDraggingItems(with: mouseDownEvent)
         } else {
             window?.performDrag(with: mouseDownEvent)
@@ -304,6 +413,10 @@ final class ShelfView: NSView {
 
     @objc private func closeClicked() {
         delegate?.shelfViewDidRequestClose(self)
+    }
+
+    @objc private func expandClicked() {
+        delegate?.shelfViewDidRequestExpand(self)
     }
 
     private var pileFrame: NSRect {
@@ -333,7 +446,7 @@ extension ShelfView: NSDraggingSource {
         -> NSDragOperation
     {
         // Let the destination decide: Finder moves within a volume and copies across volumes.
-        context == .outsideApplication ? [.copy, .move, .link, .generic, .delete] : [.copy, .generic]
+        ItemDragOperations.mask(for: context)
     }
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
@@ -379,8 +492,8 @@ extension ShelfView {
     }
 
     private func dropOperation(for sender: NSDraggingInfo) -> NSDragOperation {
-        // Dropping a shelf's items back onto the same shelf is a no-op.
-        if let source = sender.draggingSource as? ShelfView, source === self {
+        // Dropping a shelf's items back onto the same shelf (from the pile or its item list) is a no-op.
+        if let source = sender.draggingSource as? NSView, source === self || source.isDescendant(of: self) {
             return []
         }
         let mask = sender.draggingSourceOperationMask

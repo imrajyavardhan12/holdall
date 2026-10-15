@@ -38,6 +38,9 @@ final class StatusItemController: NSObject {
         previews.state = preferences.fetchesLinkPreviews ? .on : .off
         previews.toolTip = "Fetch the title and preview image of dropped links"
         menu.addItem(previews)
+        let outsideClick = item("Close Item List When Clicking Outside", action: #selector(toggleOutsideClickCollapse))
+        outsideClick.state = preferences.collapsesItemListOnOutsideClick ? .on : .off
+        menu.addItem(outsideClick)
         let login = item("Launch at Login", action: #selector(toggleLaunchAtLogin))
         login.state = LaunchAtLogin.isEnabled ? .on : .off
         menu.addItem(login)
@@ -124,6 +127,10 @@ final class StatusItemController: NSObject {
 
     @objc private func toggleLinkPreviews() {
         preferences.fetchesLinkPreviews.toggle()
+    }
+
+    @objc private func toggleOutsideClickCollapse() {
+        preferences.collapsesItemListOnOutsideClick.toggle()
     }
 
     @objc private func toggleLaunchAtLogin() {
