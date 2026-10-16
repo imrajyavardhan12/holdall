@@ -10,7 +10,7 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
 - `make lint` / `make format`: swift-format check / fix (config in `.swift-format`)
 - Debug builds accept `open Holdall.app --args -HoldallDebugDrop "<url or text>"` to exercise a drop end to end,
   and `-HoldallDebugSnapshot YES` to render a sample shelf (resting, drop highlight, item grid, item list,
-  folder; it fetches two live Wikipedia links) to PNGs in
+  folder; it fetches live links, including a short and a repeated one) to PNGs in
   `~/Library/Containers/io.github.imrajyavardhan12.Holdall/Data/tmp/Snapshots/` and log rename, remove and
   Quick Look checks. Review UI changes this way.
 - Logs: `/usr/bin/log show --last 10m --predicate 'subsystem == "io.github.imrajyavardhan12.Holdall"'`
@@ -29,8 +29,8 @@ Never edit or commit `Holdall.xcodeproj`; change `project.yml` and run `make pro
 - `Packages/HoldallKit/Sources/ShakeDetection`: pure gesture logic. No AppKit, no clocks; timestamps are inputs.
 - `Packages/HoldallKit/Sources/ShelfCore`: `ShelfItem`, `DropPlan` (pure choice of representation),
   `DroppedContent` (pasteboard reading), `ItemStorage`, `LinkMetadataParser`, `RecentShelfArchive`,
-  `NetworkPolicy`, `LinkArtwork` (which picture a link gets), `ItemFacts`, `FileRename`, `FolderContents`,
-  `PanelGeometry`, security-scope helpers.
+  `NetworkPolicy`, `LinkArtwork` (which picture a link gets), `LinkFiles` (link identity, redirect destination),
+  `ItemFacts`, `FileRename`, `FolderContents`, `PanelGeometry`, security-scope helpers.
 - `Packages/HoldallKit/Sources/Activation`: `DragActivationMonitor` (global mouse monitors and drag-pasteboard check).
 - `docs/adr/`: architecture decisions. Read them before changing sandboxing, drag detection, or the item model.
   Add a new ADR for any decision of similar weight.

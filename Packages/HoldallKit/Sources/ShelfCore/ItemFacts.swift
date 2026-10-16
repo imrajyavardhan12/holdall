@@ -10,12 +10,18 @@ public struct ItemFacts: Equatable, Sendable {
     public var childCount: Int?
     /// Where a link file points.
     public var linkURL: URL?
+    /// Where that link leads after redirects, when it is another site (`LinkDestination`).
+    public var destinationURL: URL?
 
-    public init(byteCount: Int64? = nil, pixelSize: PixelSize? = nil, childCount: Int? = nil, linkURL: URL? = nil) {
+    public init(
+        byteCount: Int64? = nil, pixelSize: PixelSize? = nil, childCount: Int? = nil, linkURL: URL? = nil,
+        destinationURL: URL? = nil
+    ) {
         self.byteCount = byteCount
         self.pixelSize = pixelSize
         self.childCount = childCount
         self.linkURL = linkURL
+        self.destinationURL = destinationURL
     }
 
     /// Reads everything known about `url`. Folder sizes take a while: call it off the main thread.
@@ -29,33 +35,25 @@ public struct ItemFacts: Equatable, Sendable {
             if type.conforms(to: .image) {
                 facts.pixelSize = PixelSize.ofImage(at: url)
             } else if ShelfItem.isLinkFile(url) {
-                facts.linkURL = linkAddress(in: url)
+                facts.linkURL = ShelfItem.linkAddress(of: url)
+                facts.destinationURL = LinkDestination.recorded(on: url)
             }
         }
         return facts
-    }
-
-    /// The `URL` entry of a `.webloc` / `.inetloc` property list.
-    static func linkAddress(in file: URL) -> URL? {
-        guard let data = try? Data(contentsOf: file, options: .mappedIfSafe), data.count < 64 * 1024,
-            let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-            let string = plist["URL"] as? String
-        else { return nil }
-        return URL(string: string)
     }
 
     // MARK: Describing
 
     /// One short line for a grid tile.
     public var summary: String {
-        if let linkURL { return Self.site(of: linkURL) }
+        if let link = destinationURL ?? linkURL { return Self.site(of: link) }
         if let childCount { return Self.itemCount(childCount) }
         return join([pixelSize.map(Self.dimensions), byteCount.map(Self.bytes)])
     }
 
     /// The line under a list row's name, starting with the item's kind.
     public func detail(kind: String) -> String {
-        if let linkURL { return Self.address(of: linkURL) }
+        if let link = destinationURL ?? linkURL { return Self.address(of: link) }
         let count = childCount.flatMap { $0 > 0 ? Self.itemCount($0) : nil }
         return join([kind, count, pixelSize.map(Self.dimensions), byteCount.map(Self.bytes)])
     }

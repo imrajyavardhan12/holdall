@@ -24,6 +24,10 @@ final class ShelfController {
     /// Mouse monitors that collapse the item list on a click outside the shelf; empty while collapsed.
     private var outsideClickMonitors: [Any] = []
     private var accessTokens: [SecurityScopedAccess]
+    /// The address (`LinkIdentity` key) of each link item, and of links still being fetched, so a shelf
+    /// holds each link once.
+    private var linkKeys: [UUID: String] = [:]
+    private var pendingLinkKeys: Set<String> = []
     private var isClosed = false
     private var pendingDeliveries = 0 {
         didSet { shelfView.isReceiving = pendingDeliveries > 0 }
@@ -187,6 +191,7 @@ final class ShelfController {
     private func remove(_ ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
         items.removeAll { ids.contains($0.id) }
+        linkKeys = linkKeys.filter { !ids.contains($0.key) }
         let remaining = Set(items.map(\.url.standardizedFileURL))
         accessTokens.removeAll { !remaining.contains($0.url.standardizedFileURL) }
         shelfView.setItems(items)
@@ -195,13 +200,44 @@ final class ShelfController {
         }
     }
 
+    /// Adds items that aren't on the shelf yet. The same file, or a link to the same address, is pointed
+    /// out instead of added twice.
     private func add(_ newItems: [ShelfItem]) {
-        let existing = Set(items.map(\.url.standardizedFileURL))
-        let fresh = newItems.filter { !existing.contains($0.url.standardizedFileURL) }
+        var itemForFile = Dictionary(items.map { ($0.url.standardizedFileURL, $0.id) }, uniquingKeysWith: { a, _ in a })
+        var itemForLink = Dictionary(linkKeys.map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        var fresh: [ShelfItem] = []
+        var alreadyHere: Set<UUID> = []
+        for item in newItems {
+            let file = item.url.standardizedFileURL
+            let link = ShelfItem.linkAddress(of: item.url).map(LinkIdentity.key(for:))
+            if let existing = itemForFile[file] ?? link.flatMap({ itemForLink[$0] }) {
+                alreadyHere.insert(existing)
+                continue
+            }
+            fresh.append(item)
+            itemForFile[file] = item.id
+            if let link {
+                itemForLink[link] = item.id
+                linkKeys[item.id] = link
+            }
+        }
+        if !alreadyHere.isEmpty {
+            pointOut(alreadyHere)
+        }
         guard !fresh.isEmpty else { return }
         items.append(contentsOf: fresh)
         shelfView.setItems(items)
         loadThumbnails(for: fresh)
+    }
+
+    /// Shows that dropped items were already on the shelf: the list selects them, the pile says so.
+    private func pointOut(_ ids: Set<UUID>) {
+        Log.shelf.notice("Skipped \(ids.count, privacy: .public) item(s) already on the shelf")
+        if isExpanded {
+            itemList.reveal(itemIDs: ids, saying: "Already on this shelf")
+        } else {
+            shelfView.showNotice("Already on Shelf")
+        }
     }
 
     /// Requests content previews; each appears as soon as it is ready.
@@ -282,6 +318,10 @@ extension ShelfController {
         Log.shelf.notice(
             "Drop accepted as \(content.kind, privacy: .public). Offered types: \(offeredTypes, privacy: .public)")
 
+        if case .webLinks(let urls) = content {
+            ingestLinks(urls)
+            return true
+        }
         let ingestion = ingestor.ingest(content) { [weak self] delivered in
             guard let self else { return }
             pendingDeliveries -= 1
@@ -290,6 +330,40 @@ extension ShelfController {
         pendingDeliveries += ingestion.pendingCount
         add(ingestion.immediate)
         return true
+    }
+
+    /// Links already on the shelf, or still being fetched for it, are pointed out rather than fetched again.
+    private func ingestLinks(_ urls: [URL]) {
+        let itemForLink = Dictionary(linkKeys.map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        var claimed = pendingLinkKeys
+        var alreadyHere: Set<UUID> = []
+        var fresh: [(url: URL, key: String)] = []
+        for url in urls {
+            let key = LinkIdentity.key(for: url)
+            if let existing = itemForLink[key] {
+                alreadyHere.insert(existing)
+            } else if claimed.insert(key).inserted {
+                fresh.append((url, key))
+            }
+        }
+        if fresh.count < urls.count {
+            pointOut(alreadyHere)
+        }
+
+        for (url, key) in fresh {
+            pendingLinkKeys.insert(key)
+            let ingestion = ingestor.ingest(.webLinks([url])) { [weak self] delivered in
+                guard let self else { return }
+                pendingLinkKeys.remove(key)
+                pendingDeliveries -= 1
+                add(delivered)
+            }
+            if ingestion.pendingCount == 0 {
+                pendingLinkKeys.remove(key)
+            }
+            pendingDeliveries += ingestion.pendingCount
+            add(ingestion.immediate)
+        }
     }
 }
 

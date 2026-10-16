@@ -33,6 +33,15 @@ public struct ShelfItem: Identifiable, Hashable, Sendable {
             ? url.deletingPathExtension().lastPathComponent : FileManager.default.displayName(atPath: url.path)
     }
 
+    /// The address a link file points to: the `URL` entry of its property list.
+    public static func linkAddress(of file: URL) -> URL? {
+        guard isLinkFile(file), let data = try? Data(contentsOf: file, options: .mappedIfSafe), data.count < 64 * 1024,
+            let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+            let string = plist["URL"] as? String
+        else { return nil }
+        return URL(string: string)
+    }
+
     /// Whether `url` is a link file (`.webloc` for web pages, `.inetloc` for other addresses).
     public static func isLinkFile(_ url: URL) -> Bool {
         ["webloc", "inetloc"].contains(url.pathExtension.lowercased())

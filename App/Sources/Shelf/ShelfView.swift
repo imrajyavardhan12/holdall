@@ -46,6 +46,8 @@ final class ShelfView: NSView {
     private let pileView = ItemPileView()
     private let emptyStateView = NSImageView()
     private let captionField = NSTextField(labelWithString: "")
+    private var notice: String?
+    private var noticeResetTask: Task<Void, Never>?
     private let badge = CountBadge()
     private let closeButton = NSButton()
     private let expandButton = NSButton()
@@ -316,6 +318,19 @@ final class ShelfView: NSView {
         renderChrome()
     }
 
+    /// Shows `text` in place of the caption for a moment, such as "Already on Shelf".
+    func showNotice(_ text: String) {
+        notice = text
+        renderChrome()
+        noticeResetTask?.cancel()
+        noticeResetTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard let self, !Task.isCancelled else { return }
+            notice = nil
+            renderChrome()
+        }
+    }
+
     /// Caption, badge, empty state, and spinner, which depend on items, hover, and drop state.
     private func renderChrome() {
         let isEmpty = items.isEmpty
@@ -324,6 +339,8 @@ final class ShelfView: NSView {
 
         if isDropTargeted {
             captionField.stringValue = "Drop to Add"
+        } else if let notice {
+            captionField.stringValue = notice
         } else if isEmpty {
             captionField.stringValue = isReceiving ? "Receiving…" : "Drop Here"
         } else {

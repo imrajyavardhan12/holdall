@@ -12,6 +12,8 @@ struct LinkPreview {
 
     let title: String?
     let artwork: Artwork?
+    /// The address the page was finally served from, after redirects.
+    let destination: URL?
 }
 
 /// Fetches a page's preview metadata (title, `og:image`, icon). Requires `network.client` (ADR 0005).
@@ -38,12 +40,14 @@ enum LinkPreviewFetcher {
             let (page, response) = try await BoundedDownloader.fetch(
                 url, limit: maximumPageBytes, timeout: timeout, headers: headers)
             guard response.mimeType?.contains("html") ?? true else {
-                return nil  // Not a web page (a PDF, an image file, ...): no preview metadata.
+                // Not a web page (a PDF, an image file, ...): no preview metadata, but still where it led.
+                return LinkPreview(title: nil, artwork: nil, destination: response.url)
             }
             let html = String(decoding: page, as: UTF8.self)
             let metadata = LinkMetadataParser.parse(html: html, pageURL: response.url ?? url)
 
-            return LinkPreview(title: metadata.title, artwork: await artwork(for: metadata))
+            return LinkPreview(
+                title: metadata.title, artwork: await artwork(for: metadata), destination: response.url)
         } catch {
             Log.shelf.notice("Link preview unavailable: \(error.localizedDescription, privacy: .public)")
             return nil

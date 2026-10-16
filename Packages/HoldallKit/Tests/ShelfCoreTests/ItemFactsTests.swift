@@ -46,6 +46,12 @@ struct ItemFactsTests {
         let file = try storage.writeWebLink(page, title: "Disney+ Hotstar - Wikipedia")
         #expect(try ItemFacts.read(file).linkURL == page)
 
+        // Where a shortened link really goes, when Holdall followed it.
+        let short = try storage.writeWebLink(try #require(URL(string: "https://t.co/abc")), title: "Agents")
+        let article = try #require(URL(string: "https://example.com/agents"))
+        try LinkDestination.record(article, on: short)
+        #expect(try ItemFacts.read(short).destinationURL == article)
+
         let broken = try directory.makeFile(named: "Broken.webloc", contents: "not a plist")
         #expect(try ItemFacts.read(broken).linkURL == nil)
     }
@@ -61,6 +67,14 @@ struct ItemFactsTests {
         let home = ItemFacts(byteCount: 200, linkURL: URL(string: "https://en.wikipedia.org/"))
         #expect(home.summary == "en.wikipedia.org")
         #expect(home.detail(kind: "Web site location") == "en.wikipedia.org")
+    }
+
+    @Test func shortLinksAreDescribedByWhereTheyLead() throws {
+        let facts = ItemFacts(
+            byteCount: 200, linkURL: URL(string: "https://t.co/abc"),
+            destinationURL: URL(string: "https://www.example.com/agents"))
+        #expect(facts.summary == "example.com")
+        #expect(facts.detail(kind: "Web site location") == "example.com/agents")
     }
 
     @Test func imagesShowDimensionsAndSize() {

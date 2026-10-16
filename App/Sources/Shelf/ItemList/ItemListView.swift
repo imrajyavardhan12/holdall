@@ -47,6 +47,8 @@ final class ItemListView: NSView {
     private var listingTask: Task<Void, Never>?
     private var renameEditor: RenameEditor?
     private var statusMessage: String?
+    /// Whether the status message reports a failure (red) or is just informative.
+    private var statusIsError = true
     private var statusResetTask: Task<Void, Never>?
 
     private let header = NSView()
@@ -353,6 +355,19 @@ final class ItemListView: NSView {
         }
     }
 
+    /// Selects and scrolls to the shelf items with these IDs and says why, for example after the same item
+    /// was dropped again.
+    func reveal(itemIDs: Set<UUID>, saying message: String) {
+        if folderPath.isEmpty {
+            let indexes = IndexSet(entries.indices.filter { entries[$0].item.map { itemIDs.contains($0.id) } == true })
+            browser.selectedIndexes = indexes
+            if let first = indexes.first {
+                browser.scrollToEntry(at: first)
+            }
+        }
+        flashStatus(message, isError: false)
+    }
+
     private func select(_ url: URL) {
         guard let index = entries.firstIndex(where: { $0.url.standardizedFileURL == url.standardizedFileURL }) else {
             return
@@ -384,7 +399,7 @@ final class ItemListView: NSView {
     private func renderFooter() {
         if let statusMessage {
             footerField.stringValue = statusMessage
-            footerField.textColor = .systemRed
+            footerField.textColor = statusIsError ? .systemRed : .labelColor
             return
         }
         footerField.textColor = .secondaryLabelColor
@@ -408,8 +423,9 @@ final class ItemListView: NSView {
     }
 
     /// Shows a short message in the footer, such as why a rename was refused.
-    private func flashStatus(_ message: String) {
+    private func flashStatus(_ message: String, isError: Bool = true) {
         statusMessage = message
+        statusIsError = isError
         renderFooter()
         statusResetTask?.cancel()
         statusResetTask = Task { [weak self] in

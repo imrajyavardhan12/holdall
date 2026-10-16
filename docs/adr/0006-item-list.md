@@ -25,6 +25,9 @@ files Holdall may change.
   Owned files sit alone in their own directory, so a new name can't collide with another item.
   `FileRename.resolvedName` keeps the original extension, refuses names that start with a period or contain
   `/` or `:`, and enforces the 255-byte limit.
+- **A shelf holds each item once.** Dropping a file that is already on it, or a link to the same address
+  (`LinkIdentity`: scheme and host case and default ports don't matter; path, query and fragment do), adds
+  nothing: the list selects the existing item, or the pile says "Already on Shelf". A link still loading counts.
 - **Remove means "remove from shelf".** The file is never deleted. Dragging items out with a move (or to the Trash)
   removes them from the shelf, as dragging out of the pile does, and a shelf whose last item was moved closes.
 - **Folders can be opened and browsed, read-only.** Their contents can be previewed, opened, revealed, copied and

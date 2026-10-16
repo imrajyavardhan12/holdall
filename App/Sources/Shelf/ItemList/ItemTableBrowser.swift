@@ -62,6 +62,11 @@ final class ItemTableBrowser: NSScrollView, ItemBrowser {
         }
     }
 
+    func scrollToEntry(at index: Int) {
+        guard index < tableView.numberOfRows else { return }
+        tableView.scrollRowToVisible(index)
+    }
+
     func nameField(at index: Int) -> NSTextField? {
         guard index < tableView.numberOfRows else { return nil }
         tableView.scrollRowToVisible(index)

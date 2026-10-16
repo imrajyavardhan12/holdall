@@ -78,22 +78,11 @@ public enum CustomIconKind: String, Sendable {
     static let attributeName = "io.github.imrajyavardhan12.Holdall.custom-icon"
 
     public func record(on url: URL) throws {
-        let value = Data(rawValue.utf8)
-        let result = url.withUnsafeFileSystemRepresentation { path in
-            value.withUnsafeBytes { bytes in
-                setxattr(path, Self.attributeName, bytes.baseAddress, bytes.count, 0, 0)
-            }
-        }
-        guard result == 0 else { throw CocoaError(.fileWriteUnknown, userInfo: [NSURLErrorKey: url]) }
+        try ExtendedAttribute.write(rawValue, named: Self.attributeName, on: url)
     }
 
     public static func recorded(on url: URL) -> CustomIconKind? {
-        url.withUnsafeFileSystemRepresentation { path -> CustomIconKind? in
-            var buffer = [UInt8](repeating: 0, count: 16)
-            let length = getxattr(path, attributeName, &buffer, buffer.count, 0, 0)
-            guard length > 0 else { return nil }
-            return CustomIconKind(rawValue: String(decoding: buffer.prefix(length), as: UTF8.self))
-        }
+        ExtendedAttribute.read(named: attributeName, on: url).flatMap(CustomIconKind.init(rawValue:))
     }
 }
 

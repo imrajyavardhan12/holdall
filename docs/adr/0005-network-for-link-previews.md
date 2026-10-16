@@ -28,6 +28,9 @@ That metadata is only available by fetching the page.
 
   Quick Look can't tell a preview from a badge, so the kind is recorded on the file in an extended attribute
   (`CustomIconKind`). Previews are drawn like photos, badges like icons.
+- When the page was served from another site after redirects (a `t.co`, `bit.ly` or `youtu.be` link), that final
+  address is recorded on the file too (`LinkDestination`), and the item list shows where the link leads. The file
+  keeps the address that was dropped: rewriting it would change what the user saved.
 - Bound each request at 6 s; on timeout or failure, fall back to the host-named link file with no preview.
 - The fetch is user-visible and can be turned off: **Show Link Previews** (on by default).
 

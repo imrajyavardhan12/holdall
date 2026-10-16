@@ -60,9 +60,14 @@ final class ItemGridBrowser: NSScrollView, ItemBrowser {
         }
     }
 
+    func scrollToEntry(at index: Int) {
+        guard index < collectionView.numberOfItems(inSection: 0) else { return }
+        collectionView.scrollToItems(at: [IndexPath(item: index, section: 0)], scrollPosition: .nearestVerticalEdge)
+    }
+
     func nameField(at index: Int) -> NSTextField? {
         let indexPath = IndexPath(item: index, section: 0)
-        collectionView.scrollToItems(at: [indexPath], scrollPosition: .nearestHorizontalEdge)
+        collectionView.scrollToItems(at: [indexPath], scrollPosition: .nearestVerticalEdge)
         collectionView.layoutSubtreeIfNeeded()
         return (collectionView.item(at: indexPath) as? GridTile)?.nameField
     }

@@ -52,6 +52,7 @@ protocol ItemBrowser: NSView {
     /// The view that takes keyboard focus.
     var keyView: NSView { get }
     var selectedIndexes: IndexSet { get set }
+    func scrollToEntry(at index: Int)
     func reload()
     /// Updates the image and detail of visible entries without disturbing a rename in progress.
     func refresh(at indexes: IndexSet)
