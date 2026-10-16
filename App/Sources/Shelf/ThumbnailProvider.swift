@@ -1,5 +1,6 @@
 import AppKit
 import QuickLookThumbnailing
+import ShelfCore
 
 /// Produces content previews for files (photos, PDFs, videos, documents) via Quick Look.
 ///
@@ -19,6 +20,19 @@ final class ThumbnailProvider {
         let key = cacheKey(for: url, side: side) as NSString
         if let cached = cache.object(forKey: key) {
             return cached
+        }
+
+        switch CustomIconKind.recorded(on: url) {
+        case .icon:
+            // A site badge Holdall drew is an icon: Quick Look would return it as if it were content.
+            return nil
+        case .preview:
+            // A link's preview image, stored as its icon. Quick Look only returns a small copy of it.
+            let image = linkPreview(for: url, side: side, scale: scale)
+            if let image { cache.setObject(image, forKey: key) }
+            return image
+        case nil:
+            break
         }
 
         let request = QLThumbnailGenerator.Request(
@@ -41,6 +55,27 @@ final class ThumbnailProvider {
                 height: CGFloat(cgImage.height) / scale))
         cache.setObject(image, forKey: key)
         return image
+    }
+
+    /// The full-resolution icon, without the margin that fitted it into a square (`LinkIcon.fitted`).
+    private func linkPreview(for url: URL, side: CGFloat, scale: CGFloat) -> NSImage? {
+        var rect = NSRect(x: 0, y: 0, width: side * scale, height: side * scale)
+        guard
+            let icon = NSWorkspace.shared.icon(forFile: url.path).cgImage(
+                forProposedRect: &rect, context: nil, hints: nil)
+        else { return nil }
+        let trimmed = ImageTrimming.trimmed(icon)
+        return NSImage(
+            cgImage: trimmed,
+            size: NSSize(width: CGFloat(trimmed.width) / scale, height: CGFloat(trimmed.height) / scale))
+    }
+
+    /// The file's icon, sized for a `side`-point view. File icons come at a nominal 32 points; drawn larger
+    /// without resizing, custom icons (link artwork) use their 64-pixel version and look soft.
+    static func icon(for url: URL, side: CGFloat) -> NSImage {
+        let icon = NSWorkspace.shared.icon(forFile: url.path)
+        icon.size = NSSize(width: side, height: side)
+        return icon
     }
 
     private func cacheKey(for url: URL, side: CGFloat) -> String {

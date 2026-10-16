@@ -5,8 +5,8 @@ import ShelfCore
 @MainActor
 final class ShelfController {
     static let size = NSSize(width: 180, height: 180)
-    /// Size with the item list open: three columns of tiles.
-    static let expandedSize = NSSize(width: 340, height: 420)
+    /// Size with the item list open: three columns and three rows of tiles.
+    static let expandedSize = NSSize(width: 340, height: 452)
 
     let id: UUID
     private(set) var items: [ShelfItem] = []

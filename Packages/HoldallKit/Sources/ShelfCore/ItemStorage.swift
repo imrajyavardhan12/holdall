@@ -44,7 +44,12 @@ public struct ItemStorage: Sendable {
         let plist = try PropertyListSerialization.data(
             fromPropertyList: ["URL": url.absoluteString], format: .xml, options: 0
         )
-        return try write(plist, named: Self.webLinkFileName(for: url, title: title))
+        var file = try write(plist, named: Self.webLinkFileName(for: url, title: title))
+        // As browsers save links: Finder shows the page title alone.
+        var values = URLResourceValues()
+        values.hasHiddenExtension = true
+        try? file.setResourceValues(values)
+        return file
     }
 
     static func webLinkFileName(for url: URL, title: String?) -> String {

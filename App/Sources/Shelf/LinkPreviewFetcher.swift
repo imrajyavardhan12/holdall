@@ -1,10 +1,17 @@
 import AppKit
 import ShelfCore
 
-/// Title and preview image of a web page.
+/// Title and picture of a web page.
 struct LinkPreview {
+    enum Artwork {
+        /// The page's own preview image, large enough to fill a tile.
+        case preview(NSImage)
+        /// The site's icon, for a badge on the link icon, when the page has no usable preview.
+        case siteIcon(NSImage)
+    }
+
     let title: String?
-    let image: NSImage?
+    let artwork: Artwork?
 }
 
 /// Fetches a page's preview metadata (title, `og:image`, icon). Requires `network.client` (ADR 0005).
@@ -36,21 +43,35 @@ enum LinkPreviewFetcher {
             let html = String(decoding: page, as: UTF8.self)
             let metadata = LinkMetadataParser.parse(html: html, pageURL: response.url ?? url)
 
-            var image: NSImage?
-            for candidate in [metadata.imageURL, metadata.iconURL].compactMap({ $0 }) where image == nil {
-                image = try? await downloadImage(candidate)
-            }
-            return LinkPreview(title: metadata.title, image: image)
+            return LinkPreview(title: metadata.title, artwork: await artwork(for: metadata))
         } catch {
             Log.shelf.notice("Link preview unavailable: \(error.localizedDescription, privacy: .public)")
             return nil
         }
     }
 
-    private static func downloadImage(_ url: URL) async throws -> NSImage? {
+    /// The preview image if it is sharp enough (`LinkArtwork`), else the site icon if that is, else nothing.
+    /// A site logo is never stretched into a preview.
+    private static func artwork(for metadata: LinkMetadata) async -> LinkPreview.Artwork? {
+        if let url = metadata.imageURL, let (image, size) = try? await downloadImage(url) {
+            if LinkArtwork.isUsablePreview(size) { return .preview(image) }
+            Log.shelf.notice(
+                "Preview image too small or narrow (\(size.width, privacy: .public)×\(size.height, privacy: .public))")
+        }
+        if let url = metadata.iconURL, let (image, size) = try? await downloadImage(url),
+            LinkArtwork.isUsableSiteIcon(size)
+        {
+            return .siteIcon(image)
+        }
+        return nil
+    }
+
+    private static func downloadImage(_ url: URL) async throws -> (NSImage, PixelSize)? {
         let (data, response) = try await BoundedDownloader.fetch(
             url, limit: maximumImageBytes, timeout: timeout, headers: headers)
-        guard response.mimeType?.hasPrefix("image/") ?? true else { return nil }
-        return NSImage(data: data)
+        guard response.mimeType?.hasPrefix("image/") ?? true, let size = PixelSize.largest(in: data),
+            let image = NSImage(data: data)
+        else { return nil }
+        return (image, size)
     }
 }

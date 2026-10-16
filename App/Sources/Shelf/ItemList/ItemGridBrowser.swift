@@ -1,11 +1,11 @@
 import AppKit
 
-/// The item list as a grid of tiles: a preview or icon above a one-line name.
+/// The item list as a grid of tiles: a preview or icon above a one-line name and a line of facts.
 final class ItemGridBrowser: NSScrollView, ItemBrowser {
     weak var host: ItemBrowserHost?
 
     private let collectionView = GridCollectionView()
-    private static let tileSize = NSSize(width: 100, height: 100)
+    static let tileSize = NSSize(width: 100, height: 116)
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -20,7 +20,8 @@ final class ItemGridBrowser: NSScrollView, ItemBrowser {
         layout.itemSize = Self.tileSize
         layout.minimumInteritemSpacing = 4
         layout.minimumLineSpacing = 6
-        layout.sectionInset = NSEdgeInsets(top: 4, left: 10, bottom: 4, right: 10)
+        // Three columns fit beside a legacy (always visible) scroll bar too.
+        layout.sectionInset = NSEdgeInsets(top: 4, left: 6, bottom: 4, right: 6)
         collectionView.collectionViewLayout = layout
         collectionView.backgroundColors = [.clear]
         collectionView.isSelectable = true
@@ -78,7 +79,7 @@ final class ItemGridBrowser: NSScrollView, ItemBrowser {
         guard let host, index < host.entries.count else { return }
         let entry = host.entries[index]
         let (image, isPreview) = host.image(for: entry)
-        tile.show(image: image, isPreview: isPreview)
+        tile.show(image: image, isPreview: isPreview, summary: host.summary(for: entry))
         if updatingName {
             tile.setName(entry.displayName)
         }
@@ -182,6 +183,7 @@ private final class GridTile: NSCollectionViewItem {
     static let identifier = NSUserInterfaceItemIdentifier("GridTile")
 
     let nameField = NSTextField(labelWithString: "")
+    private let summaryField = NSTextField(labelWithString: "")
     private let well = ThumbnailWell()
     private let selectionBackground = NSView()
     private static let wellSide: CGFloat = 64
@@ -189,7 +191,7 @@ private final class GridTile: NSCollectionViewItem {
     var wellFrame: NSRect { well.frame }
 
     override func loadView() {
-        view = NSView(frame: NSRect(origin: .zero, size: NSSize(width: 100, height: 100)))
+        view = NSView(frame: NSRect(origin: .zero, size: ItemGridBrowser.tileSize))
         view.wantsLayer = true
 
         selectionBackground.wantsLayer = true
@@ -206,7 +208,14 @@ private final class GridTile: NSCollectionViewItem {
         nameField.layer?.cornerRadius = 4
         nameField.layer?.cornerCurve = .continuous
 
-        for subview in [selectionBackground, well, nameField] {
+        summaryField.alignment = .center
+        summaryField.lineBreakMode = .byTruncatingTail
+        summaryField.maximumNumberOfLines = 1
+        summaryField.cell?.usesSingleLineMode = true
+        summaryField.font = .systemFont(ofSize: 10)
+        summaryField.textColor = .secondaryLabelColor
+
+        for subview in [selectionBackground, well, nameField, summaryField] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
         }
@@ -224,6 +233,10 @@ private final class GridTile: NSCollectionViewItem {
             nameField.topAnchor.constraint(equalTo: well.bottomAnchor, constant: 9),
             nameField.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             nameField.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -6),
+
+            summaryField.topAnchor.constraint(equalTo: nameField.bottomAnchor, constant: 1),
+            summaryField.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            summaryField.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -6),
         ])
         renderSelection()
     }
@@ -238,13 +251,15 @@ private final class GridTile: NSCollectionViewItem {
         nameField.isEditable = false
     }
 
-    func show(image: NSImage, isPreview: Bool) {
+    func show(image: NSImage, isPreview: Bool, summary: String) {
         well.show(image: image, isPreview: isPreview)
+        summaryField.stringValue = summary
     }
 
     func setName(_ name: String) {
         guard nameField.currentEditor() == nil else { return }
         nameField.stringValue = name
+        nameField.lineBreakMode = .forName(name)
     }
 
     private func renderSelection() {

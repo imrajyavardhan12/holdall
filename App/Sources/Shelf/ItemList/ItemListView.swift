@@ -41,7 +41,7 @@ final class ItemListView: NSView {
 
     private let thumbnails: ThumbnailProvider
     private var images: [URL: (image: NSImage, isPreview: Bool)] = [:]
-    private var sizes: [URL: Int64] = [:]
+    private var facts: [URL: ItemFacts] = [:]
     private var kinds: [URL: String] = [:]
     private var loads: [URL: Task<Void, Never>] = [:]
     private var listingTask: Task<Void, Never>?
@@ -121,14 +121,14 @@ final class ItemListView: NSView {
         }
         let kept = Set(shelfItems.map(\.url))
         images = images.filter { kept.contains($0.key) }
-        sizes = sizes.filter { kept.contains($0.key) }
+        facts = facts.filter { kept.contains($0.key) }
         kinds = kinds.filter { kept.contains($0.key) }
         browser.selectedIndexes = []
     }
 
     #if DEBUG
         var debugSummary: String {
-            "mode=\(mode) entries=\(entries.count) images=\(images.count) sizes=\(sizes.count) "
+            "mode=\(mode) entries=\(entries.count) images=\(images.count) facts=\(facts.count) "
                 + "footer=\"\(footerField.stringValue)\""
         }
 
@@ -268,25 +268,27 @@ final class ItemListView: NSView {
         renderChrome()
     }
 
-    /// Requests thumbnails and sizes for entries not loaded yet. A finished load always stores an image
-    /// (the file icon when there is no preview), which marks the entry done even if its size was unreadable.
+    /// Requests thumbnails and facts (size, dimensions, ...) for entries not loaded yet. A finished load always
+    /// stores an image (the file icon when there is no preview), which marks the entry done even if its facts
+    /// were unreadable.
     private func startLoading() {
         let scale = window?.backingScaleFactor ?? 2
         for entry in entries where loads[entry.url] == nil && images[entry.url] == nil {
             let url = entry.url
             loads[url] = Task { [weak self, thumbnails] in
-                let sizeTask = Task.detached(priority: .utility) { try FolderContents.totalSize(of: url) }
+                let factsTask = Task.detached(priority: .utility) { try ItemFacts.read(url) }
                 let thumbnail = await thumbnails.thumbnail(for: url, side: Self.thumbnailSide, scale: scale)
-                let bytes = await withTaskCancellationHandler {
-                    try? await sizeTask.value
+                let found = await withTaskCancellationHandler {
+                    try? await factsTask.value
                 } onCancel: {
-                    sizeTask.cancel()
+                    factsTask.cancel()
                 }
                 guard let self, !Task.isCancelled else { return }
                 loads[url] = nil
-                images[url] = thumbnail.map { ($0, true) } ?? (NSWorkspace.shared.icon(forFile: url.path), false)
-                if let bytes {
-                    sizes[url] = bytes
+                images[url] =
+                    thumbnail.map { ($0, true) } ?? (ThumbnailProvider.icon(for: url, side: Self.thumbnailSide), false)
+                if let found {
+                    facts[url] = found
                 }
                 if let index = entries.firstIndex(where: { $0.url == url }) {
                     browser.refresh(at: [index])
@@ -398,7 +400,7 @@ final class ItemListView: NSView {
         } else {
             parts.append("\(selection.count) of \(entries.count) selected")
         }
-        let knownSizes = counted.compactMap { sizes[$0.url] }
+        let knownSizes = counted.compactMap { facts[$0.url]?.byteCount }
         if !counted.isEmpty, knownSizes.count == counted.count {
             parts.append(Self.byteFormatter.string(fromByteCount: knownSizes.reduce(0, +)))
         }
@@ -550,7 +552,11 @@ final class ItemListView: NSView {
 
 extension ItemListView: ItemBrowserHost {
     func image(for entry: ItemListEntry) -> (image: NSImage, isPreview: Bool) {
-        images[entry.url] ?? (NSWorkspace.shared.icon(forFile: entry.url.path), false)
+        images[entry.url] ?? (ThumbnailProvider.icon(for: entry.url, side: Self.thumbnailSide), false)
+    }
+
+    func summary(for entry: ItemListEntry) -> String {
+        facts[entry.url]?.summary ?? ""
     }
 
     func detail(for entry: ItemListEntry) -> String {
@@ -563,9 +569,7 @@ extension ItemListView: ItemBrowserHost {
                 ?? ""
             kinds[entry.url] = kind
         }
-        guard let size = sizes[entry.url] else { return kind }
-        let formatted = Self.byteFormatter.string(fromByteCount: size)
-        return kind.isEmpty ? formatted : "\(kind) · \(formatted)"
+        return (facts[entry.url] ?? ItemFacts()).detail(kind: kind)
     }
 
     func browserSelectionDidChange() {

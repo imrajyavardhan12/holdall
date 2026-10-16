@@ -30,8 +30,11 @@ files Holdall may change.
 - **Folders can be opened and browsed, read-only.** Their contents can be previewed, opened, revealed, copied and
   dragged out, but not renamed or removed. Access comes from the dropped folder's sandbox extension (or its
   security-scoped bookmark for restored shelves), which covers its contents.
-- **Sizes are computed off the main thread** (`FolderContents.totalSize`), are cancelled when the list stops showing
-  the entry, and don't follow symbolic links.
+- **Each item shows what identifies it** (`ItemFacts`): a link its site (its address in the list), an image its
+  pixel size and file size, a folder how many items it holds, anything else its size. Link files are shown
+  without `.webloc`, whatever Finder's extension setting, and are renamed without it.
+- **Facts are read off the main thread** (`ItemFacts.read`), are cancelled when the list stops showing the entry,
+  and folder sizes don't follow symbolic links.
 
 ## Consequences
 

@@ -53,6 +53,8 @@ struct ItemStorageTests {
         let plist = try PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil)
         let dictionary = try #require(plist as? [String: String])
         #expect(dictionary["URL"] == "https://example.com/page?q=1")
+        // Like links saved from a browser: Finder shows the title without ".webloc".
+        #expect(try url.resourceValues(forKeys: [.hasHiddenExtensionKey]).hasHiddenExtension == true)
     }
 
     @Test func webLinksAreNamedAfterThePageTitleWhenKnown() throws {

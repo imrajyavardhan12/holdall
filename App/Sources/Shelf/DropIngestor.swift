@@ -73,25 +73,37 @@ final class DropIngestor {
         return ShelfItem(url: url, origin: .materialized)
     }
 
-    /// Writes a `.webloc` named after the page title, with the page's preview image as its file icon,
-    /// so the preview also shows in Finder after the link is dragged out. Falls back to a plain
+    /// Writes a `.webloc` named after the page title, with the page's preview image (or the site badge)
+    /// as its file icon, so it also shows in Finder after the link is dragged out. Falls back to a plain
     /// link file when the page can't be reached.
     private func materializeLinkWithPreview(_ url: URL, deliver: @escaping @MainActor ([ShelfItem]) -> Void) {
         Task { @MainActor in
             let preview = await LinkPreviewFetcher.fetch(url)
             do {
                 let file = try storage.writeWebLink(url, title: preview?.title)
-                if let image = preview?.image {
-                    NSWorkspace.shared.setIcon(image, forFile: file.path, options: [])
+                let artwork = preview?.artwork
+                switch artwork {
+                case .preview(let image): setIcon(LinkIcon.fitted(preview: image), kind: .preview, on: file)
+                case .siteIcon(let icon): setIcon(LinkIcon.badged(with: icon), kind: .icon, on: file)
+                case nil: break
                 }
                 Log.shelf.notice(
-                    "Link stored (title: \(preview?.title != nil, privacy: .public), preview: \(preview?.image != nil, privacy: .public))"
+                    "Link stored (title: \(preview?.title != nil, privacy: .public), artwork: \(artwork.logDescription, privacy: .public))"
                 )
                 deliver([ShelfItem(url: file, origin: .materialized)])
             } catch {
                 Log.shelf.error("Could not store link: \(error.localizedDescription, privacy: .public)")
                 deliver([])
             }
+        }
+    }
+
+    private func setIcon(_ image: NSImage, kind: CustomIconKind, on file: URL) {
+        guard NSWorkspace.shared.setIcon(image, forFile: file.path, options: []) else { return }
+        do {
+            try kind.record(on: file)
+        } catch {
+            Log.shelf.error("Could not record icon kind: \(error.localizedDescription, privacy: .public)")
         }
     }
 
@@ -157,4 +169,14 @@ final class DropIngestor {
 @MainActor
 private final class PromiseState {
     var isSettled = false
+}
+
+extension LinkPreview.Artwork? {
+    fileprivate var logDescription: String {
+        switch self {
+        case .preview: "preview image"
+        case .siteIcon: "site badge"
+        case nil: "none"
+        }
+    }
 }

@@ -6,7 +6,9 @@ import ShelfCore
 @MainActor
 final class RenameEditor: NSObject, NSTextFieldDelegate {
     private weak var field: NSTextField?
-    private let fileName: String
+    private let editableName: String
+    /// Whether the extension is left out of the edited text (link files), so all of it is the base name.
+    private let hidesExtension: Bool
     private let displayName: String
     private let restoredTextColor: NSColor?
     private let onCommit: (String) -> Void
@@ -14,14 +16,16 @@ final class RenameEditor: NSObject, NSTextFieldDelegate {
     private var isFinished = false
 
     /// - Parameters:
-    ///   - onCommit: Called with the typed name when it differs from `fileName`.
+    ///   - onCommit: Called with the typed name when it changed. A hidden extension (links) is not shown
+    ///     while editing, so the typed name may lack it; `FileRename.resolvedName` adds it back.
     ///   - onFinish: Called once editing has ended, committed or not.
     init(
         field: NSTextField, fileName: String, displayName: String, onCommit: @escaping (String) -> Void,
         onFinish: @escaping () -> Void
     ) {
         self.field = field
-        self.fileName = fileName
+        editableName = FileRename.editableName(fileName: fileName, displayName: displayName)
+        hidesExtension = editableName != fileName
         self.displayName = displayName
         self.restoredTextColor = field.textColor
         self.onCommit = onCommit
@@ -30,7 +34,7 @@ final class RenameEditor: NSObject, NSTextFieldDelegate {
 
     func begin() {
         guard let field else { return }
-        field.stringValue = fileName
+        field.stringValue = editableName
         field.isEditable = true
         field.isSelectable = true
         field.drawsBackground = true
@@ -42,7 +46,9 @@ final class RenameEditor: NSObject, NSTextFieldDelegate {
             finish(commit: false)
             return
         }
-        field.currentEditor()?.selectedRange = FileRename.baseNameRange(of: fileName)
+        field.currentEditor()?.selectedRange =
+            hidesExtension
+            ? NSRange(location: 0, length: editableName.utf16.count) : FileRename.baseNameRange(of: editableName)
     }
 
     /// Ends editing, keeping what was typed.
@@ -79,7 +85,7 @@ final class RenameEditor: NSObject, NSTextFieldDelegate {
         field.drawsBackground = false
         field.textColor = restoredTextColor
         field.stringValue = displayName
-        if commit, proposed != fileName {
+        if commit, proposed != editableName {
             onCommit(proposed)
         }
         onFinish()

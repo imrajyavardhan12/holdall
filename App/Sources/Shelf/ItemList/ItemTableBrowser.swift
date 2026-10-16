@@ -216,5 +216,6 @@ private final class ListCell: NSTableCellView {
     func setName(_ name: String) {
         guard nameField.currentEditor() == nil else { return }
         nameField.stringValue = name
+        nameField.lineBreakMode = .forName(name)
     }
 }

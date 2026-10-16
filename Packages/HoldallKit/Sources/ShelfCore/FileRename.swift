@@ -43,6 +43,13 @@ public enum FileRename {
         return name
     }
 
+    /// The text to edit when renaming: the name as shown when that is the file name without its
+    /// extension (a hidden extension stays hidden, and `resolvedName` puts it back), otherwise the
+    /// file name itself.
+    public static func editableName(fileName: String, displayName: String) -> String {
+        displayName == (fileName as NSString).deletingPathExtension ? displayName : fileName
+    }
+
     /// The part of `name` before its extension, as a range for selecting it in a text field.
     public static func baseNameRange(of name: String) -> NSRange {
         NSRange(location: 0, length: (name as NSString).deletingPathExtension.utf16.count)

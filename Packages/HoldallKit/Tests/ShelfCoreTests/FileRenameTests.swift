@@ -44,6 +44,26 @@ struct FileRenameTests {
         #expect(FileRename.baseNameRange(of: "Notes") == NSRange(location: 0, length: 5))
         #expect(FileRename.baseNameRange(of: "Café.txt") == NSRange(location: 0, length: 4))
     }
+
+    @Test func linksAreShownWithoutTheirExtension() {
+        let link = URL(fileURLWithPath: "/tmp/Disney+ Hotstar - Wikipedia.webloc")
+        #expect(ShelfItem.displayName(of: link) == "Disney+ Hotstar - Wikipedia")
+        #expect(ShelfItem.displayName(of: URL(fileURLWithPath: "/tmp/Server.inetloc")) == "Server")
+
+        let file = URL(fileURLWithPath: "/tmp/Holiday.png")
+        #expect(ShelfItem.displayName(of: file) == FileManager.default.displayName(atPath: file.path))
+    }
+
+    @Test func renamingEditsTheNameAsShown() {
+        // A hidden extension stays hidden while editing; it is added back when the name is resolved.
+        #expect(
+            FileRename.editableName(fileName: "Disney+ Hotstar.webloc", displayName: "Disney+ Hotstar")
+                == "Disney+ Hotstar")
+        #expect(FileRename.editableName(fileName: "Holiday.png", displayName: "Holiday.png") == "Holiday.png")
+        #expect(FileRename.editableName(fileName: "Holiday.png", displayName: "Holiday") == "Holiday")
+        // A display name that differs in other ways (localized folders, "/" shown for ":") edits the real name.
+        #expect(FileRename.editableName(fileName: "a:b.txt", displayName: "a/b.txt") == "a:b.txt")
+    }
 }
 
 @Suite("ItemStorage rename")
@@ -73,6 +93,14 @@ struct ItemStorageRenameTests {
         #expect(renamed.lastPathComponent == "SHOPPING.txt")
         let names = try FileManager.default.contentsOfDirectory(atPath: renamed.deletingLastPathComponent().path)
         #expect(names == ["SHOPPING.txt"])
+    }
+
+    @Test func renamedLinksKeepTheirHiddenExtension() throws {
+        let link = try #require(URL(string: "https://example.com"))
+        let renamed = try storage.rename(try storage.writeWebLink(link, title: "Example"), to: "My Example")
+
+        #expect(renamed.lastPathComponent == "My Example.webloc")
+        #expect(try renamed.resourceValues(forKeys: [.hasHiddenExtensionKey]).hasHiddenExtension == true)
     }
 
     @Test func unchangedNameIsANoOp() throws {

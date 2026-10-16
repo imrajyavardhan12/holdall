@@ -308,7 +308,7 @@ final class ShelfView: NSView {
         let entries = items.reversed().map { item in
             ItemPileView.Entry(
                 id: item.id,
-                image: thumbnails[item.id] ?? NSWorkspace.shared.icon(forFile: item.url.path),
+                image: thumbnails[item.id] ?? ThumbnailProvider.icon(for: item.url, side: Self.pileSide),
                 isPreview: thumbnails[item.id] != nil
             )
         }
@@ -427,7 +427,7 @@ final class ShelfView: NSView {
         let frontFrame = pileView.convert(pileView.frontItemFrame, to: self)
         let draggingItems = items.reversed().enumerated().map { index, item in
             let draggingItem = NSDraggingItem(pasteboardWriter: item.url as NSURL)
-            let image = thumbnails[item.id] ?? NSWorkspace.shared.icon(forFile: item.url.path)
+            let image = thumbnails[item.id] ?? ThumbnailProvider.icon(for: item.url, side: Self.pileSide)
             let offset = CGFloat(min(index, 4)) * 3
             draggingItem.setDraggingFrame(frontFrame.offsetBy(dx: offset, dy: -offset), contents: image)
             return draggingItem

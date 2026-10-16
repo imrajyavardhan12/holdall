@@ -17,8 +17,17 @@ That metadata is only available by fetching the page.
 - LinkPresentation was tried first and rejected: `LPMetadataProvider` fails with
   `LPError.metadataFetchNotAllowed` (code 5) for this menu-bar app, and activating the app to satisfy it would
   steal focus during a drag.
-- Name the `.webloc` after the page title and set the preview image as its file icon. The preview then shows on the
-  shelf and in Finder or any other app after the link is dragged out.
+- Name the `.webloc` after the page title (with its extension hidden, as browsers save links) and give it a file
+  icon, so the picture shows on the shelf and in Finder or any other app after the link is dragged out. The icon
+  is chosen by `LinkArtwork`, because a small logo stretched across a tile looks worse than no picture:
+  - the page's preview image (`og:image`, `twitter:image`) if it is at least 200 px on its short side and no
+    longer than 4:1, fitted into the square icon without stretching;
+  - otherwise the site icon (at least 32 px) as a badge on the system link icon, so links from different sites
+    stay distinguishable;
+  - otherwise the plain link icon.
+
+  Quick Look can't tell a preview from a badge, so the kind is recorded on the file in an extended attribute
+  (`CustomIconKind`). Previews are drawn like photos, badges like icons.
 - Bound each request at 6 s; on timeout or failure, fall back to the host-named link file with no preview.
 - The fetch is user-visible and can be turned off: **Show Link Previews** (on by default).
 

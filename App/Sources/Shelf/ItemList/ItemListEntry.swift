@@ -19,7 +19,7 @@ struct ItemListEntry: Equatable, Sendable {
     /// Stable across renames for shelf items, so selection survives a reload.
     var id: String { item?.id.uuidString ?? url.path }
 
-    var displayName: String { FileManager.default.displayName(atPath: url.path) }
+    var displayName: String { ShelfItem.displayName(of: url) }
 
     /// Only files Holdall created are renamed; the user's own files stay as they are (ADR 0006).
     var canRename: Bool { item?.origin == .materialized }
@@ -33,7 +33,9 @@ struct ItemListEntry: Equatable, Sendable {
 protocol ItemBrowserHost: AnyObject {
     var entries: [ItemListEntry] { get }
     func image(for entry: ItemListEntry) -> (image: NSImage, isPreview: Bool)
-    /// Secondary text: kind and size.
+    /// A tile's line under the name: site, dimensions and size, or item count.
+    func summary(for entry: ItemListEntry) -> String
+    /// A row's line under the name: kind, then the same facts, or a link's address.
     func detail(for entry: ItemListEntry) -> String
     func browserSelectionDidChange()
     func browserDidDoubleClick(at index: Int)
@@ -57,6 +59,17 @@ protocol ItemBrowser: NSView {
     func nameField(at index: Int) -> NSTextField?
     /// The entry's image frame in screen coordinates, for the Quick Look zoom.
     func imageFrameOnScreen(at index: Int) -> NSRect?
+}
+
+extension NSLineBreakMode {
+    /// Long names lose their middle, so the extension stays visible; names shown without one (link
+    /// titles) read better cut at the end.
+    static func forName(_ name: String) -> NSLineBreakMode {
+        // "Node.js – Run JavaScript" has a period but no extension.
+        let suffix = (name as NSString).pathExtension
+        let hasExtension = !suffix.isEmpty && suffix.count <= 8 && !suffix.contains(where: \.isWhitespace)
+        return hasExtension ? .byTruncatingMiddle : .byTruncatingTail
+    }
 }
 
 /// Operations a list item may be dragged out with: whatever the destination picks, as for the pile.

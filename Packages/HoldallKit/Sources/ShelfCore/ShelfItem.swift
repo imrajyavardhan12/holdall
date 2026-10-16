@@ -24,7 +24,17 @@ public struct ShelfItem: Identifiable, Hashable, Sendable {
         self.origin = origin
     }
 
-    public var displayName: String {
-        FileManager.default.displayName(atPath: url.path)
+    public var displayName: String { Self.displayName(of: url) }
+
+    /// The name to show for a file: as Finder shows it, except that link files never show their
+    /// extension. A link is named after its page, and ".webloc" adds nothing but length.
+    public static func displayName(of url: URL) -> String {
+        isLinkFile(url)
+            ? url.deletingPathExtension().lastPathComponent : FileManager.default.displayName(atPath: url.path)
+    }
+
+    /// Whether `url` is a link file (`.webloc` for web pages, `.inetloc` for other addresses).
+    public static func isLinkFile(_ url: URL) -> Bool {
+        ["webloc", "inetloc"].contains(url.pathExtension.lowercased())
     }
 }

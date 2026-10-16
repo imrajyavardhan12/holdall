@@ -31,9 +31,19 @@
             pasteboard.clearContents()
             pasteboard.setString("Shopping list\nmilk\neggs", forType: .string)
             shelf.ingest(from: pasteboard)
+            // One page with a large preview image and one without (site badge), fetched live.
+            pasteboard.clearContents()
+            pasteboard.writeObjects(
+                ["https://en.wikipedia.org/wiki/Salman_Khan", "https://en.wikipedia.org/wiki/Disney%2B_Hotstar"]
+                    .compactMap { URL(string: $0) as NSURL? })
+            shelf.ingest(from: pasteboard)
 
-            // Give Quick Look time to produce thumbnails and animations time to settle.
+            // Give link previews time to arrive, Quick Look time to produce thumbnails and animations
+            // time to settle.
             Task { @MainActor in
+                for _ in 0..<40 where shelf.items.count < samples.count + 4 {
+                    try? await Task.sleep(for: .seconds(0.5))
+                }
                 try? await Task.sleep(for: .seconds(2.5))
                 shelf.debugRender(to: directory.appendingPathComponent("shelf.png"), highlighted: false)
                 shelf.debugRender(to: directory.appendingPathComponent("shelf-drop.png"), highlighted: true)
