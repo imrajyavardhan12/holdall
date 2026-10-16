@@ -23,6 +23,7 @@ final class ShelfController {
     private let itemList: ItemListView
     /// Mouse monitors that collapse the item list on a click outside the shelf; empty while collapsed.
     private var outsideClickMonitors: [Any] = []
+    private var clickRecognizer = ClickRecognizer()
     private var accessTokens: [SecurityScopedAccess]
     /// The address (`LinkIdentity` key) of each link item, and of links still being fetched, so a shelf
     /// holds each link once.
@@ -155,19 +156,22 @@ final class ShelfController {
     }
 
     /// Clicks in other apps (global monitor) or on another shelf (local monitor) collapse the list.
-    /// Clicks in this shelf, its context menus and the Quick Look panel it opened do not. Mouse monitors
-    /// need no special permission (ADR 0003).
+    /// Clicks in this shelf, its context menus and the Quick Look panel it opened do not. A left press only
+    /// counts once it is released in place (`ClickRecognizer`): a press that turns into a drag, such as
+    /// dragging a file from Finder onto the open list, leaves it open. Mouse monitors need no special
+    /// permission (ADR 0003).
     private func watchOutsideClicks() {
         guard outsideClickMonitors.isEmpty else { return }
-        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        clickRecognizer.reset()
+        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseUp, .rightMouseDown, .otherMouseDown]
         if let global = NSEvent.addGlobalMonitorForEvents(
             matching: mask,
-            handler: { [weak self] _ in
+            handler: { [weak self] event in
                 MainActor.assumeIsolated {
                     // Quick Look draws image and document previews in another process, so clicks on them
                     // arrive here as if they were outside.
-                    guard !Self.isOverOwnWindow(NSEvent.mouseLocation) else { return }
-                    self?.collapse()
+                    let isOutside = event.type == .leftMouseUp || !Self.isOverOwnWindow(NSEvent.mouseLocation)
+                    self?.outsideMouseEvent(event.type, isOutside: isOutside)
                 }
             })
         {
@@ -177,13 +181,35 @@ final class ShelfController {
             matching: mask,
             handler: { [weak self] event in
                 MainActor.assumeIsolated {
-                    guard let self, let other = event.window as? ShelfPanel, other !== self.panel else { return }
-                    self.collapse()
+                    guard let self else { return }
+                    let isOtherShelf = (event.window as? ShelfPanel).map { $0 !== self.panel } ?? false
+                    self.outsideMouseEvent(event.type, isOutside: event.type == .leftMouseUp || isOtherShelf)
                 }
                 return event
             })
         {
             outsideClickMonitors.append(local)
+        }
+    }
+
+    /// Collapses on a right or middle press outside, or on a left press outside that is released in place.
+    /// A press inside (this shelf, its menus, Quick Look) cancels any pending one.
+    private func outsideMouseEvent(_ type: NSEvent.EventType, isOutside: Bool) {
+        switch type {
+        case .leftMouseDown:
+            if isOutside {
+                clickRecognizer.mouseDown(at: NSEvent.mouseLocation)
+            } else {
+                clickRecognizer.reset()
+            }
+        case .leftMouseUp:
+            if clickRecognizer.mouseUp(at: NSEvent.mouseLocation) {
+                collapse()
+            }
+        default:
+            if isOutside {
+                collapse()
+            }
         }
     }
 

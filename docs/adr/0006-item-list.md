@@ -15,7 +15,9 @@ files Holdall may change.
   one glass surface, one drop target and one position to remember; a second panel attached to the shelf would need
   its own positioning, focus and lifetime rules. The grid/list choice is remembered across shelves.
 - **Collapse on outside click** is a setting, on by default. It uses the same permission-free mouse monitors as
-  drag detection (ADR 0003). The local monitor reacts only to clicks on another shelf, so context menus never
+  drag detection (ADR 0003). A left press counts only once it is released in place (`ClickRecognizer`, within
+  4 points): every drag from another app, or from another shelf, onto the open list starts with a press there,
+  and collapsing on that press made such drops impossible. Right and middle presses collapse at once. The local monitor reacts only to clicks on another shelf, so context menus never
   collapse the list. Quick Look draws image and document previews in another process, so clicks on them reach
   the global monitor; it ignores any click whose frontmost window (asked of the window server) is Holdall's.
 - **Quick Look works from the keyboard while Holdall stays in the background.** Its panel is made non-activating,
