@@ -15,8 +15,13 @@ files Holdall may change.
   one glass surface, one drop target and one position to remember; a second panel attached to the shelf would need
   its own positioning, focus and lifetime rules. The grid/list choice is remembered across shelves.
 - **Collapse on outside click** is a setting, on by default. It uses the same permission-free mouse monitors as
-  drag detection (ADR 0003). The local monitor reacts only to clicks on another shelf, so context menus and the
-  Quick Look panel never collapse the list.
+  drag detection (ADR 0003). The local monitor reacts only to clicks on another shelf, so context menus never
+  collapse the list. Quick Look draws image and document previews in another process, so clicks on them reach
+  the global monitor; it ignores any click whose frontmost window (asked of the window server) is Holdall's.
+- **Quick Look works from the keyboard while Holdall stays in the background.** Its panel is made non-activating,
+  like the shelf: a regular panel can't become key in an inactive app, which left the keyboard with no window.
+  Keys the panel doesn't use (arrows, Space, Escape) go to the list, so arrows move the preview through the
+  items, and the list takes the keyboard back when the preview closes.
 - **Rename only files Holdall created** (`materialized`, ADR 0004). The user's own files are never renamed.
   - It would be surprising: putting a file on a shelf shouldn't change it where it lives.
   - It isn't possible in the sandbox (ADR 0002): a dropped file grants access to the file, not to its folder,

@@ -74,14 +74,7 @@
                 shelf.debugRender(to: directory.appendingPathComponent("shelf-list.png"), highlighted: false)
                 Log.app.notice("Item list: \(list.debugSummary, privacy: .public)")
 
-                list.quickLookSelection(nil)
-                try? await Task.sleep(for: .seconds(1.5))
-                let preview = QLPreviewPanel.shared()
-                let previewed = (preview?.currentPreviewItem as? URL)?.lastPathComponent ?? "none"
-                Log.app.notice(
-                    "Quick Look: visible=\(preview?.isVisible == true, privacy: .public) controlled=\(preview?.dataSource === list, privacy: .public) key=\(NSApp.keyWindow?.className ?? "none", privacy: .public) item=\(previewed, privacy: .public)"
-                )
-                list.quickLookSelection(nil)
+                await exerciseQuickLook(on: shelf)
 
                 list.debugOpenFirstFolder()
                 try? await Task.sleep(for: .seconds(1))
@@ -96,6 +89,65 @@
                 shelf.collapse()
                 Log.app.notice("Debug snapshots written to \(directory.path, privacy: .public)")
             }
+        }
+
+        /// Opens Quick Look on an image and drives it with real key events through the app's event path:
+        /// Down moves the preview to the next item, Space closes it, Escape closes it without collapsing the list.
+        /// Also checks that a click on the preview counts as a click on Holdall's own window.
+        @MainActor
+        private static func exerciseQuickLook(on shelf: ShelfController) async {
+            let list = shelf.debugItemList
+            guard let index = list.debugIndex(named: "Sample 4.png") else {
+                Log.app.error("Quick Look check: sample image missing")
+                return
+            }
+            list.debugSelect([index])
+            let shelfWindow = shelf.debugShelfView?.window
+            shelfWindow?.makeKey()
+            let shelfKeyBefore = shelfWindow?.isKeyWindow == true
+            list.quickLookSelection(nil)
+            try? await Task.sleep(for: .seconds(1.5))
+            let preview = QLPreviewPanel.shared()
+            func item() -> String { (preview?.currentPreviewItem as? URL)?.lastPathComponent ?? "none" }
+            let opened = item()
+            let keyWindow =
+                "shelfKeyBefore=\(shelfKeyBefore) shelfKeyAfter=\(shelfWindow?.isKeyWindow == true) previewKey=\(preview?.isKeyWindow == true)"
+            let center = NSPoint(x: preview?.frame.midX ?? 0, y: preview?.frame.midY ?? 0)
+            let previewIsOwn = ShelfController.isOverOwnWindow(center)
+            let desktopIsOwn = ShelfController.isOverOwnWindow(NSPoint(x: 2, y: 2))
+
+            sendKey(125, characters: String(Character(UnicodeScalar(NSDownArrowFunctionKey)!)))
+            try? await Task.sleep(for: .seconds(1))
+            let afterDown = item()
+            sendKey(49, characters: " ")
+            try? await Task.sleep(for: .seconds(0.8))
+            let closedBySpace = preview?.isVisible == false
+
+            list.quickLookSelection(nil)
+            try? await Task.sleep(for: .seconds(1))
+            sendKey(53, characters: "\u{1b}")
+            try? await Task.sleep(for: .seconds(0.8))
+            let listKeyAfterClose = shelfWindow?.isKeyWindow == true
+            Log.app.notice(
+                "Quick Look: opened=\(opened, privacy: .public) key=\(keyWindow, privacy: .public) down=\(afterDown, privacy: .public) spaceCloses=\(closedBySpace, privacy: .public) escCloses=\(preview?.isVisible == false, privacy: .public) stillExpanded=\(shelf.isExpanded, privacy: .public) listKeyAfterClose=\(listKeyAfterClose, privacy: .public) clickOnPreviewIsOwn=\(previewIsOwn, privacy: .public) clickOnDesktopIsOwn=\(desktopIsOwn, privacy: .public)"
+            )
+        }
+
+        /// Posts a key press as the system would deliver it: to whichever window is key, through that window.
+        @MainActor
+        private static func sendKey(_ keyCode: UInt16, characters: String) {
+            guard let keyWindow = NSApp.windows.first(where: { $0.isKeyWindow }) else {
+                Log.app.error("Quick Look check: no key window")
+                return
+            }
+            guard
+                let event = NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: (NSApp.windows.first { $0.isKeyWindow })?.windowNumber ?? 0, context: nil,
+                    characters: characters,
+                    charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode)
+            else { return }
+            keyWindow.sendEvent(event)
         }
 
         /// Renames the text item (and tries to rename a user file), then removes one image, logging each

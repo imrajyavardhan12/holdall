@@ -134,6 +134,10 @@ final class ItemListView: NSView {
                 + "footer=\"\(footerField.stringValue)\""
         }
 
+        func debugIndex(named name: String) -> Int? {
+            entries.firstIndex { $0.url.lastPathComponent == name }
+        }
+
         func debugSelect(_ indexes: IndexSet) {
             browser.selectedIndexes = indexes
             browserSelectionDidChange()
@@ -455,7 +459,13 @@ final class ItemListView: NSView {
         guard let panel = QLPreviewPanel.shared() else { return }
         if QLPreviewPanel.sharedPreviewPanelExists(), panel.isVisible {
             panel.orderOut(nil)
+            returnKeyboardToList()
         } else {
+            // Holdall stays in the background (the shelf is a non-activating panel). Quick Look's own panel
+            // activates its app to become key, which a background app can't do, so the keyboard ended up
+            // nowhere. As a non-activating panel it takes the keyboard like the shelf does, and passes on
+            // the keys it doesn't use (`previewPanel(_:handle:)`).
+            panel.styleMask.insert(.nonactivatingPanel)
             panel.makeKeyAndOrderFront(nil)
         }
     }
@@ -540,6 +550,14 @@ final class ItemListView: NSView {
     private func endQuickLook() {
         guard controlsQuickLook, let panel = QLPreviewPanel.shared(), panel.isVisible else { return }
         panel.orderOut(nil)
+        returnKeyboardToList()
+    }
+
+    /// The preview had the keyboard; when it goes, the list takes it back so keys keep working without a click.
+    private func returnKeyboardToList() {
+        guard window?.isVisible == true else { return }
+        window?.makeKey()
+        focus()
     }
 
     /// What Quick Look shows: the selection, or everything when nothing is selected.
@@ -616,8 +634,12 @@ extension ItemListView: ItemBrowserHost {
             renameSelection(nil)
         case (51, []), (51, .command), (117, []):  // Delete, Command-Delete, Forward Delete
             removeSelection(nil)
-        case (53, []):  // Escape
-            folderPath.isEmpty ? collapse() : goBack()
+        case (53, []):  // Escape: the preview first, then the folder, then the list
+            if controlsQuickLook, QLPreviewPanel.shared()?.isVisible == true {
+                endQuickLook()
+            } else {
+                folderPath.isEmpty ? collapse() : goBack()
+            }
         case (125, .command):  // Command-Down
             openSelection(nil)
         case (126, .command):  // Command-Up
@@ -686,10 +708,15 @@ extension ItemListView: @preconcurrency QLPreviewPanelDataSource, @preconcurrenc
     }
 
     func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
-        // Arrow keys in the panel move the selection in the list, as in Finder.
+        // After a click in the panel, key presses Quick Look passes on act on the list, as in Finder.
         guard let event, event.type == .keyDown else { return false }
         browser.keyView.keyDown(with: event)
         return true
+    }
+
+    /// Closed with its close button rather than from the list.
+    func windowWillClose(_ notification: Notification) {
+        returnKeyboardToList()
     }
 
     func previewPanel(_ panel: QLPreviewPanel!, sourceFrameOnScreenFor item: (any QLPreviewItem)!) -> NSRect {

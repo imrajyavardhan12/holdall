@@ -163,7 +163,12 @@ final class ShelfController {
         if let global = NSEvent.addGlobalMonitorForEvents(
             matching: mask,
             handler: { [weak self] _ in
-                MainActor.assumeIsolated { self?.collapse() }
+                MainActor.assumeIsolated {
+                    // Quick Look draws image and document previews in another process, so clicks on them
+                    // arrive here as if they were outside.
+                    guard !Self.isOverOwnWindow(NSEvent.mouseLocation) else { return }
+                    self?.collapse()
+                }
             })
         {
             outsideClickMonitors.append(global)
@@ -180,6 +185,13 @@ final class ShelfController {
         {
             outsideClickMonitors.append(local)
         }
+    }
+
+    /// Whether the frontmost window at `point` (screen coordinates) is one of Holdall's: a shelf, the Quick Look
+    /// panel or a menu. Asks the window server, so content drawn by other processes counts by its window.
+    static func isOverOwnWindow(_ point: NSPoint) -> Bool {
+        let number = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
+        return NSApp.windows.contains { $0.windowNumber == number && $0.isVisible }
     }
 
     private func stopWatchingOutsideClicks() {
