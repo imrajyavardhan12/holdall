@@ -14,6 +14,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             storage: makeItemStorage(), archive: loadArchive(), preferences: preferences)
         self.coordinator = coordinator
         statusItemController = StatusItemController(coordinator: coordinator, preferences: preferences)
+        // Leftovers from earlier sessions: shelves that fell out of the archive, items removed from shelves.
+        coordinator.scheduleStorageCleanup(after: .seconds(10))
 
         preferences.onChange = { [weak self] in self?.applyPreferences() }
         applyPreferences()

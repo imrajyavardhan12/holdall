@@ -30,5 +30,12 @@ in what they accept, and almost every app accepts a file.
 ## Consequences
 
 - Drag-out is uniform: every item is an `NSURL` pasteboard writer.
-- Materialized files accumulate until cleanup ships (v0.2): delete owned items that no open shelf or archived shelf
-  references.
+- Materialized files are cleaned up (`ItemStorage.removeUnreferencedItems`, run by `ShelfCoordinator` 10 s after
+  launch and 2 s after a shelf closes): an item directory is deleted once no open shelf and no archived shelf
+  refers to it. Archived items count by the path recorded in their bookmark, which survives the file. Safeguards:
+  - only UUID-named directories directly under the storage root, never through a symbolic link;
+  - nothing changed in the last 10 minutes, so a drop still arriving (a file promise) is never cut short;
+  - no cleanup when the archive failed to load (what it holds is unknown) or when another copy of Holdall is
+    running (its open shelves share the storage but are invisible).
+
+  So an item lives as long as its shelf can be restored: the archive keeps the last 20 shelves.

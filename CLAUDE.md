@@ -17,7 +17,8 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
 - Scripted QA with real input: `make qa-tools`, then launch with `-HoldallDebugDragTest "x,y"` (two test shelves
   with throwaway files, lists open; `DragTest layout:` log lines give every item's screen position). Drive them with
   `.build/qa/holdall-qa-input` (drags, clicks, keys; the terminal needs Accessibility) and
-  `.build/qa/holdall-qa-dragsource` (a drag from another app). macOS may list them under Background App Activity. Check results in the logs and on disk.
+  `.build/qa/holdall-qa-dragsource` (a drag from another app). macOS may list them under Background App
+  Activity. Check results in the logs and on disk.
 - Before any debug run, quit the user's running Holdall normally (`osascript -e 'quit app "Holdall"'`) so their
   open shelves are archived; force-quit (`pkill -9 -x Holdall`) only debug instances, whose shelves must not be.
 - Logs: `/usr/bin/log show --last 10m --predicate 'subsystem == "io.github.imrajyavardhan12.Holdall"'`
@@ -37,7 +38,7 @@ Never edit or commit `Holdall.xcodeproj`; change `project.yml` and run `make pro
 - `Packages/HoldallKit/Sources/ShelfCore`: `ShelfItem`, `DropPlan` (pure choice of representation),
   `DroppedContent` (pasteboard reading), `ItemStorage`, `LinkMetadataParser`, `RecentShelfArchive`,
   `NetworkPolicy`, `LinkArtwork` (which picture a link gets), `LinkFiles` (link identity, redirect destination),
-  `ImageNaming` (names for pictures dropped as bytes),
+  `ImageNaming` (names for pictures dropped as bytes), `StorageCleanup` (deleting unreferenced Holdall items),
   `ItemFacts`, `FileRename`, `FolderContents`, `PanelGeometry`, security-scope helpers.
 - `Packages/HoldallKit/Sources/Activation`: `DragActivationMonitor` (global mouse monitors and drag-pasteboard check).
 - `docs/adr/`: architecture decisions. Read them before changing sandboxing, drag detection, or the item model.

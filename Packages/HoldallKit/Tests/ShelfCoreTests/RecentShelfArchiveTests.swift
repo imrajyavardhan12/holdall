@@ -34,6 +34,25 @@ struct RecentShelfArchiveTests {
         #expect(reloaded.shelves.first?.items.first?.displayName == "notes.txt")
     }
 
+    @Test func archivedHoldallFilesAreReportedEvenOnceGone() throws {
+        let storage = ItemStorage(rootDirectory: scratch.url.appendingPathComponent("Items"))
+        let saved = try storage.writeText("archived note")
+        let userFile = try scratch.makeFile(named: "mine.txt")
+        let archive = makeArchive()
+        try archive.archive(items: [
+            ShelfItem(url: saved, origin: .materialized), ShelfItem(url: userFile, origin: .userFile),
+        ])
+
+        let reloaded = makeArchive()
+        try reloaded.load()
+        let savedPath = ItemStorage.resolvedPath(of: saved)
+        #expect(Set(reloaded.materializedFiles.map(ItemStorage.resolvedPath(of:))) == [savedPath])
+
+        // The path recorded in the bookmark still counts after the file itself is gone.
+        try FileManager.default.removeItem(at: saved)
+        #expect(Set(reloaded.materializedFiles.map(ItemStorage.resolvedPath(of:))).contains(savedPath))
+    }
+
     @Test func newestShelfComesFirstAndCapacityIsEnforced() throws {
         let file = try scratch.makeFile(named: "a.txt")
         let archive = makeArchive(capacity: 2)

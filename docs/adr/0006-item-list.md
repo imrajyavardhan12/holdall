@@ -17,9 +17,10 @@ files Holdall may change.
 - **Collapse on outside click** is a setting, on by default. It uses the same permission-free mouse monitors as
   drag detection (ADR 0003). A left press counts only once it is released in place (`ClickRecognizer`, within
   4 points): every drag from another app, or from another shelf, onto the open list starts with a press there,
-  and collapsing on that press made such drops impossible. Right and middle presses collapse at once. The local monitor reacts only to clicks on another shelf, so context menus never
-  collapse the list. Quick Look draws image and document previews in another process, so clicks on them reach
-  the global monitor; it ignores any click whose frontmost window (asked of the window server) is Holdall's.
+  and collapsing on that press made such drops impossible. Right and middle presses collapse at once. The local
+  monitor reacts only to clicks on another shelf, so context menus never collapse the list. Quick Look draws image
+  and document previews in another process, so clicks on them reach the global monitor; it ignores any click
+  whose frontmost window (asked of the window server) is Holdall's.
 - **Quick Look works from the keyboard while Holdall stays in the background.** Its panel is made non-activating,
   like the shelf: a regular panel can't become key in an inactive app, which left the keyboard with no window.
   Keys the panel doesn't use (arrows, Space, Escape) go to the list, so arrows move the preview through the
@@ -35,8 +36,10 @@ files Holdall may change.
 - **A shelf holds each item once.** Dropping a file that is already on it, or a link to the same address
   (`LinkIdentity`: scheme and host case and default ports don't matter; path, query and fragment do), adds
   nothing: the list selects the existing item, or the pile says "Already on Shelf". A link still loading counts.
-- **Remove means "remove from shelf".** The file is never deleted. Dragging items out with a move (or to the Trash)
-  removes them from the shelf, as dragging out of the pile does, and a shelf whose last item was moved closes.
+- **Remove means "remove from shelf".** The user's file is never deleted. A copy Holdall made (dropped text, a
+  picture, a link) is deleted later by storage cleanup, once no open or restorable shelf holds it (ADR 0004).
+  Dragging items out with a move (or to the Trash) removes them from the shelf, as dragging out of the pile does,
+  and a shelf whose last item was moved closes.
 - **Folders can be opened and browsed, read-only.** Their contents can be previewed, opened, revealed, copied and
   dragged out, but not renamed or removed. Access comes from the dropped folder's sandbox extension (or its
   security-scoped bookmark for restored shelves), which covers its contents.

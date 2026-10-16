@@ -11,6 +11,11 @@ final class ShelfCoordinator {
     /// `nil` when the archive could not be loaded; shelves then simply are not remembered.
     private let archive: RecentShelfArchive?
     private var shelves: [ShelfController] = []
+    private var cleanupTask: Task<Void, Never>?
+
+    /// Holdall's own item files changed this recently are never cleaned up: a drop may still be arriving
+    /// (file promises can take up to two minutes) before any shelf refers to it.
+    nonisolated static let cleanupGracePeriod: TimeInterval = 10 * 60
 
     /// Applies to new shelves and, when changed, to every open shelf.
     var appearance: ShelfAppearance = .glass {
@@ -83,11 +88,54 @@ final class ShelfCoordinator {
 
     private func shelfDidClose(_ shelf: ShelfController) {
         shelves.removeAll { $0 === shelf }
+        defer { scheduleStorageCleanup() }
         guard !shelf.items.isEmpty, let archive else { return }
         do {
             try archive.archive(id: shelf.id, items: shelf.items)
         } catch {
             Log.shelf.error("Could not remember closed shelf: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    // MARK: Storage cleanup
+
+    /// Deletes Holdall's copies of dropped text, pictures and links that no open shelf and no restorable
+    /// shelf holds any more (ADR 0004). The user's own files are never touched: they don't live in storage.
+    /// Runs shortly after launch and after a shelf closes, off the main thread.
+    func scheduleStorageCleanup(after delay: Duration = .seconds(2)) {
+        cleanupTask?.cancel()
+        cleanupTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self, !Task.isCancelled else { return }
+            await cleanUpStorage()
+        }
+    }
+
+    private func cleanUpStorage() async {
+        // Without the archive, what restorable shelves hold is unknown.
+        guard let archive else {
+            Log.shelf.notice("Storage cleanup skipped: recent shelves unavailable")
+            return
+        }
+        // Another copy of Holdall (a second build) shares this storage, and its open shelves are invisible here.
+        let bundleID = Bundle.main.bundleIdentifier ?? ""
+        guard
+            !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).contains(where: { $0 != .current }
+            )
+        else {
+            Log.shelf.notice("Storage cleanup skipped: another Holdall is running")
+            return
+        }
+        let referenced = shelves.flatMap { $0.items.map(\.url) } + archive.materializedFiles
+        let storage = self.storage
+        let result = await Task.detached(priority: .utility) {
+            Result { try storage.removeUnreferencedItems(keeping: referenced, unchangedFor: Self.cleanupGracePeriod) }
+        }.value
+        switch result {
+        case .success(let removed):
+            Log.shelf.notice("Storage cleanup removed \(removed.count, privacy: .public) item(s)")
+        case .failure(let error):
+            Log.shelf.error("Storage cleanup failed: \(error.localizedDescription, privacy: .public)")
         }
     }
 }

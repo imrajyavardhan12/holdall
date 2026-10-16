@@ -29,7 +29,7 @@ Each milestone ships something usable on its own.
 - [ ] Global keyboard shortcuts (new shelf, new shelf from clipboard, reopen last, close all)
 - [ ] Default shelf location; ignored-apps list for the shake gesture
 - [ ] Drop target over the MacBook notch
-- [ ] Clean up materialized item files that no shelf or archive references any more
+- [x] Clean up materialized item files that no shelf or archive references any more
 - [ ] Settings window (replacing the menu-based settings)
 
 ## v0.3 — More ways in

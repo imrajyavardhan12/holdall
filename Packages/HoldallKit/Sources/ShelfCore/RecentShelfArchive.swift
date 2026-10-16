@@ -108,6 +108,26 @@ public final class RecentShelfArchive {
         try save()
     }
 
+    /// Holdall's own files that archived shelves refer to, so cleanup keeps them while they can be restored:
+    /// where each was when its shelf closed (recorded in the bookmark, which survives the file) and where it
+    /// is now.
+    public var materializedFiles: [URL] {
+        shelves.flatMap(\.items).filter { $0.origin == .materialized }.flatMap { item -> [URL] in
+            var urls: [URL] = []
+            if let path = URL.resourceValues(forKeys: [.pathKey], fromBookmarkData: item.bookmark)?.path {
+                urls.append(URL(fileURLWithPath: path))
+            }
+            var isStale = false
+            if let current = try? URL(
+                resolvingBookmarkData: item.bookmark, options: policy.resolutionOptions.union(.withoutMounting),
+                relativeTo: nil, bookmarkDataIsStale: &isStale)
+            {
+                urls.append(current)
+            }
+            return urls
+        }
+    }
+
     /// Resolves an archived shelf's bookmarks back into live items.
     public func restore(_ shelf: ArchivedShelf) -> RestoredShelf {
         var items: [ShelfItem] = []
