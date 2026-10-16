@@ -81,6 +81,11 @@ struct LinkMetadataParserTests {
         ("caf&#233;", "café"),
         ("&#x1F600;", "😀"),
         ("no entities", "no entities"),
+        // Decoded once: a title about HTML that shows an entity keeps it.
+        ("Writing &amp;lt;div&amp;gt; by hand", "Writing &lt;div&gt; by hand"),
+        ("AT&amp;T &AMP; friends", "AT&T & friends"),
+        ("&unknown; stays", "&unknown; stays"),
+        ("Fish & chips", "Fish & chips"),
     ])
     func entitiesAreDecoded(input: String, expected: String) {
         #expect(LinkMetadataParser.decodeEntities(input) == expected)

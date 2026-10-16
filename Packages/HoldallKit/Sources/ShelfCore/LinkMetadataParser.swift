@@ -119,25 +119,36 @@ public enum LinkMetadataParser {
 
     /// Decodes the HTML entities that commonly appear in titles and URLs.
     static func decodeEntities(_ text: String) -> String {
-        guard text.contains("&") else { return text }
-        let named = [
-            "&amp;": "&", "&quot;": "\"", "&apos;": "'", "&#39;": "'", "&lt;": "<", "&gt;": ">", "&nbsp;": " ",
+        guard text.contains("&"),
+            let regex = try? NSRegularExpression(pattern: #"&(#[xX][0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);"#)
+        else { return text }
+        let named: [String: String] = [
+            "amp": "&", "quot": "\"", "apos": "'", "lt": "<", "gt": ">", "nbsp": " ",
         ]
-        var result = text
-        for (entity, character) in named {
-            result = result.replacingOccurrences(of: entity, with: character)
-        }
-        guard let regex = try? NSRegularExpression(pattern: #"&#(x[0-9a-fA-F]+|[0-9]+);"#) else { return result }
-        for match in regex.matches(in: result, range: NSRange(result.startIndex..., in: result)).reversed() {
-            guard let whole = Range(match.range, in: result), let body = Range(match.range(at: 1), in: result) else {
+        // One pass over the original text, so a decoded "&" never starts another entity ("&amp;lt;" is "&lt;").
+        var result = ""
+        var position = text.startIndex
+        for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            guard let whole = Range(match.range, in: text), let body = Range(match.range(at: 1), in: text) else {
                 continue
             }
-            let digits = result[body]
-            let value = digits.hasPrefix("x") ? UInt32(digits.dropFirst(), radix: 16) : UInt32(digits)
-            if let value, let scalar = Unicode.Scalar(value) {
-                result.replaceSubrange(whole, with: String(Character(scalar)))
+            result += text[position..<whole.lowerBound]
+            position = whole.upperBound
+            let name = text[body]
+            if name.hasPrefix("#") {
+                let digits = name.dropFirst()
+                let value = digits.lowercased().hasPrefix("x") ? UInt32(digits.dropFirst(), radix: 16) : UInt32(digits)
+                if let value, let scalar = Unicode.Scalar(value) {
+                    result.append(Character(scalar))
+                    continue
+                }
+            } else if let character = named[name.lowercased()] {
+                result += character
+                continue
             }
+            result += text[whole]  // Unknown entity: left as written.
         }
+        result += text[position...]
         return result
     }
 }
