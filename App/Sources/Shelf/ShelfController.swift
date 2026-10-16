@@ -376,22 +376,12 @@ extension ShelfController {
     /// Links already on the shelf, or still being fetched for it, are pointed out rather than fetched again.
     private func ingestLinks(_ urls: [URL]) {
         let itemForLink = Dictionary(linkKeys.map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
-        var claimed = pendingLinkKeys
-        var alreadyHere: Set<UUID> = []
-        var fresh: [(url: URL, key: String)] = []
-        for url in urls {
-            let key = LinkIdentity.key(for: url)
-            if let existing = itemForLink[key] {
-                alreadyHere.insert(existing)
-            } else if claimed.insert(key).inserted {
-                fresh.append((url, key))
-            }
-        }
-        if fresh.count < urls.count {
-            pointOut(alreadyHere)
+        let sorted = LinkIdentity.sort(urls, onShelf: itemForLink, loading: pendingLinkKeys)
+        if sorted.hasRepeats {
+            pointOut(sorted.alreadyOnShelf)
         }
 
-        for (url, key) in fresh {
+        for (url, key) in sorted.fresh {
             pendingLinkKeys.insert(key)
             let ingestion = ingestor.ingest(.webLinks([url])) { [weak self] delivered in
                 guard let self else { return }

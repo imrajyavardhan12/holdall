@@ -375,7 +375,8 @@ final class ItemListView: NSView {
     /// Selects and scrolls to the shelf items with these IDs and says why, for example after the same item
     /// was dropped again.
     func reveal(itemIDs: Set<UUID>, saying message: String) {
-        if folderPath.isEmpty {
+        // A repeat of a link still loading has nothing to point at; the selection stays as it is.
+        if folderPath.isEmpty, !itemIDs.isEmpty {
             let indexes = IndexSet(entries.indices.filter { entries[$0].item.map { itemIDs.contains($0.id) } == true })
             browser.selectedIndexes = indexes
             if let first = indexes.first {

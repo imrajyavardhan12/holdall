@@ -73,7 +73,8 @@ final class ThumbnailProvider {
     /// The file's icon, sized for a `side`-point view. File icons come at a nominal 32 points; drawn larger
     /// without resizing, custom icons (link artwork) use their 64-pixel version and look soft.
     static func icon(for url: URL, side: CGFloat) -> NSImage {
-        let icon = NSWorkspace.shared.icon(forFile: url.path)
+        // A copy: the workspace may hand out a shared image, and the pile and the list size it differently.
+        let icon = NSWorkspace.shared.icon(forFile: url.path).copy() as? NSImage ?? NSImage()
         icon.size = NSSize(width: side, height: side)
         return icon
     }

@@ -20,6 +20,40 @@ public enum LinkIdentity {
         }
         return components.string ?? url.absoluteString
     }
+
+    /// Dropped links sorted against a shelf.
+    public struct Sorted: Sendable {
+        /// Links to add, each once, with their keys.
+        public var fresh: [(url: URL, key: String)] = []
+        /// Shelf items that already hold one of the dropped links.
+        public var alreadyOnShelf: Set<UUID> = []
+        /// Whether any dropped link is on the shelf already or still loading from an earlier drop.
+        public var hasRepeats = false
+    }
+
+    /// Sorts dropped links into new ones and repeats. The same link twice within one drop counts once and
+    /// is not a repeat: some sources write a link in more than one form.
+    ///
+    /// - Parameters:
+    ///   - onShelf: Keys of the links on the shelf, with the items holding them.
+    ///   - loading: Keys of links from earlier drops whose files are still being made.
+    public static func sort(_ urls: [URL], onShelf: [String: UUID], loading: Set<String>) -> Sorted {
+        var sorted = Sorted()
+        var seen: Set<String> = []
+        for url in urls {
+            let key = key(for: url)
+            guard seen.insert(key).inserted else { continue }
+            if let existing = onShelf[key] {
+                sorted.alreadyOnShelf.insert(existing)
+                sorted.hasRepeats = true
+            } else if loading.contains(key) {
+                sorted.hasRepeats = true
+            } else {
+                sorted.fresh.append((url, key))
+            }
+        }
+        return sorted
+    }
 }
 
 /// Where a link leads after redirects, when that is another site: a shortened `t.co` or `bit.ly` link says

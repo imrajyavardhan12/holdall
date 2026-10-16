@@ -26,6 +26,35 @@ struct LinkIdentityTests {
     }
 }
 
+@Suite("LinkIdentity sorting")
+struct LinkSortingTests {
+    let first = URL(string: "https://example.com/a")!
+    let second = URL(string: "https://example.com/b")!
+    let onShelfID = UUID()
+
+    @Test func theSameLinkTwiceInOneDragIsOneNewLink() {
+        // Some sources write a link in more than one form; that is not a repeat.
+        let sorted = LinkIdentity.sort([first, URL(string: "HTTPS://EXAMPLE.com/a")!], onShelf: [:], loading: [])
+        #expect(sorted.fresh.map(\.url) == [first])
+        #expect(!sorted.hasRepeats)
+    }
+
+    @Test func linksAlreadyOnTheShelfAreRepeats() {
+        let sorted = LinkIdentity.sort(
+            [first, second], onShelf: [LinkIdentity.key(for: first): onShelfID], loading: [])
+        #expect(sorted.fresh.map(\.url) == [second])
+        #expect(sorted.alreadyOnShelf == [onShelfID])
+        #expect(sorted.hasRepeats)
+    }
+
+    @Test func linksStillLoadingAreRepeatsWithNothingToPointAt() {
+        let sorted = LinkIdentity.sort([first], onShelf: [:], loading: [LinkIdentity.key(for: first)])
+        #expect(sorted.fresh.isEmpty)
+        #expect(sorted.alreadyOnShelf.isEmpty)
+        #expect(sorted.hasRepeats)
+    }
+}
+
 @Suite("LinkDestination")
 struct LinkDestinationTests {
     @Test func onlyRedirectsToAnotherSiteAreWorthShowing() throws {
