@@ -8,7 +8,8 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
 - `make build`: regenerate the Xcode project from `project.yml` and build the app
 - `make run`: build and relaunch the app
 - `make lint` / `make format`: swift-format check / fix (config in `.swift-format`)
-- Debug builds accept `open Holdall.app --args -HoldallDebugDrop "<url or text>"` to exercise a drop end to end,
+- Debug builds accept `open Holdall.app --args -HoldallDebugDrop "<url or text>"` to exercise a drop end to end
+  (`@drag` replays whatever the last real drag carried, such as a browser's image drag),
   and `-HoldallDebugSnapshot YES` to render a sample shelf (resting, drop highlight, item grid, item list,
   folder; it fetches live links, including a short and a repeated one) to PNGs in
   `~/Library/Containers/io.github.imrajyavardhan12.Holdall/Data/tmp/Snapshots/` and log rename, remove and
@@ -36,6 +37,7 @@ Never edit or commit `Holdall.xcodeproj`; change `project.yml` and run `make pro
 - `Packages/HoldallKit/Sources/ShelfCore`: `ShelfItem`, `DropPlan` (pure choice of representation),
   `DroppedContent` (pasteboard reading), `ItemStorage`, `LinkMetadataParser`, `RecentShelfArchive`,
   `NetworkPolicy`, `LinkArtwork` (which picture a link gets), `LinkFiles` (link identity, redirect destination),
+  `ImageNaming` (names for pictures dropped as bytes),
   `ItemFacts`, `FileRename`, `FolderContents`, `PanelGeometry`, security-scope helpers.
 - `Packages/HoldallKit/Sources/Activation`: `DragActivationMonitor` (global mouse monitors and drag-pasteboard check).
 - `docs/adr/`: architecture decisions. Read them before changing sandboxing, drag detection, or the item model.

@@ -12,6 +12,10 @@ in what they accept, and almost every app accepts a file.
 - A shelf item is always a file URL. Content that has no file is written to Holdall's own storage
   (`Application Support/Items/<uuid>/<name>`): text → `.txt` named after its first line, images → their native
   format, web links → `.webloc`, promises → received into a fresh item directory.
+- Pictures that arrive as bytes are named by `ImageNaming`, so a shelf of browser drags isn't a row of "Image":
+  the name the source suggests, else the picture's alt text when it describes something (placeholders such as
+  "Image" are skipped), else the file name in its source address (as browsers name a saved picture), else
+  "Image from <site>".
 - When a drag carries several representations, decode **one** kind, preferring files > promises/images >
   web links > text, so a single gesture never produces surprising duplicates. The choice is a pure function
   (`DropPlan.choose`) tested against snapshots recorded from real drags.

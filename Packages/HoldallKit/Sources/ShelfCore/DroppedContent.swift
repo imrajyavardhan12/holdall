@@ -20,6 +20,8 @@ public enum DroppedContent {
 
     /// Type a promise source uses to suggest the delivered file's name.
     static let suggestedFileNameType = NSPasteboard.PasteboardType("com.apple.pasteboard.promised-suggested-file-name")
+    /// HTML for a dragged picture: Chromium browsers offer the `<img>` tag alone, others the selection's HTML.
+    static let imageHTMLTypes = [NSPasteboard.PasteboardType("org.chromium.image-html"), .html]
 
     /// Pasteboard types a shelf should register for to receive everything decodable here.
     public static let acceptedTypes: [NSPasteboard.PasteboardType] =
@@ -80,6 +82,9 @@ public enum DroppedContent {
         guard let data = pasteboard.data(forType: NSPasteboard.PasteboardType(type.identifier)), !data.isEmpty else {
             return nil
         }
-        return InlineImage(data: data, type: type, suggestedName: snapshot.suggestedFileName)
+        let html = imageHTMLTypes.lazy.compactMap { pasteboard.string(forType: $0) }.first
+        let name = ImageNaming.suggestedName(
+            promisedName: snapshot.suggestedFileName, imageHTML: html, pageURL: snapshot.webLinks.first)
+        return InlineImage(data: data, type: type, suggestedName: name)
     }
 }
