@@ -16,8 +16,8 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
   Quick Look checks. Review UI changes this way.
 - Scripted QA with real input: `make qa-tools`, then launch with `-HoldallDebugDragTest "x,y"` (two test shelves
   with throwaway files, lists open; `DragTest layout:` log lines give every item's screen position). Drive them with
-  `.build/qa/input` (drags, clicks, keys; the terminal needs Accessibility) and `.build/qa/dragsource` (a drag
-  from another app). Check results in the logs and on disk.
+  `.build/qa/holdall-qa-input` (drags, clicks, keys; the terminal needs Accessibility) and
+  `.build/qa/holdall-qa-dragsource` (a drag from another app). macOS may list them under Background App Activity. Check results in the logs and on disk.
 - Before any debug run, quit the user's running Holdall normally (`osascript -e 'quit app "Holdall"'`) so their
   open shelves are archived; force-quit (`pkill -9 -x Holdall`) only debug instances, whose shelves must not be.
 - Logs: `/usr/bin/log show --last 10m --predicate 'subsystem == "io.github.imrajyavardhan12.Holdall"'`

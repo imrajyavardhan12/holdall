@@ -43,8 +43,8 @@ format:
 
 qa-tools:
 	mkdir -p .build/qa
-	xcrun swiftc -O Scripts/qa/input.swift -o .build/qa/input
-	xcrun swiftc -O Scripts/qa/dragsource.swift -o .build/qa/dragsource
+	xcrun swiftc -O Scripts/qa/input.swift -o .build/qa/holdall-qa-input
+	xcrun swiftc -O Scripts/qa/dragsource.swift -o .build/qa/holdall-qa-dragsource
 
 clean:
 	rm -rf .build Holdall.xcodeproj $(PACKAGE)/.build

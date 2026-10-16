@@ -1,15 +1,19 @@
-// Sends real mouse and keyboard input, for driving manual QA steps from a script (`make qa-tools`).
+// Sends real mouse and keyboard input, for driving manual QA steps from a script (`make qa-tools` builds it
+// as `holdall-qa-input`).
 // Needs the terminal to be allowed to control the computer (System Settings > Privacy & Security >
 // Accessibility). Points are AppKit screen coordinates: origin at the bottom left of the main display,
 // as the app's debug logs print them.
 //
-//   input drag X1 Y1 X2 Y2 [cmd|opt]   press, drag, release; the modifier is held once the drag has started
-//                                      (holding it at the press would change a list's selection)
-//   input click X Y [cmd]
-//   input rightclick X Y
-//   input key CODE                     a virtual key code: 49 Space, 53 Escape, 125 Down, 126 Up
-//   input windows [OWNER...]           on-screen windows of the given apps (default Holdall and Finder),
-//                                      front to back, in window-server coordinates (origin top left)
+//   holdall-qa-input drag X1 Y1 X2 Y2 [cmd|opt]
+//       Press, drag, release. The modifier is held once the drag has started (holding it at the press
+//       would change a list's selection).
+//   holdall-qa-input click X Y [cmd]
+//   holdall-qa-input rightclick X Y
+//   holdall-qa-input key CODE
+//       A virtual key code: 49 Space, 53 Escape, 125 Down, 126 Up.
+//   holdall-qa-input windows [OWNER...]
+//       On-screen windows of the given apps (default Holdall and Finder), front to back, in window-server
+//       coordinates (origin top left).
 import CoreGraphics
 import Foundation
 
@@ -22,7 +26,7 @@ func screenPoint(_ x: String, _ y: String) -> CGPoint {
 }
 
 func fail(_ message: String) -> Never {
-    FileHandle.standardError.write(Data("input: \(message)\n".utf8))
+    FileHandle.standardError.write(Data("holdall-qa-input: \(message)\n".utf8))
     exit(1)
 }
 
@@ -129,5 +133,5 @@ case "windows":
         print("\(owner) layer \(layer) bounds \(Int(x)) \(Int(y)) \(Int(width)) \(Int(height))")
     }
 default:
-    fail("usage: input drag|click|rightclick|key|windows ... (see the comment at the top of input.swift)")
+    fail("usage: holdall-qa-input drag|click|rightclick|key|windows ... (see the comment at the top of input.swift)")
 }
