@@ -1,0 +1,133 @@
+// Sends real mouse and keyboard input, for driving manual QA steps from a script (`make qa-tools`).
+// Needs the terminal to be allowed to control the computer (System Settings > Privacy & Security >
+// Accessibility). Points are AppKit screen coordinates: origin at the bottom left of the main display,
+// as the app's debug logs print them.
+//
+//   input drag X1 Y1 X2 Y2 [cmd|opt]   press, drag, release; the modifier is held once the drag has started
+//                                      (holding it at the press would change a list's selection)
+//   input click X Y [cmd]
+//   input rightclick X Y
+//   input key CODE                     a virtual key code: 49 Space, 53 Escape, 125 Down, 126 Up
+//   input windows [OWNER...]           on-screen windows of the given apps (default Holdall and Finder),
+//                                      front to back, in window-server coordinates (origin top left)
+import CoreGraphics
+import Foundation
+
+let mainHeight = Double(CGDisplayBounds(CGMainDisplayID()).height)
+let source = CGEventSource(stateID: .hidSystemState)
+
+func screenPoint(_ x: String, _ y: String) -> CGPoint {
+    guard let x = Double(x), let y = Double(y) else { fail("coordinates must be numbers") }
+    return CGPoint(x: x, y: mainHeight - y)
+}
+
+func fail(_ message: String) -> Never {
+    FileHandle.standardError.write(Data("input: \(message)\n".utf8))
+    exit(1)
+}
+
+func pause(_ seconds: Double) { usleep(useconds_t(seconds * 1_000_000)) }
+
+func mouse(_ type: CGEventType, _ point: CGPoint, button: CGMouseButton = .left, flags: CGEventFlags = []) {
+    guard
+        let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: button)
+    else { fail("could not create a mouse event") }
+    event.flags = flags
+    event.post(tap: .cghidEventTap)
+}
+
+func key(_ code: CGKeyCode, down: Bool, flags: CGEventFlags = []) {
+    guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else {
+        fail("could not create a key event")
+    }
+    event.flags = flags
+    event.post(tap: .cghidEventTap)
+}
+
+/// Key code and flag of a modifier name.
+func modifier(_ name: String) -> (code: CGKeyCode, flag: CGEventFlags) {
+    switch name {
+    case "cmd": (55, .maskCommand)
+    case "opt": (58, .maskAlternate)
+    default: fail("unknown modifier \(name); use cmd or opt")
+    }
+}
+
+let args = Array(CommandLine.arguments.dropFirst())
+switch args.first {
+case "drag" where args.count >= 5:
+    let from = screenPoint(args[1], args[2])
+    let to = screenPoint(args[3], args[4])
+    let held = args.count > 5 ? modifier(args[5]) : nil
+    mouse(.mouseMoved, from)
+    pause(0.3)
+    mouse(.leftMouseDown, from)
+    pause(0.25)
+    // A few small steps first, so the source recognizes a drag before the pointer travels.
+    for step in 1...6 {
+        mouse(.leftMouseDragged, CGPoint(x: from.x + Double(step) * 2, y: from.y + Double(step) * 2))
+        pause(0.03)
+    }
+    var flags: CGEventFlags = []
+    let steps = 40
+    for step in 1...steps {
+        if let held, step == steps / 2 {
+            key(held.code, down: true, flags: held.flag)
+            flags = held.flag
+            pause(0.05)
+        }
+        let t = Double(step) / Double(steps)
+        mouse(
+            .leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t), flags: flags)
+        pause(0.02)
+    }
+    // Hover so the destination can accept, as a hand would.
+    for wiggle in 0..<10 {
+        mouse(.leftMouseDragged, CGPoint(x: to.x + Double(wiggle % 2), y: to.y), flags: flags)
+        pause(0.05)
+    }
+    mouse(.leftMouseUp, to, flags: flags)
+    pause(0.1)
+    if let held { key(held.code, down: false) }
+case "click" where args.count >= 3:
+    let point = screenPoint(args[1], args[2])
+    let held = args.count > 3 ? modifier(args[3]) : nil
+    if let held {
+        key(held.code, down: true, flags: held.flag)
+        pause(0.05)
+    }
+    mouse(.mouseMoved, point)
+    pause(0.15)
+    mouse(.leftMouseDown, point, flags: held?.flag ?? [])
+    pause(0.08)
+    mouse(.leftMouseUp, point, flags: held?.flag ?? [])
+    pause(0.1)
+    if let held { key(held.code, down: false) }
+case "rightclick" where args.count >= 3:
+    let point = screenPoint(args[1], args[2])
+    mouse(.mouseMoved, point)
+    pause(0.15)
+    mouse(.rightMouseDown, point, button: .right)
+    pause(0.08)
+    mouse(.rightMouseUp, point, button: .right)
+case "key" where args.count >= 2:
+    guard let code = CGKeyCode(args[1]) else { fail("key code must be a number") }
+    key(code, down: true)
+    pause(0.05)
+    key(code, down: false)
+case "windows":
+    let owners = args.count > 1 ? Array(args.dropFirst()) : ["Holdall", "Finder"]
+    let windows =
+        CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+        as? [[String: Any]] ?? []
+    for window in windows {
+        guard let owner = window[kCGWindowOwnerName as String] as? String, owners.contains(owner),
+            let bounds = window[kCGWindowBounds as String] as? [String: Double],
+            let x = bounds["X"], let y = bounds["Y"], let width = bounds["Width"], let height = bounds["Height"]
+        else { continue }
+        let layer = window[kCGWindowLayer as String] as? Int ?? 0
+        print("\(owner) layer \(layer) bounds \(Int(x)) \(Int(y)) \(Int(width)) \(Int(height))")
+    }
+default:
+    fail("usage: input drag|click|rightclick|key|windows ... (see the comment at the top of input.swift)")
+}

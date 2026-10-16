@@ -9,7 +9,7 @@ DERIVED_DATA := .build/DerivedData
 APP := $(DERIVED_DATA)/Build/Products/Debug/Holdall.app
 PACKAGE := Packages/HoldallKit
 
-.PHONY: help project build test run lint format clean
+.PHONY: help project build test run lint format clean qa-tools
 
 help:
 	@echo "make project  Generate Holdall.xcodeproj from project.yml"
@@ -18,6 +18,7 @@ help:
 	@echo "make run      Build and launch the app"
 	@echo "make lint     Check formatting"
 	@echo "make format   Fix formatting"
+	@echo "make qa-tools Build the input driver and drag source for scripted QA (.build/qa)"
 	@echo "make clean    Remove build output"
 
 project:
@@ -35,10 +36,15 @@ run: build
 	open $(APP)
 
 lint:
-	swift format lint --strict --recursive App/Sources $(PACKAGE)/Sources $(PACKAGE)/Tests
+	swift format lint --strict --recursive App/Sources $(PACKAGE)/Sources $(PACKAGE)/Tests Scripts
 
 format:
-	swift format --in-place --recursive App/Sources $(PACKAGE)/Sources $(PACKAGE)/Tests
+	swift format --in-place --recursive App/Sources $(PACKAGE)/Sources $(PACKAGE)/Tests Scripts
+
+qa-tools:
+	mkdir -p .build/qa
+	xcrun swiftc -O Scripts/qa/input.swift -o .build/qa/input
+	xcrun swiftc -O Scripts/qa/dragsource.swift -o .build/qa/dragsource
 
 clean:
 	rm -rf .build Holdall.xcodeproj $(PACKAGE)/.build

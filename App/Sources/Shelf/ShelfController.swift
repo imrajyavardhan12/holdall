@@ -329,6 +329,9 @@ extension ShelfController: ItemListViewDelegate {
 
     func itemListView(_ view: ItemListView, didDragOutItemsWithIDs ids: Set<UUID>, operation: NSDragOperation) {
         remove(ids)
+        Log.shelf.notice(
+            "Dragged \(ids.count, privacy: .public) item(s) out of the list (moved or trashed); \(self.items.count, privacy: .public) left"
+        )
         // As with the pile: once everything has been moved away, the shelf has done its job.
         if items.isEmpty {
             close()

@@ -134,6 +134,15 @@ final class ItemListView: NSView {
                 + "footer=\"\(footerField.stringValue)\""
         }
 
+        /// Each entry's image centre on screen; entries scrolled out of view are left out.
+        func debugEntryCenters() -> [(name: String, center: NSPoint)] {
+            entries.indices.compactMap { index in
+                browser.imageFrameOnScreen(at: index).map {
+                    (entries[index].url.lastPathComponent, NSPoint(x: $0.midX, y: $0.midY))
+                }
+            }
+        }
+
         func debugIndex(named name: String) -> Int? {
             entries.firstIndex { $0.url.lastPathComponent == name }
         }

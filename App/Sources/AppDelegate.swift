@@ -27,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #if DEBUG
             DebugDrop.performIfRequested(coordinator: coordinator)
             DebugSnapshot.performIfRequested(coordinator: coordinator)
+            DebugDragTest.performIfRequested(coordinator: coordinator)
         #endif
     }
 
