@@ -26,7 +26,11 @@ public struct ItemFacts: Equatable, Sendable {
 
     /// Reads everything known about `url`. Folder sizes take a while: call it off the main thread.
     /// It stops with `CancellationError` when the calling task is cancelled.
-    public static func read(_ url: URL) throws -> ItemFacts {
+    ///
+    /// - Parameter trustingRecordedDestination: Pass `true` only for files Holdall created. The destination is
+    ///   an extended attribute, which travels with a file: one from elsewhere could name a trusted site for a
+    ///   link that opens another.
+    public static func read(_ url: URL, trustingRecordedDestination: Bool = false) throws -> ItemFacts {
         let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey, .contentTypeKey])
         var facts = ItemFacts(byteCount: try FolderContents.totalSize(of: url))
         if values.isDirectory == true, values.isPackage != true {
@@ -36,7 +40,7 @@ public struct ItemFacts: Equatable, Sendable {
                 facts.pixelSize = PixelSize.ofImage(at: url)
             } else if ShelfItem.isLinkFile(url) {
                 facts.linkURL = ShelfItem.linkAddress(of: url)
-                facts.destinationURL = LinkDestination.recorded(on: url)
+                facts.destinationURL = trustingRecordedDestination ? LinkDestination.recorded(on: url) : nil
             }
         }
         return facts
@@ -78,15 +82,26 @@ public struct ItemFacts: Equatable, Sendable {
 
     /// The host without a leading "www.".
     private static func site(of url: URL) -> String {
-        let host = url.host(percentEncoded: false) ?? url.absoluteString
+        let host =
+            readable(url.host(percentEncoded: false), encoded: url.host(percentEncoded: true)) ?? url.absoluteString
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 
     /// Host and path, readable: no scheme, no trailing slash, percent escapes decoded.
     private static func address(of url: URL) -> String {
-        guard url.host(percentEncoded: false) != nil else { return url.absoluteString }
-        var path = url.path(percentEncoded: false)
+        guard url.host(percentEncoded: true) != nil else { return url.absoluteString }
+        var path = readable(url.path(percentEncoded: false), encoded: url.path(percentEncoded: true)) ?? ""
         while path.hasSuffix("/") { path.removeLast() }
         return site(of: url) + path
+    }
+
+    /// The decoded text, unless decoding produced invisible characters (controls, direction overrides,
+    /// zero-width marks) that could make an address read as another one; then the encoded text.
+    private static func readable(_ decoded: String?, encoded: String?) -> String? {
+        guard let decoded else { return encoded }
+        let isInvisible = decoded.unicodeScalars.contains {
+            [.control, .format, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory)
+        }
+        return isInvisible ? encoded : decoded
     }
 }

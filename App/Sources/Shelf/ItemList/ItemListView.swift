@@ -278,7 +278,11 @@ final class ItemListView: NSView {
         for entry in entries where loads[entry.url] == nil && images[entry.url] == nil {
             let url = entry.url
             loads[url] = Task { [weak self, thumbnails] in
-                let factsTask = Task.detached(priority: .utility) { try ItemFacts.read(url) }
+                // Only Holdall's own link files carry a destination it recorded (`LinkDestination`).
+                let ownLink = entry.item?.origin == .materialized
+                let factsTask = Task.detached(priority: .utility) {
+                    try ItemFacts.read(url, trustingRecordedDestination: ownLink)
+                }
                 let thumbnail = await thumbnails.thumbnail(for: url, side: Self.thumbnailSide, scale: scale)
                 let found = await withTaskCancellationHandler {
                     try? await factsTask.value

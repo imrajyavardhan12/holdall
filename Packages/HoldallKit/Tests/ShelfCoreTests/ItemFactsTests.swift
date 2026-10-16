@@ -50,13 +50,39 @@ struct ItemFactsTests {
         let short = try storage.writeWebLink(try #require(URL(string: "https://t.co/abc")), title: "Agents")
         let article = try #require(URL(string: "https://example.com/agents"))
         try LinkDestination.record(article, on: short)
-        #expect(try ItemFacts.read(short).destinationURL == article)
+        #expect(try ItemFacts.read(short, trustingRecordedDestination: true).destinationURL == article)
 
         let broken = try directory.makeFile(named: "Broken.webloc", contents: "not a plist")
         #expect(try ItemFacts.read(broken).linkURL == nil)
     }
 
+    @Test func recordedDestinationsOnOtherFilesAreIgnored() throws {
+        // A link file from elsewhere could carry a made-up destination, showing a trusted site's name for a
+        // link that opens another one. Only what Holdall recorded on its own files is shown.
+        let directory = try TemporaryDirectory()
+        let file = try ItemStorage(rootDirectory: directory.url).writeWebLink(
+            try #require(URL(string: "https://attacker.example/login")))
+        try LinkDestination.record(try #require(URL(string: "https://www.paypal.com/signin")), on: file)
+
+        let facts = try ItemFacts.read(file, trustingRecordedDestination: false)
+        #expect(facts.destinationURL == nil)
+        #expect(facts.summary == "attacker.example")
+    }
+
     // MARK: Describing
+
+    @Test func invisibleCharactersInAddressesStayEncoded() throws {
+        // A right-to-left override would make the rest of the address read backwards.
+        let reversed = ItemFacts(linkURL: URL(string: "https://example.com/%E2%80%AEgpj.exe"))
+        #expect(reversed.detail(kind: "") == "example.com/%E2%80%AEgpj.exe")
+        let newline = ItemFacts(linkURL: URL(string: "https://example.com/a%0Apaypal.com"))
+        #expect(newline.detail(kind: "") == "example.com/a%0Apaypal.com")
+        let zeroWidth = ItemFacts(linkURL: URL(string: "https://example.com/pay%E2%80%8Bpal"))
+        #expect(zeroWidth.detail(kind: "") == "example.com/pay%E2%80%8Bpal")
+        // Ordinary escapes (spaces, accented letters) are still shown decoded.
+        let accented = ItemFacts(linkURL: URL(string: "https://example.com/caf%C3%A9%20menu"))
+        #expect(accented.detail(kind: "") == "example.com/café menu")
+    }
 
     @Test func linksAreDescribedByWhereTheyGo() throws {
         let facts = ItemFacts(

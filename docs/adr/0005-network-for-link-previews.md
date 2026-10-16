@@ -63,6 +63,11 @@ untrusted (fixed after a security review of the first implementation):
   Missing metrics count as a failure. Proxied hops are exempt: the proxy resolves the name, and its own
   address is often private.
 
+- **Displayed addresses can't be forged.** The recorded destination is shown only for link files Holdall saved
+  itself: extended attributes travel with files, so a `.webloc` from elsewhere could otherwise name a trusted
+  site for a link that opens another. Addresses are shown with percent escapes decoded unless that would produce
+  invisible characters (controls, direction overrides, zero-width marks); those stay encoded.
+
 Residual risk: a rebinding race can still deliver one GET request (no cookies or credentials) to a device on
 the local network. Its response is discarded, so nothing from the local network reaches the shelf.
 
