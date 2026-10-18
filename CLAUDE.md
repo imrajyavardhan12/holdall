@@ -4,63 +4,40 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
 
 ## Commands
 
-- `make test`: unit tests for `Packages/HoldallKit` (run after every change to package code)
-- `make build`: regenerate the Xcode project from `project.yml` and build the app
-- `make run`: build and relaunch the app
-- `make lint` / `make format`: swift-format check / fix (config in `.swift-format`)
-- Debug builds accept `open Holdall.app --args -HoldallDebugDrop "<url or text>"` to exercise a drop end to end
-  (`@drag` replays whatever the last real drag carried, such as a browser's image drag),
-  and `-HoldallDebugSnapshot YES` to render a sample shelf (resting, drop highlight, item grid, item list,
-  folder; it fetches live links, including a short and a repeated one) to PNGs in
-  `~/Library/Containers/io.github.imrajyavardhan12.Holdall/Data/tmp/Snapshots/` and log rename, remove and
-  Quick Look checks. Review UI changes this way.
-- Scripted QA with real input: `make qa-tools`, then launch with `-HoldallDebugDragTest "x,y"` (two test shelves
-  with throwaway files, lists open; `DragTest layout:` log lines give every item's screen position). Drive them with
-  `.build/qa/holdall-qa-input` (drags, clicks, keys; the terminal needs Accessibility) and
-  `.build/qa/holdall-qa-dragsource` (a drag from another app). macOS may list them under Background App
-  Activity. Check results in the logs and on disk.
-- Before any debug run, quit the user's running Holdall normally (`osascript -e 'quit app "Holdall"'`) so their
-  open shelves are archived; force-quit (`pkill -9 -x Holdall`) only debug instances, whose shelves must not be.
-- Logs: `/usr/bin/log show --last 10m --predicate 'subsystem == "io.github.imrajyavardhan12.Holdall"'`
-  (use the full path: in zsh, `log` is a shell builtin).
+- `make lint` / `make format`: swift-format check / fix
+- `make test`: Swift Testing suite for `Packages/HoldallKit`
+- `make build`: regenerate the Xcode project from `project.yml` and build the app; `make run` also relaunches it
+- `make qa-tools`: build the scripted-input tools into `.build/qa/`
+- Logs: `/usr/bin/log show --last 10m --predicate 'subsystem == "io.github.imrajyavardhan12.Holdall"'`. Use the
+  full path: in zsh, `log` is a shell builtin.
 
-Never edit or commit `Holdall.xcodeproj`; change `project.yml` and run `make project`.
+## Verify before you say done
 
-## Proving a change works
-
-- Package code: `make lint && make test`. App code: also `make build`, since the package tests don't compile
-  `App/Sources`. Quote the result line (`Test run with N tests … passed`, or the failures), not "tests pass".
-- Bug fix: add the failing Swift Testing case in `HoldallKit` first, then fix it.
-- UI: render it with `-HoldallDebugSnapshot YES` and look at the PNGs before saying it looks right.
-- Drag, shake, docking and Quick Look behaviour: drive it with the scripted QA tools above and check the
-  `DragTest layout:` log lines and the files on disk, not only the code path.
-
-## Layout
-
-- `App/Sources`: AppKit app target. `AppDelegate` wires everything; `Shelf/` holds the shelf window
-  (`ShelfPanel`), its view and glass `ShelfBackdrop`, `ShelfController` (one shelf), `ShelfCoordinator`
-  (all shelves plus the archive), `DropIngestor` (content to items), `ThumbnailProvider`, `LinkPreviewFetcher`,
-  `LinkIcon`.
-  `Shelf/ItemList/` is the expanded state: `ItemListView` (header, footer, actions, Quick Look) hosting an
-  `ItemGridBrowser` or `ItemTableBrowser` through the `ItemBrowser` protocol.
-- `Packages/HoldallKit/Sources/ShakeDetection`: pure gesture logic. No AppKit, no clocks; timestamps are inputs.
-- `Packages/HoldallKit/Sources/ShelfCore`: `ShelfItem`, `DropPlan` (pure choice of representation),
-  `DroppedContent` (pasteboard reading), `ItemStorage`, `LinkMetadataParser`, `RecentShelfArchive`,
-  `NetworkPolicy`, `LinkArtwork` (which picture a link gets), `LinkFiles` (link identity, redirect destination),
-  `ImageNaming` (names for pictures dropped as bytes), `StorageCleanup` (deleting unreferenced Holdall items),
-  `ItemFacts`, `FileRename`, `FolderContents`, `PanelGeometry`, security-scope helpers.
-- `Packages/HoldallKit/Sources/Activation`: `DragActivationMonitor` (global mouse monitors and drag-pasteboard check).
-- `docs/adr/`: architecture decisions. Read them before changing sandboxing, drag detection, or the item model.
-  Add a new ADR for any decision of similar weight.
-- `docs/ROADMAP.md`: milestones. Tick items off as they ship.
+- Package code: `make lint && make test`. App code: also `make build`; the package tests don't compile
+  `App/Sources`. Quote the result line (`Test run with N tests … passed`, or the failures).
+- Bug fix: first add the failing Swift Testing case in `HoldallKit`.
+- UI: launch a Debug build with `-HoldallDebugSnapshot YES`. It renders a sample shelf (resting, drop highlight,
+  item grid, item list, folder) to PNGs in `~/Library/Containers/io.github.imrajyavardhan12.Holdall/Data/tmp/Snapshots/`
+  and logs rename, remove and Quick Look checks. Look at the PNGs.
+- A drop end to end: `open Holdall.app --args -HoldallDebugDrop "<url or text>"`; `@drag` replays the last real
+  drag, such as a browser's image drag.
+- Drag, shake and docking behaviour: launch with `-HoldallDebugDragTest "x,y"` (two shelves with throwaway files;
+  `DragTest layout:` log lines give each item's screen position), drive it with `.build/qa/holdall-qa-input` (needs
+  Accessibility for the terminal) and `.build/qa/holdall-qa-dragsource`, then check the logs and the files on disk.
+- Before any debug run, quit the user's Holdall normally (`osascript -e 'quit app "Holdall"'`) so their shelves are
+  archived. Force-quit (`pkill -9 -x Holdall`) only debug instances.
 
 ## Rules
 
+- Logic goes in `HoldallKit` with tests; the app target stays thin. `ShakeDetection` is pure: no AppKit, no
+  clocks, timestamps are inputs.
 - No feature may require Accessibility, Input Monitoring, Screen Recording or Full Disk Access (ADR 0002, 0003).
-- Keep the entitlement set minimal; justify any new entitlement in an ADR.
-- Put logic in `HoldallKit` with tests; keep the app target thin. New package code needs Swift Testing coverage.
-- UI and AppKit types are `@MainActor`. Do not silence concurrency diagnostics with `@unchecked Sendable` or
-  `nonisolated(unsafe)` unless an ADR or comment explains why it is safe.
+  Justify any new entitlement in an ADR.
+- Read `docs/adr/` before changing sandboxing, drag detection or the item model; record decisions of that weight
+  as a new ADR. Tick `docs/ROADMAP.md` items off as they ship.
+- Never edit or commit `Holdall.xcodeproj`: change `project.yml` and run `make project`.
+- UI and AppKit types are `@MainActor`. Don't silence concurrency diagnostics with `@unchecked Sendable` or
+  `nonisolated(unsafe)` without a comment or ADR explaining why it's safe.
 - Persisted formats are versioned. Never overwrite a file that failed to load.
-- Clean-room: implement behavior from first principles and public Apple documentation only. Do not copy code,
-  strings, assets, or identifiers from other apps.
+- Clean-room: work from first principles and public Apple documentation only. Never copy code, strings, assets or
+  identifiers from other apps.
