@@ -26,6 +26,15 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
 
 Never edit or commit `Holdall.xcodeproj`; change `project.yml` and run `make project`.
 
+## Proving a change works
+
+- Package code: `make lint && make test`. App code: also `make build`, since the package tests don't compile
+  `App/Sources`. Quote the result line (`Test run with N tests … passed`, or the failures), not "tests pass".
+- Bug fix: add the failing Swift Testing case in `HoldallKit` first, then fix it.
+- UI: render it with `-HoldallDebugSnapshot YES` and look at the PNGs before saying it looks right.
+- Drag, shake, docking and Quick Look behaviour: drive it with the scripted QA tools above and check the
+  `DragTest layout:` log lines and the files on disk, not only the code path.
+
 ## Layout
 
 - `App/Sources`: AppKit app target. `AppDelegate` wires everything; `Shelf/` holds the shelf window
