@@ -36,16 +36,23 @@ struct LinkArtworkTests {
         #expect(!LinkArtwork.isUsableSiteIcon(PixelSize(width: 180, height: 20)))
     }
 
+    /// The size `decode` measured, without decoding: everything is refused.
+    private func measured(_ data: Data) -> PixelSize? {
+        guard case .refused(let size) = LinkArtwork.decode(data, maximumSide: 1024, accepting: { _ in false })
+        else { return nil }
+        return size
+    }
+
     @Test func largestImageInDataIsMeasured() throws {
         let png = try ImageFixture.data(type: .png, sizes: [(1200, 630)])
-        #expect(PixelSize.largest(in: png) == PixelSize(width: 1200, height: 630))
+        #expect(measured(png) == PixelSize(width: 1200, height: 630))
 
         // Icon files carry several sizes; the best one counts.
         let tiff = try ImageFixture.data(type: .tiff, sizes: [(16, 16), (64, 64), (32, 32)])
-        #expect(PixelSize.largest(in: tiff) == PixelSize(width: 64, height: 64))
+        #expect(measured(tiff) == PixelSize(width: 64, height: 64))
 
-        #expect(PixelSize.largest(in: Data("<html></html>".utf8)) == nil)
-        #expect(PixelSize.largest(in: Data()) == nil)
+        #expect(measured(Data("<html></html>".utf8)) == nil)
+        #expect(measured(Data()) == nil)
     }
 
     @Test func imagesTooLargeToDecodeSafelyAreRefused() {
@@ -104,10 +111,12 @@ struct LinkArtworkTests {
         #expect(!LinkArtwork.isUsableSiteIcon(absurd))
     }
 
-    @Test func hugeClaimedSizesDoNotOverflow() {
+    @Test func hugeClaimedSizesAreOrderedWithoutOverflow() {
         // A crafted header can claim any size; multiplying two such values overflows Int.
+        // Frames are compared by `pixelCount` (`largestFrame`), which stays exact enough to order them.
         let huge = PixelSize(width: Int(UInt32.max), height: Int(UInt32.max))
-        #expect(PixelSize.largest(of: [PixelSize(width: 10, height: 10), huge]) == huge)
+        #expect(huge.pixelCount > PixelSize(width: 10, height: 10).pixelCount)
+        #expect(huge.pixelCount > PixelSize(width: Int(UInt32.max), height: Int(UInt32.max) - 1).pixelCount)
     }
 
     @Test func imageFilesAreMeasuredAsDisplayed() throws {

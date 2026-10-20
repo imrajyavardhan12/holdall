@@ -111,13 +111,18 @@ public final class RecentShelfArchive {
     /// The files archived shelves refer to, so cleanup keeps those in Holdall's storage while they can be
     /// restored. Every item counts, whatever its origin: a Holdall item dragged onto another shelf arrives there
     /// as a plain file, yet lives in storage. Each is where it was when its shelf closed, read from the path
-    /// recorded in its bookmark: no disk access, and it survives the file.
+    /// recorded in its bookmark: no disk access, and it survives the file. A recorded path that no longer spells
+    /// storage (the home folder was renamed) still protects its item: cleanup matches item directories by their
+    /// unique names, wherever they appear in a path. Only a bookmark without a recorded path is resolved, which
+    /// does touch the disk.
     public var referencedFiles: [URL] {
         shelves.flatMap(\.items).compactMap { item in
             if let path = URL.resourceValues(forKeys: [.pathKey], fromBookmarkData: item.bookmark)?.path {
                 return URL(fileURLWithPath: path)
             }
-            // No recorded path: resolve instead. Missing an item here would let cleanup delete it.
+            // No recorded path: resolve instead. One that doesn't resolve is left out: `restore` can't bring its
+            // file back either, so no restorable shelf depends on it, and holding cleanup back for it would let
+            // storage grow until the shelf leaves the archive.
             var isStale = false
             return try? URL(
                 resolvingBookmarkData: item.bookmark, options: policy.resolutionOptions.union(.withoutMounting),

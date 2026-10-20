@@ -18,22 +18,12 @@ public struct PixelSize: Equatable, Hashable, Sendable {
 }
 
 extension PixelSize {
-    /// The largest image in `data` (icon files hold several sizes), or `nil` if it isn't an image.
-    public static func largest(in data: Data) -> PixelSize? {
-        CGImageSourceCreateWithData(data as CFData, nil).flatMap(largestFrame(in:))?.size
-    }
-
-    /// The index and size of the largest image in `source`.
+    /// The index and size of the largest image in `source` (icon files hold several sizes).
     static func largestFrame(in source: CGImageSource) -> (index: Int, size: PixelSize)? {
         let frames = (0..<CGImageSourceGetCount(source)).compactMap { index in
             size(of: source, at: index, applyingOrientation: false).map { (index: index, size: $0) }
         }
         return frames.max { $0.size.pixelCount < $1.size.pixelCount }
-    }
-
-    /// Compared as `Double`: sizes come from untrusted headers, and their product can overflow `Int`.
-    static func largest(of sizes: [PixelSize]) -> PixelSize? {
-        sizes.max { $0.pixelCount < $1.pixelCount }
     }
 
     /// The size an image file is displayed at (EXIF rotation applied), read from its header.

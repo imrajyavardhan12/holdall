@@ -90,6 +90,58 @@ struct StorageCleanupTests {
         #expect(exists(item))
     }
 
+    @Test func referencesThroughALinkedFolderKeepTheirItem() throws {
+        // A user's link to a folder above storage (a linked home or Application Support).
+        let item = try storage.writeText("reached through a link")
+        try age(item, by: 2 * hour)
+        let alias = scratch.url.deletingLastPathComponent().appendingPathComponent("Alias-\(UUID().uuidString)")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: scratch.url)
+        defer { try? FileManager.default.removeItem(at: alias) }
+        let throughAlias = alias.appendingPathComponent("Items", isDirectory: true)
+            .appendingPathComponent(item.deletingLastPathComponent().lastPathComponent, isDirectory: true)
+            .appendingPathComponent(item.lastPathComponent)
+
+        #expect(try storage.removeUnreferencedItems(keeping: [throughAlias], unchangedFor: hour, now: now).isEmpty)
+        #expect(exists(item))
+    }
+
+    @Test func staleRecordedPathsKeepTheirItem() throws {
+        // An archived item recorded before the home folder was renamed: its path no longer spells storage.
+        let item = try storage.writeText("recorded under an older home")
+        try age(item, by: 2 * hour)
+        let itemDirectory = item.deletingLastPathComponent().lastPathComponent
+        let recorded = URL(fileURLWithPath: "/Users/former-name/Library/Containers/x/Data/Items/\(itemDirectory)/")
+            .appendingPathComponent(item.lastPathComponent)
+
+        #expect(try storage.removeUnreferencedItems(keeping: [recorded], unchangedFor: hour, now: now).isEmpty)
+        #expect(exists(item))
+    }
+
+    @Test func referencesNamingNoItemKeepNothing() throws {
+        let item = try storage.writeText("on no shelf")
+        try age(item, by: 2 * hour)
+        let references = [
+            scratch.url.appendingPathComponent("Documents/report.txt"),  // The user's own file.
+            scratch.url.appendingPathComponent("\(UUID().uuidString)/photo.jpg"),  // A UUID, but not this item's.
+            storage.rootDirectory.appendingPathComponent("readme.txt"),  // In storage, but in no item.
+        ]
+
+        let removed = try storage.removeUnreferencedItems(keeping: references, unchangedFor: hour, now: now)
+        #expect(removed == [item.deletingLastPathComponent().standardizedFileURL])
+    }
+
+    @Test func itemNamesMatchWhateverTheirCase() throws {
+        let item = try storage.writeText("spelled in lowercase")
+        try age(item, by: 2 * hour)
+        let directory = item.deletingLastPathComponent()
+        let lowercased = directory.deletingLastPathComponent()
+            .appendingPathComponent(directory.lastPathComponent.lowercased(), isDirectory: true)
+            .appendingPathComponent(item.lastPathComponent)
+
+        #expect(try storage.removeUnreferencedItems(keeping: [lowercased], unchangedFor: hour, now: now).isEmpty)
+        #expect(exists(item))
+    }
+
     @Test func missingStorageIsNothingToClean() throws {
         #expect(try storage.removeUnreferencedItems(keeping: [], unchangedFor: hour, now: now).isEmpty)
     }

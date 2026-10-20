@@ -54,6 +54,27 @@ struct RecentShelfArchiveTests {
         #expect(Set(reloaded.referencedFiles.map(ItemStorage.resolvedPath(of:))).contains(paths[0]))
     }
 
+    @Test func anItemThatCantBeLocatedIsLeftOutAndTheRestStillCount() throws {
+        // A bookmark with no recorded path that doesn't resolve can't be restored either, so it protects nothing;
+        // it mustn't stop the other items from counting.
+        let storage = ItemStorage(rootDirectory: scratch.url.appendingPathComponent("Items"))
+        let note = try storage.writeText("still restorable")
+        let archive = makeArchive()
+        let saved = try #require(try archive.archive(items: [ShelfItem(url: note, origin: .materialized)]))
+        let good = try #require(saved.items.first?.bookmark).base64EncodedString()
+        let unreadable = Data("not a bookmark".utf8).base64EncodedString()
+        let json = """
+            {"version": 1, "shelves": [{"id": "\(UUID().uuidString)", "closedAt": "2026-10-20T00:00:00Z", "items": [
+            {"bookmark": "\(unreadable)", "origin": "materialized", "displayName": "Lost"},
+            {"bookmark": "\(good)", "origin": "materialized", "displayName": "Note"}]}]}
+            """
+        try Data(json.utf8).write(to: archiveURL)
+
+        let reloaded = makeArchive()
+        try reloaded.load()
+        #expect(reloaded.referencedFiles.map(ItemStorage.resolvedPath(of:)) == [ItemStorage.resolvedPath(of: note)])
+    }
+
     @Test func newestShelfComesFirstAndCapacityIsEnforced() throws {
         let file = try scratch.makeFile(named: "a.txt")
         let archive = makeArchive(capacity: 2)

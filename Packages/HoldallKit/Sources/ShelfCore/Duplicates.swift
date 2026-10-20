@@ -38,7 +38,9 @@ public enum Duplicates {
                 sorted.repeated.insert(existing)
                 continue
             }
-            guard droppedFiles.insert(file).inserted, link.map({ sorted.links[$0] == nil }) ?? true else { continue }
+            droppedFiles.insert(file)
+            // The same address twice in one drop: the first file is kept.
+            if let link, sorted.links[link] != nil { continue }
             sorted.fresh.append(item)
             if let link {
                 sorted.links[link] = item.id

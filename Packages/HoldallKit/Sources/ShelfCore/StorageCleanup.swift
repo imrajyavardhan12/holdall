@@ -20,11 +20,12 @@ extension ItemStorage {
         let fileManager = FileManager.default
         let root = Self.resolvedPath(of: rootDirectory)
         guard fileManager.fileExists(atPath: root) else { return [] }
-        // Only references that can be in storage are resolved: the rest (the user's own files anywhere on disk,
-        // network volumes) would cost a disk lookup each, or start a mount.
-        let prefixes = [root, rootDirectory.standardizedFileURL.path].map { $0 + "/" }
-        let candidates = referenced.filter { url in prefixes.contains { url.standardizedFileURL.path.hasPrefix($0) } }
-        let keptNames = Set(candidates.compactMap { Self.itemDirectoryName(of: $0, under: root) })
+        // An item directory is kept when its name appears anywhere in a reference's path. Item directories are
+        // named with UUIDs, which no other path names by chance, and a reference however spelled (through a
+        // linked folder, or recorded before the home folder was renamed) still names its directory. Matching
+        // names takes no disk lookups, so the user's own files, on any volume, are never touched; when in doubt,
+        // an item is kept.
+        let kept = Set(referenced.flatMap { $0.standardizedFileURL.pathComponents.compactMap(UUID.init(uuidString:)) })
 
         let keys: Set<URLResourceKey> = [
             .isDirectoryKey, .isSymbolicLinkKey, .creationDateKey, .contentModificationDateKey,
@@ -34,7 +35,7 @@ extension ItemStorage {
         var removed: [URL] = []
         for child in children {
             let name = child.lastPathComponent
-            guard UUID(uuidString: name) != nil, !keptNames.contains(name),
+            guard let id = UUID(uuidString: name), !kept.contains(id),
                 let values = try? child.resourceValues(forKeys: keys),
                 values.isSymbolicLink != true, values.isDirectory == true
             else { continue }
@@ -48,13 +49,6 @@ extension ItemStorage {
             }
         }
         return removed
-    }
-
-    /// The name of the item directory under `root` that contains `url`, if any.
-    private static func itemDirectoryName(of url: URL, under root: String) -> String? {
-        let path = resolvedPath(of: url)
-        guard path.hasPrefix(root + "/") else { return nil }
-        return path.dropFirst(root.count + 1).split(separator: "/").first.map(String.init)
     }
 
     /// The path with symbolic links resolved, even when the file itself is gone: the nearest existing folder
