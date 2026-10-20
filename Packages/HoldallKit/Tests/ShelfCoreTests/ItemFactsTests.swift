@@ -74,6 +74,39 @@ struct ItemFactsTests {
         // Ordinary escapes (spaces, accented letters) are still shown decoded.
         let accented = ItemFacts(linkURL: URL(string: "https://example.com/caf%C3%A9%20menu"))
         #expect(accented.detail(kind: "") == "example.com/café menu")
+        // Escaped delimiters keep the path encoded: decoded, it would show segments, a query or a fragment the
+        // link doesn't have.
+        let delimiters = ItemFacts(linkURL: URL(string: "https://trusted.com/a%2F..%2Fb%3Fx%23y"))
+        #expect(delimiters.detail(kind: "") == "trusted.com/a%2F..%2Fb%3Fx%23y")
+        let escapedEscape = ItemFacts(linkURL: URL(string: "https://example.com/caf%25C3%25A9"))
+        #expect(escapedEscape.detail(kind: "") == "example.com/caf%25C3%25A9")
+        let dotSegments = ItemFacts(linkURL: URL(string: "https://trusted.com/%2E%2E/evil"))
+        #expect(dotSegments.detail(kind: "") == "trusted.com/%2E%2E/evil")
+        let backslashes = ItemFacts(linkURL: URL(string: "https://trusted.com/a%5C..%5Cb"))
+        #expect(backslashes.detail(kind: "") == "trusted.com/a%5C..%5Cb")
+        // A path that doesn't decode shows encoded, not as nothing.
+        let undecodablePath = ItemFacts(linkURL: URL(string: "https://trusted.com/a%FFb/delete-account"))
+        #expect(undecodablePath.detail(kind: "") == "trusted.com/a%FFb/delete-account")
+        // So do lookalikes of delimiters: "∕..∕" would read as a climb up the path.
+        let lookalikes = ItemFacts(linkURL: URL(string: "https://trusted.com/%E2%88%95..%E2%88%95x"))
+        #expect(lookalikes.detail(kind: "") == "trusted.com/%E2%88%95..%E2%88%95x")
+        let fullwidth = ItemFacts(linkURL: URL(string: "https://trusted.com/a%EF%BC%8Fb%EF%BC%9Fc"))
+        #expect(fullwidth.detail(kind: "") == "trusted.com/a%EF%BC%8Fb%EF%BC%9Fc")
+        // Words in any script still read as words.
+        let tokyo = ItemFacts(linkURL: URL(string: "https://ja.wikipedia.org/wiki/%E6%9D%B1%E4%BA%AC"))
+        #expect(tokyo.detail(kind: "") == "ja.wikipedia.org/wiki/東京")
+    }
+
+    @Test func addressesShowPortsOtherThanTheDefault() {
+        let service = ItemFacts(linkURL: URL(string: "https://trusted.com:8443/admin"))
+        #expect(service.summary == "trusted.com:8443")
+        #expect(service.detail(kind: "") == "trusted.com:8443/admin")
+        let usual = ItemFacts(linkURL: URL(string: "https://example.com:443/page"))
+        #expect(usual.detail(kind: "") == "example.com/page")
+        let plain = ItemFacts(linkURL: URL(string: "http://example.com:80/"))
+        #expect(plain.detail(kind: "") == "example.com")
+        let local = ItemFacts(linkURL: URL(string: "http://[::1]:8080/admin"))
+        #expect(local.detail(kind: "") == "[::1]:8080/admin")
     }
 
     @Test func linksAreDescribedByWhereTheyGo() throws {

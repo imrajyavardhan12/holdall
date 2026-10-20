@@ -34,6 +34,24 @@ struct LinkSiteTests {
         ("https://p%D0%B0ypal.com/", "xn--pypal-4ve.com"),
         ("https://WWW.pay%E2%80%8Bpal.com/", "pay%e2%80%8bpal.com"),  // Invisible characters stay encoded.
         ("https://%FFexample.com/", "%ffexample.com"),
+        // Escaped delimiters stay encoded: decoded, the host would read as another site, or parse as one.
+        ("https://trusted.com%2Fevil.com/", "trusted.com%2fevil.com"),
+        ("https://trusted.com%40evil.com/", "trusted.com%40evil.com"),
+        ("https://trusted.com%23%C3%A4.evil.com/", "trusted.com%23%c3%a4.evil.com"),
+        ("https://%C3%A4%40trusted.com/", "%c3%a4%40trusted.com"),
+        ("https://%C3%A4.trusted.com%3A443/", "%c3%a4.trusted.com%3a443"),
+        ("https://trusted.com%5C%C3%A4.evil.com/", "trusted.com%5c%c3%a4.evil.com"),  // "\" acts as "/".
+        ("https://trusted.com%3Fevil.com/", "trusted.com%3fevil.com"),
+        ("https://%2541.com/", "%2541.com"),  // Decoded once, it would read as another escape.
+        ("https://trusted.com%20evil.com/", "trusted.com%20evil.com"),
+        ("https://%5B%C3%A4%5D.com/", "%5b%c3%a4%5d.com"),
+        ("https://a%7Cb%5Ec%3Cd%3E.com/", "a%7cb%5ec%3cd%3e.com"),
+        // Bracketed hosts keep their brackets: IPv6 addresses as browsers show them, and names that only look
+        // like a site without them.
+        ("https://[::1]:8080/admin", "[::1]"),
+        ("https://[FE80::1]/", "[fe80::1]"),
+        ("https://[paypal.com]/login", "[paypal.com]"),
+        ("https://[v1.paypal.com]/", "[v1.paypal.com]"),
     ])
     func sitesAreShownAsBrowsersShowThem(address: String, site: String) throws {
         #expect(LinkIdentity.site(of: try #require(URL(string: address))) == site)

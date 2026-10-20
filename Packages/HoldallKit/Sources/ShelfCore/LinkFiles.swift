@@ -10,9 +10,7 @@ public enum LinkIdentity {
         }
         components.scheme = components.scheme?.lowercased()
         components.host = components.host?.lowercased()
-        if (components.scheme == "https" && components.port == 443)
-            || (components.scheme == "http" && components.port == 80)
-        {
+        if let port = components.port, isDefaultPort(port, scheme: components.scheme) {
             components.port = nil
         }
         if components.host != nil, components.percentEncodedPath.isEmpty {
@@ -21,23 +19,46 @@ public enum LinkIdentity {
         return components.string ?? url.absoluteString
     }
 
-    /// The site a URL is on, for showing and comparing: its host as browsers show it, lowercased, without a
-    /// leading "www.". Internationalized names appear in their ASCII form (`xn--…`), so a lookalike of a trusted
-    /// name can't be shown, even when written with percent escapes; a host with invisible characters, or one that
-    /// doesn't decode, stays encoded.
+    /// Whether `port` is what `scheme` (http or https) uses anyway, so the address means the same without it.
+    static func isDefaultPort(_ port: Int, scheme: String?) -> Bool {
+        switch scheme?.lowercased() {
+        case "https": port == 443
+        case "http": port == 80
+        default: false
+        }
+    }
+
+    /// The site a URL is on, for showing and comparing: its host, lowercased, without a leading "www.".
+    /// Internationalized names always appear in their ASCII form (`xn--…`), as browsers show lookalikes, so a
+    /// lookalike of a trusted name can't be shown, even when written with percent escapes; a host with invisible
+    /// characters or escaped delimiters, or one that doesn't decode, stays encoded. Bracketed hosts (IPv6
+    /// addresses) are shown as written.
     public static func site(of url: URL) -> String? {
         guard let host = displayHost(of: url)?.lowercased(), !host.isEmpty else { return nil }
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 
     private static func displayHost(of url: URL) -> String? {
+        // `URL.host` drops the brackets, and `[paypal.com]` without them would read as a site it isn't.
+        if let written = URLComponents(url: url, resolvingAgainstBaseURL: true)?.percentEncodedHost,
+            written.hasPrefix("[")
+        {
+            return written
+        }
         let encoded = url.host(percentEncoded: true)
-        guard let decoded = url.host(percentEncoded: false), !hasInvisibleCharacters(decoded) else { return encoded }
+        guard let decoded = url.host(percentEncoded: false), !hasInvisibleCharacters(decoded),
+            !decoded.unicodeScalars.contains(where: forbiddenInHost.contains)
+        else { return encoded }
         if decoded.unicodeScalars.allSatisfy(\.isASCII) { return decoded }
-        // Parsed from Unicode, a host comes back in its ASCII form.
+        // Parsed from Unicode, a host comes back in its ASCII form. Safe only because `decoded` holds no
+        // delimiters: `trusted.com#ä.evil.com` would parse as the host `trusted.com`.
         let ascii = URL(string: "https://\(decoded)/")?.host(percentEncoded: false)
         return ascii.flatMap { $0.unicodeScalars.allSatisfy(\.isASCII) ? $0 : nil } ?? encoded
     }
+
+    /// Characters a host can't contain (the URL Standard's forbidden host code points, plus `%`). Escaped in a
+    /// host and decoded for display, they would make it read as, or re-parse as, another address.
+    private static let forbiddenInHost = Set(" #%/:<>?@[\\]^|".unicodeScalars)
 
     /// Controls, direction overrides and zero-width marks: decoded, they could make an address read as another.
     static func hasInvisibleCharacters(_ text: String) -> Bool {

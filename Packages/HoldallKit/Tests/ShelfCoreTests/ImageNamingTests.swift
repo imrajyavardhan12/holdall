@@ -61,5 +61,7 @@ struct ImageNamingTests {
         #expect(name(html: #"<img src="data:image/png;base64,iVBORw0KGgo=">"#, page: page) == "Image from example.com")
         #expect(name(page: page) == "Image from example.com")
         #expect(name() == nil)
+        // An address in brackets makes a poor file name ("[fe80::1%25en0]"): nothing better than "Image".
+        #expect(name(page: "https://[fe80::1%25en0]/gallery") == nil)
     }
 }

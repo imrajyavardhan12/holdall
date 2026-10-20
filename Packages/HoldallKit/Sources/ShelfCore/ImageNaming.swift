@@ -38,7 +38,8 @@ public enum ImageNaming {
         if let source = image?["src"], let fileName = fileName(inSource: source) {
             return fileName
         }
-        if let site = pageURL.flatMap(LinkIdentity.site(of:)) {
+        // Not an address in brackets ("[fe80::1%25en0]"): no name for a file.
+        if let site = pageURL.flatMap(LinkIdentity.site(of:)), !site.hasPrefix("[") {
             return "Image from \(site)"
         }
         return nil

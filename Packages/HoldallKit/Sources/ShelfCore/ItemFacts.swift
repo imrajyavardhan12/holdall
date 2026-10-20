@@ -41,7 +41,7 @@ public struct ItemFacts: Equatable, Sendable {
 
     /// One short line for a grid tile.
     public var summary: String {
-        if let linkURL { return LinkIdentity.site(of: linkURL) ?? linkURL.absoluteString }
+        if let linkURL { return Self.siteAndPort(of: linkURL) ?? linkURL.absoluteString }
         if let childCount { return Self.itemCount(childCount) }
         return join([pixelSize.map(Self.dimensions), byteCount.map(Self.bytes)])
     }
@@ -71,13 +71,46 @@ public struct ItemFacts: Equatable, Sendable {
         ByteCountFormatter.string(fromByteCount: count, countStyle: .file)
     }
 
-    /// Host and path, readable: no scheme, no trailing slash, percent escapes decoded unless that shows invisible
-    /// characters. The host is shown as `LinkIdentity.site` shows it.
+    /// The site as `LinkIdentity.site` shows it, with any port other than http(s)'s default: `trusted.com:8443`
+    /// mustn't pass for the usual service.
+    private static func siteAndPort(of url: URL) -> String? {
+        guard let site = LinkIdentity.site(of: url) else { return nil }
+        let port = url.port.flatMap { LinkIdentity.isDefaultPort($0, scheme: url.scheme) ? nil : ":\($0)" } ?? ""
+        return site + port
+    }
+
+    /// Site, port and path, readable: no scheme, no trailing slash, percent escapes decoded unless that shows
+    /// invisible characters or structure the path doesn't have, or doesn't decode.
     private static func address(of url: URL) -> String {
-        guard let site = LinkIdentity.site(of: url) else { return url.absoluteString }
+        guard let site = siteAndPort(of: url) else { return url.absoluteString }
+        let encoded = url.path(percentEncoded: true)
         let decoded = url.path(percentEncoded: false)
-        var path = LinkIdentity.hasInvisibleCharacters(decoded) ? url.path(percentEncoded: true) : decoded
+        let lowercased = encoded.lowercased()
+        let keepsEncoded =
+            escapedStructure.contains { lowercased.contains($0) } || LinkIdentity.hasInvisibleCharacters(decoded)
+            || decoded.unicodeScalars.contains(where: isLookalikeOfStructure)
+            // Foundation returns an empty path for escapes that aren't UTF-8.
+            || (decoded.isEmpty && !encoded.isEmpty)
+        var path = keepsEncoded ? encoded : decoded
         while path.hasSuffix("/") { path.removeLast() }
         return site + path
+    }
+
+    /// `/`, `\`, `.`, `?`, `#` and `%`: decoded, they would read as path segments (`..`), a query, a fragment or
+    /// another escape.
+    private static let escapedStructure = ["%2f", "%5c", "%2e", "%3f", "%23", "%25"]
+
+    /// Punctuation, symbols and spaces beyond ASCII: many look like delimiters (`∕`, `／`, `․`, `？`). Letters,
+    /// marks and digits in any script read as words, so they are still shown decoded.
+    private static func isLookalikeOfStructure(_ scalar: Unicode.Scalar) -> Bool {
+        guard !scalar.isASCII else { return false }
+        return switch scalar.properties.generalCategory {
+        case .connectorPunctuation, .dashPunctuation, .openPunctuation, .closePunctuation, .initialPunctuation,
+            .finalPunctuation, .otherPunctuation, .mathSymbol, .currencySymbol, .modifierSymbol, .otherSymbol,
+            .spaceSeparator:
+            true
+        default:
+            false
+        }
     }
 }

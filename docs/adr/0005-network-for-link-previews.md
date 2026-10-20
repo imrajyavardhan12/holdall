@@ -62,7 +62,13 @@ untrusted (fixed after a security review of the first implementation):
 
 - **Displayed addresses are the link's own.** The list shows the address a link file opens, never one learned
   from fetching it. Addresses are shown with percent escapes decoded unless that would produce invisible
-  characters (controls, direction overrides, zero-width marks); those stay encoded.
+  characters (controls, direction overrides, zero-width marks); those stay encoded. So does a host or path with
+  escaped delimiters (`trusted.com%23ä.evil.com` would otherwise read, or re-parse, as `trusted.com`; `%2E%2E`
+  as `..`), a path that would show punctuation or symbols beyond ASCII (lookalikes such as `∕..∕`), and a path
+  that doesn't decode. Internationalized hosts appear in their ASCII form (`xn--…`), as
+  browsers show lookalikes; bracketed hosts keep their brackets (`[::1]`, and `[paypal.com]` isn't shown as
+  `paypal.com`); ports other than http(s)'s default are shown, so `trusted.com:8443` doesn't pass for the usual
+  service.
 - **Downloaded images are measured before they are decoded.** Previews and site icons whose headers claim more
   than 50 megapixels are refused, and accepted ones are decoded straight to at most 1,024 pixels
   on the long side (`LinkArtwork.decode`), so a small file claiming huge dimensions can't exhaust memory.
