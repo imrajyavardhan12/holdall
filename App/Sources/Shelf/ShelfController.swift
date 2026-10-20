@@ -24,6 +24,11 @@ final class ShelfController {
     /// Mouse monitors that collapse the item list on a click outside the shelf; empty while collapsed.
     private var outsideClickMonitors: [Any] = []
     private var clickRecognizer = ClickRecognizer()
+    /// The frame before the item list opened and the one opening produced, to collapse back to.
+    private var openedFrames: (from: NSRect, to: NSRect)?
+    /// The frame the panel is animating to, while it is.
+    private var animatingTo: NSRect?
+    private var animationGeneration = 0
     private var accessTokens: [SecurityScopedAccess]
     /// The address (`LinkIdentity` key) of each link item, and of links still being fetched, so a shelf
     /// holds each link once.
@@ -109,6 +114,7 @@ final class ShelfController {
             }
         }
         stopWatchingOutsideClicks()
+        itemList.didDisappear()
         itemList.reset()
         accessTokens.removeAll()
         onClose?(self)
@@ -122,7 +128,11 @@ final class ShelfController {
     func expand() {
         guard !isClosed, !isExpanded, !items.isEmpty else { return }
         itemList.mode = preferences.itemListMode
-        resizePanel(to: Self.expandedSize)
+        // Reopened while closing: start from where the panel is heading, not from a frame in between.
+        let from = animatingTo ?? panel.frame
+        let to = PanelGeometry.resized(from, to: Self.expandedSize, within: visibleFrame)
+        openedFrames = (from, to)
+        setPanelFrame(to)
         shelfView.setExpanded(true, animated: !reducesMotion)
         panel.makeKey()
         itemList.focus()
@@ -136,22 +146,40 @@ final class ShelfController {
         guard isExpanded else { return }
         stopWatchingOutsideClicks()
         shelfView.setExpanded(false, animated: !reducesMotion)
-        resizePanel(to: Self.size)
+        // Back to where the shelf was, even if opening had to push the list to stay on screen.
+        // Mid-animation the frame is in between; where it is heading counts.
+        let current = animatingTo ?? panel.frame
+        let target =
+            openedFrames.map { PanelGeometry.collapsed(current, to: Self.size, opened: $0, within: visibleFrame) }
+            ?? PanelGeometry.resized(current, to: Self.size, within: visibleFrame)
+        openedFrames = nil
+        setPanelFrame(target)
     }
 
     private var reducesMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
-    private func resizePanel(to size: NSSize) {
-        let visible = (panel.screen ?? NSScreen.main)?.visibleFrame ?? panel.frame
-        let frame = PanelGeometry.resized(panel.frame, to: size, within: visible)
+    private var visibleFrame: NSRect {
+        (panel.screen ?? NSScreen.main)?.visibleFrame ?? panel.frame
+    }
+
+    private func setPanelFrame(_ frame: NSRect) {
         guard !reducesMotion else {
             panel.setFrame(frame, display: true)
             return
         }
+        animatingTo = frame
+        animationGeneration += 1
+        let generation = animationGeneration
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.22
             context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             panel.animator().setFrame(frame, display: true)
+        } completionHandler: { [weak self] in
+            Task { @MainActor in
+                // Only the latest animation clears it: an earlier one can end while a later one is running.
+                guard let self, self.animationGeneration == generation else { return }
+                self.animatingTo = nil
+            }
         }
     }
 
@@ -170,8 +198,9 @@ final class ShelfController {
                 MainActor.assumeIsolated {
                     // Quick Look draws image and document previews in another process, so clicks on them
                     // arrive here as if they were outside.
-                    let isOutside = event.type == .leftMouseUp || !Self.isOverOwnWindow(NSEvent.mouseLocation)
-                    self?.outsideMouseEvent(event.type, isOutside: isOutside)
+                    let location = Self.screenLocation(of: event)
+                    let isOutside = event.type == .leftMouseUp || !Self.isOverOwnWindow(location)
+                    self?.outsideMouseEvent(event.type, at: location, isOutside: isOutside)
                 }
             })
         {
@@ -183,7 +212,9 @@ final class ShelfController {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     let isOtherShelf = (event.window as? ShelfPanel).map { $0 !== self.panel } ?? false
-                    self.outsideMouseEvent(event.type, isOutside: event.type == .leftMouseUp || isOtherShelf)
+                    self.outsideMouseEvent(
+                        event.type, at: Self.screenLocation(of: event),
+                        isOutside: event.type == .leftMouseUp || isOtherShelf)
                 }
                 return event
             })
@@ -194,16 +225,16 @@ final class ShelfController {
 
     /// Collapses on a right or middle press outside, or on a left press outside that is released in place.
     /// A press inside (this shelf, its menus, Quick Look) cancels any pending one.
-    private func outsideMouseEvent(_ type: NSEvent.EventType, isOutside: Bool) {
+    private func outsideMouseEvent(_ type: NSEvent.EventType, at location: NSPoint, isOutside: Bool) {
         switch type {
         case .leftMouseDown:
             if isOutside {
-                clickRecognizer.mouseDown(at: NSEvent.mouseLocation)
+                clickRecognizer.mouseDown(at: location)
             } else {
                 clickRecognizer.reset()
             }
         case .leftMouseUp:
-            if clickRecognizer.mouseUp(at: NSEvent.mouseLocation) {
+            if clickRecognizer.mouseUp(at: location) {
                 collapse()
             }
         default:
@@ -211,6 +242,13 @@ final class ShelfController {
                 collapse()
             }
         }
+    }
+
+    /// Where `event` happened on screen. Taken from the event, not the pointer: a handler that runs late (the main
+    /// thread was busy) would otherwise see a quick drag's press and release at the same place, as a click.
+    static func screenLocation(of event: NSEvent) -> NSPoint {
+        // Events for other apps (global monitors) carry no window: their location is already on screen.
+        event.window.map { $0.convertPoint(toScreen: event.locationInWindow) } ?? event.locationInWindow
     }
 
     /// Whether the frontmost window at `point` (screen coordinates) is one of Holdall's: a shelf, the Quick Look

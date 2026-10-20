@@ -1,12 +1,14 @@
 #if DEBUG
     import AppKit
+    import Quartz
 
     /// QA hook, Debug builds only: sets up shelves for real drags driven from outside the app with
     /// synthetic mouse events, and logs where every item is on screen so a script can aim.
     ///
     ///     open Holdall.app --args -HoldallDebugDragTest "x,y"
     ///
-    /// Shelf A (top centre at x,y) holds four text files, a picture and some dropped text, opened as a list.
+    /// Shelf A (top centre at x,y) holds four text files, a picture, a folder and some dropped text, opened as a
+    /// list.
     /// Shelf B (300 points to its right) holds only `last.txt`, opened too. The files are created in the
     /// app's temporary folder. The layout is logged whenever it changes.
     enum DebugDragTest {
@@ -28,6 +30,11 @@
             }
             let picture = folder.appendingPathComponent("picture.png")
             writeSamplePicture(to: picture)
+            let subfolder = folder.appendingPathComponent("Folder", isDirectory: true)
+            try? FileManager.default.createDirectory(at: subfolder, withIntermediateDirectories: true)
+            for name in ["inside-1.txt", "inside-2.txt"] {
+                try? Data("Inside \(name)\n".utf8).write(to: subfolder.appendingPathComponent(name))
+            }
 
             // Shelves open centred on a point; place them so their expanded top edge is at `top`.
             let half = ShelfController.size.height / 2
@@ -36,7 +43,7 @@
             let pasteboard = NSPasteboard(name: .init("Holdall.DebugDragTest"))
             pasteboard.clearContents()
             pasteboard.writeObjects(
-                (names.dropLast().map { folder.appendingPathComponent($0) } + [picture]).map { $0 as NSURL })
+                (names.dropLast().map { folder.appendingPathComponent($0) } + [picture, subfolder]).map { $0 as NSURL })
             shelfA.ingest(from: pasteboard)
             pasteboard.clearContents()
             pasteboard.setString("Dropped text for the drag test", forType: .string)
@@ -54,7 +61,10 @@
                 shelfA.debugItemList.mode = .list
                 var last = ""
                 while true {
-                    let layout = "A{\(describe(shelfA))} B{\(describe(shelfB))}"
+                    let preview =
+                        QLPreviewPanel.sharedPreviewPanelExists() && QLPreviewPanel.shared()?.isVisible == true
+                        ? (QLPreviewPanel.shared()?.currentPreviewItem as? URL)?.lastPathComponent ?? "?" : "none"
+                    let layout = "A{\(describe(shelfA))} B{\(describe(shelfB))} quickLook=\(preview)"
                     if layout != last {
                         Log.app.notice("DragTest layout: \(layout, privacy: .public)")
                         last = layout

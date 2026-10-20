@@ -59,8 +59,9 @@
                 shelf.debugRender(to: directory.appendingPathComponent("shelf-drop.png"), highlighted: true)
 
                 let list = shelf.debugItemList
-                list.mode = .grid
                 shelf.expand()
+                // After opening, which applies the user's saved choice.
+                list.mode = .grid
                 try? await Task.sleep(for: .seconds(2))
                 list.debugSelect([2])
                 shelf.debugRender(to: directory.appendingPathComponent("shelf-grid.png"), highlighted: false)

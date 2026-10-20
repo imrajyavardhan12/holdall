@@ -139,23 +139,20 @@ extension ItemGridBrowser: NSCollectionViewDataSource, NSCollectionViewDelegate 
         _ collectionView: NSCollectionView, draggingSession session: NSDraggingSession,
         willBeginAt screenPoint: NSPoint, forItemsAt indexPaths: Set<IndexPath>
     ) {
-        self.collectionView.draggedIndexes = IndexSet(indexPaths.map(\.item))
+        host?.browserDraggingBegan(indexes: IndexSet(indexPaths.map(\.item)))
     }
 
     func collectionView(
         _ collectionView: NSCollectionView, draggingSession session: NSDraggingSession, endedAt screenPoint: NSPoint,
         dragOperation operation: NSDragOperation
     ) {
-        let dragged = self.collectionView.draggedIndexes
-        self.collectionView.draggedIndexes = []
-        host?.browserDraggingEnded(indexes: dragged, operation: operation)
+        host?.browserDraggingEnded(operation: operation)
     }
 }
 
 /// Adds double-click, context menu and key handling to the collection view.
 private final class GridCollectionView: NSCollectionView {
     weak var browser: ItemGridBrowser?
-    var draggedIndexes = IndexSet()
 
     override var acceptsFirstResponder: Bool { true }
 
@@ -252,6 +249,8 @@ private final class GridTile: NSCollectionViewItem {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        // Scrolled away mid-rename: end that rename, keeping what was typed, before the field shows another item.
+        (nameField.delegate as? RenameEditor)?.commit()
         nameField.abortEditing()
         nameField.isEditable = false
     }

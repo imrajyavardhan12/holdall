@@ -114,6 +114,8 @@ final class ShelfView: NSView {
             itemList.isHidden = false
             itemList.willAppear()
         } else {
+            // Hidden first: resetting returns to the shelf's items, which must not start loading unseen.
+            itemList.didDisappear()
             itemList.reset()
             collapsedViews.forEach { $0.isHidden = false }
         }
@@ -500,6 +502,8 @@ extension ShelfView {
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        // As in Finder: a drop ends a rename, so the list shows the new item right away.
+        itemList.finishRename()
         let accepted = delegate?.shelfView(self, acceptDropFrom: sender.draggingPasteboard) ?? false
         if accepted {
             confirmDrop()
@@ -509,7 +513,8 @@ extension ShelfView {
     }
 
     private func dropOperation(for sender: NSDraggingInfo) -> NSDragOperation {
-        // Dropping a shelf's items back onto the same shelf (from the pile or its item list) is a no-op.
+        // Dropping a shelf's items back onto the same shelf (from the pile or its item list) is a no-op. So are
+        // files dragged from a folder browsed in the list: a short or abandoned drag would add them by accident.
         if let source = sender.draggingSource as? NSView, source === self || source.isDescendant(of: self) {
             return []
         }

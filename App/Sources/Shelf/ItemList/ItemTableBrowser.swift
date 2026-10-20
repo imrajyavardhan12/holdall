@@ -5,7 +5,6 @@ final class ItemTableBrowser: NSScrollView, ItemBrowser {
     weak var host: ItemBrowserHost?
 
     private let tableView = ListTableView()
-    private var draggedRows = IndexSet()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -124,16 +123,14 @@ extension ItemTableBrowser: NSTableViewDataSource, NSTableViewDelegate {
         _ tableView: NSTableView, draggingSession session: NSDraggingSession, willBeginAt screenPoint: NSPoint,
         forRowIndexes rowIndexes: IndexSet
     ) {
-        draggedRows = rowIndexes
+        host?.browserDraggingBegan(indexes: rowIndexes)
     }
 
     func tableView(
         _ tableView: NSTableView, draggingSession session: NSDraggingSession, endedAt screenPoint: NSPoint,
         operation: NSDragOperation
     ) {
-        let dragged = draggedRows
-        draggedRows = []
-        host?.browserDraggingEnded(indexes: dragged, operation: operation)
+        host?.browserDraggingEnded(operation: operation)
     }
 }
 
@@ -216,6 +213,12 @@ private final class ListCell: NSTableCellView {
     func show(image: NSImage, isPreview: Bool, detail: String) {
         well.show(image: image, isPreview: isPreview)
         detailField.stringValue = detail
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        // Scrolled away mid-rename: end that rename, keeping what was typed, before the field shows another item.
+        (nameField.delegate as? RenameEditor)?.commit()
     }
 
     func setName(_ name: String) {

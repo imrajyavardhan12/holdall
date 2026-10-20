@@ -42,7 +42,10 @@ protocol ItemBrowserHost: AnyObject {
     /// Returns `true` when the key was handled.
     func browserHandleKey(_ event: NSEvent) -> Bool
     func browserMenu(forSelection indexes: IndexSet) -> NSMenu?
-    func browserDraggingEnded(indexes: IndexSet, operation: NSDragOperation)
+    /// The entries at `indexes` are being dragged out. The host keeps them, not their positions: the list can
+    /// change while the drag is in flight (content arriving from an earlier drop).
+    func browserDraggingBegan(indexes: IndexSet)
+    func browserDraggingEnded(operation: NSDragOperation)
 }
 
 /// A presentation of the list's entries: the grid or the table.

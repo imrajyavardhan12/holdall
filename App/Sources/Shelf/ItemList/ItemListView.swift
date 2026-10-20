@@ -38,6 +38,14 @@ final class ItemListView: NSView {
     /// Folders opened from the shelf, innermost last. Empty at the shelf's top level.
     private var folderPath: [URL] = []
     private var isLoadingFolder = false
+    /// What a drag out of the list carries, kept from when it began.
+    private var draggedEntries: [ItemListEntry] = []
+    /// The shelf changed during a rename; the list catches up when it ends.
+    private var needsShelfRefresh = false
+    /// The entry whose name is being edited, while `renameEditor` is set.
+    private var renamingEntryID: String?
+    /// Whether the list is open; previews and sizes load only then.
+    private var isShowing = false
 
     private let thumbnails: ThumbnailProvider
     private var images: [URL: (image: NSImage, isPreview: Bool)] = [:]
@@ -89,19 +97,41 @@ final class ItemListView: NSView {
 
     func setShelfItems(_ items: [ShelfItem]) {
         shelfItems = items
+        // While a name is being typed, the list waits: reloading it would end the edit. Content arriving
+        // from an earlier drop shows as soon as the rename ends.
+        guard renameEditor == nil else {
+            needsShelfRefresh = true
+            return
+        }
+        applyShelfItems()
+    }
+
+    private func applyShelfItems() {
+        needsShelfRefresh = false
         if let root = folderPath.first,
-            !items.contains(where: { $0.url.standardizedFileURL == root.standardizedFileURL })
+            !shelfItems.contains(where: { $0.url.standardizedFileURL == root.standardizedFileURL })
         {
             folderPath = []
         }
         if folderPath.isEmpty {
-            showEntries(items.reversed().map { ItemListEntry(url: $0.url, item: $0) })
+            showEntries(shelfItems.reversed().map { ItemListEntry(url: $0.url, item: $0) })
         }
     }
 
     /// Call when the list comes into view: resumes loading previews and sizes that `reset` stopped.
     func willAppear() {
+        isShowing = true
         startLoading()
+    }
+
+    /// Call when the list goes out of view: previews and sizes stop loading until `willAppear`.
+    func didDisappear() {
+        isShowing = false
+    }
+
+    /// Ends a rename in progress, keeping what was typed.
+    func finishRename() {
+        renameEditor?.commit()
     }
 
     /// Gives the grid or table keyboard focus.
@@ -115,6 +145,7 @@ final class ItemListView: NSView {
         renameEditor?.commit()
         endQuickLook()
         listingTask?.cancel()
+        isLoadingFolder = false
         loads.values.forEach { $0.cancel() }
         loads = [:]
         if !folderPath.isEmpty {
@@ -287,6 +318,8 @@ final class ItemListView: NSView {
     /// stores an image (the file icon when there is no preview), which marks the entry done even if its facts
     /// were unreadable.
     private func startLoading() {
+        // Collapsed, nobody sees previews or sizes: a large dropped folder would be scanned for nothing.
+        guard isShowing else { return }
         let scale = window?.backingScaleFactor ?? 2
         for entry in entries where loads[entry.url] == nil && images[entry.url] == nil {
             let url = entry.url
@@ -330,6 +363,9 @@ final class ItemListView: NSView {
         if let parent = folderPath.last {
             loadFolder(parent, selecting: leaving, clearingFirst: true)
         } else {
+            // A folder listing still running would otherwise leave "Loading…" over the shelf's items.
+            listingTask?.cancel()
+            isLoadingFolder = false
             showEntries(shelfItems.reversed().map { ItemListEntry(url: $0.url, item: $0) })
             select(leaving)
         }
@@ -501,6 +537,8 @@ final class ItemListView: NSView {
     }
 
     @objc func removeSelection(_ sender: Any?) {
+        // A rename in progress holds back list updates (`setShelfItems`): finish it so the removal shows.
+        renameEditor?.commit()
         let ids = Set(selectedEntries.compactMap(\.item?.id))
         guard !ids.isEmpty, folderPath.isEmpty else {
             NSSound.beep()
@@ -527,10 +565,19 @@ final class ItemListView: NSView {
             onFinish: { [weak self] in
                 guard let self else { return }
                 renameEditor = nil
+                renamingEntryID = nil
+                if needsShelfRefresh {
+                    // Not right away: a rename can end inside the grid's own layout (a recycled tile).
+                    Task { @MainActor [weak self] in
+                        guard let self, needsShelfRefresh, renameEditor == nil else { return }
+                        applyShelfItems()
+                    }
+                }
                 focus()
             }
         )
         renameEditor = editor
+        renamingEntryID = entries[index].id
         editor.begin()
     }
 
@@ -687,13 +734,27 @@ extension ItemListView: ItemBrowserHost {
         return menu
     }
 
-    func browserDraggingEnded(indexes: IndexSet, operation: NSDragOperation) {
+    func browserDraggingBegan(indexes: IndexSet) {
+        draggedEntries = indexes.compactMap { entries.indices.contains($0) ? entries[$0] : nil }
+        // Dragging the item being renamed: the drag already carries its current path, so renaming the file now
+        // would leave the drag pointing nowhere. Renaming another item finishes normally.
+        if draggedEntries.contains(where: { $0.id == renamingEntryID }) {
+            renameEditor?.cancel()
+        } else {
+            renameEditor?.commit()
+        }
+    }
+
+    func browserDraggingEnded(operation: NSDragOperation) {
+        let dragged = draggedEntries
+        draggedEntries = []
         // Items moved or trashed elsewhere are gone from their old location.
         guard operation.contains(.move) || operation.contains(.delete) else { return }
-        if folderPath.isEmpty {
-            let ids = Set(indexes.compactMap { entries.indices.contains($0) ? entries[$0].item?.id : nil })
+        let ids = Set(dragged.compactMap(\.item?.id))
+        if !ids.isEmpty {
             delegate?.itemListView(self, didDragOutItemsWithIDs: ids, operation: operation)
-        } else {
+        }
+        if dragged.contains(where: { $0.item == nil }) {
             reloadCurrentFolder()
         }
     }

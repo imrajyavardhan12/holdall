@@ -11,9 +11,10 @@ files Holdall may change.
 ## Decision
 
 - **Expand in place.** A hover button on the shelf grows the same panel from its top edge into a grid or list
-  (`ItemListView`). Collapsing returns to the pile at the original spot (`PanelGeometry.resized`). One window means
-  one glass surface, one drop target and one position to remember; a second panel attached to the shelf would need
-  its own positioning, focus and lifetime rules. The grid/list choice is remembered across shelves.
+  (`ItemListView`). Collapsing returns to the pile at the original spot (`PanelGeometry.collapsed`), even when
+  opening had to push the list to stay on screen. One window means one glass surface, one drop target and one
+  position to remember; a second panel attached to the shelf would need its own positioning, focus and lifetime
+  rules. The grid/list choice is remembered across shelves.
 - **Collapse on outside click** is a setting, on by default. It uses the same permission-free mouse monitors as
   drag detection (ADR 0003). A left press counts only once it is released in place (`ClickRecognizer`, within
   4 points): every drag from another app, or from another shelf, onto the open list starts with a press there,

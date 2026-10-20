@@ -21,6 +21,34 @@ struct PanelGeometryTests {
         #expect(PanelGeometry.resized(expanded, to: shelf.size, within: screen) == shelf)
     }
 
+    @Test func collapsingNearAnEdgeReturnsToWhereTheShelfWas() {
+        // Just above the Dock: opening had to push the list up to stay on screen.
+        let shelf = CGRect(x: 600, y: 70, width: 180, height: 180)
+        let size = CGSize(width: 340, height: 452)
+        let expanded = PanelGeometry.resized(shelf, to: size, within: screen)
+        #expect(expanded.minY == 0)
+        // Shrinking around the pushed frame would land far above where the shelf was.
+        #expect(PanelGeometry.resized(expanded, to: shelf.size, within: screen) != shelf)
+        #expect(
+            PanelGeometry.collapsed(expanded, to: shelf.size, opened: (from: shelf, to: expanded), within: screen)
+                == shelf)
+    }
+
+    @Test func collapsingAMovedListShrinksWhereItIsNow() {
+        let shelf = CGRect(x: 600, y: 70, width: 180, height: 180)
+        let size = CGSize(width: 340, height: 452)
+        let expanded = PanelGeometry.resized(shelf, to: size, within: screen)
+        let dragged = expanded.offsetBy(dx: -300, dy: 200)
+        #expect(
+            PanelGeometry.collapsed(dragged, to: shelf.size, opened: (from: shelf, to: expanded), within: screen)
+                == PanelGeometry.resized(dragged, to: shelf.size, within: screen))
+        // The remembered spot is still kept on screen, e.g. after the display arrangement changed.
+        let offScreen = CGRect(x: 1400, y: 70, width: 180, height: 180)
+        #expect(
+            PanelGeometry.collapsed(expanded, to: shelf.size, opened: (from: offScreen, to: expanded), within: screen)
+                .maxX <= screen.maxX)
+    }
+
     @Test func staysOnScreenNearEdges() {
         let nearBottomLeft = CGRect(x: 0, y: 20, width: 180, height: 180)
         let expanded = PanelGeometry.resized(nearBottomLeft, to: CGSize(width: 340, height: 400), within: screen)

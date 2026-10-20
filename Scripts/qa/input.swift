@@ -8,6 +8,7 @@
 //       Press, drag, release. The modifier is held once the drag has started (holding it at the press
 //       would change a list's selection).
 //   holdall-qa-input click X Y [cmd]
+//   holdall-qa-input doubleclick X Y
 //   holdall-qa-input rightclick X Y
 //   holdall-qa-input key CODE
 //       A virtual key code: 49 Space, 53 Escape, 125 Down, 126 Up.
@@ -107,6 +108,21 @@ case "click" where args.count >= 3:
     mouse(.leftMouseUp, point, flags: held?.flag ?? [])
     pause(0.1)
     if let held { key(held.code, down: false) }
+case "doubleclick" where args.count >= 3:
+    let point = screenPoint(args[1], args[2])
+    mouse(.mouseMoved, point)
+    pause(0.15)
+    for click in 1...2 {
+        for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+            guard
+                let event = CGEvent(
+                    mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
+            else { fail("could not create a mouse event") }
+            event.setIntegerValueField(.mouseEventClickState, value: Int64(click))
+            event.post(tap: .cghidEventTap)
+            pause(0.04)
+        }
+    }
 case "rightclick" where args.count >= 3:
     let point = screenPoint(args[1], args[2])
     mouse(.mouseMoved, point)
@@ -133,5 +149,7 @@ case "windows":
         print("\(owner) layer \(layer) bounds \(Int(x)) \(Int(y)) \(Int(width)) \(Int(height))")
     }
 default:
-    fail("usage: holdall-qa-input drag|click|rightclick|key|windows ... (see the comment at the top of input.swift)")
+    fail(
+        "usage: holdall-qa-input drag|click|doubleclick|rightclick|key|windows ... (see the comment at the top of input.swift)"
+    )
 }
