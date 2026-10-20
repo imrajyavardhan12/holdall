@@ -35,9 +35,8 @@ final class ItemListView: NSView {
 
     private(set) var entries: [ItemListEntry] = []
     private var shelfItems: [ShelfItem] = []
-    /// Folders opened from the shelf, innermost last. Empty at the shelf's top level.
-    private var folderPath: [URL] = []
-    private var isLoadingFolder = false
+    /// The folders opened from the shelf, and whether the open one is still being listed.
+    private var navigation = FolderNavigation()
     /// What a drag out of the list carries, kept from when it began.
     private var draggedEntries: [ItemListEntry] = []
     /// The shelf changed during a rename; the list catches up when it ends.
@@ -52,7 +51,6 @@ final class ItemListView: NSView {
     private var facts: [URL: ItemFacts] = [:]
     private var kinds: [URL: String] = [:]
     private var loads: [URL: Task<Void, Never>] = [:]
-    private var listingTask: Task<Void, Never>?
     private var renameEditor: RenameEditor?
     private var statusMessage: String?
     /// Whether the status message reports a failure (red) or is just informative.
@@ -108,12 +106,11 @@ final class ItemListView: NSView {
 
     private func applyShelfItems() {
         needsShelfRefresh = false
-        if let root = folderPath.first,
-            !shelfItems.contains(where: { $0.url.standardizedFileURL == root.standardizedFileURL })
-        {
-            folderPath = []
+        // The open folder's shelf item was removed: back to the top, leaving nothing of the folder behind.
+        if navigation.shelfChanged(holding: shelfItems.map(\.url)) {
+            endQuickLook()
         }
-        if folderPath.isEmpty {
+        if navigation.isAtTop {
             showEntries(shelfItems.reversed().map { ItemListEntry(url: $0.url, item: $0) })
         }
     }
@@ -144,13 +141,12 @@ final class ItemListView: NSView {
     func reset() {
         renameEditor?.commit()
         endQuickLook()
-        listingTask?.cancel()
-        isLoadingFolder = false
         loads.values.forEach { $0.cancel() }
         loads = [:]
-        if !folderPath.isEmpty {
-            folderPath = []
-            setShelfItems(shelfItems)
+        if !navigation.isAtTop || needsShelfRefresh {
+            navigation.returnToTop()
+            // Not `setShelfItems`, which waits for a rename to end: the list must be up to date now.
+            applyShelfItems()
         }
         let kept = Set(shelfItems.map(\.url))
         images = images.filter { kept.contains($0.key) }
@@ -354,42 +350,45 @@ final class ItemListView: NSView {
 
     private func enter(_ folder: URL) {
         renameEditor?.commit()
-        folderPath.append(folder)
-        loadFolder(folder, selecting: nil, clearingFirst: true)
+        // A preview of what was listed would outlive it: the folder's entries arrive later.
+        endQuickLook()
+        navigation.enter(folder)
+        listOpenFolder(selecting: nil, clearingFirst: true)
     }
 
     @objc private func goBack() {
-        guard let leaving = folderPath.popLast() else { return }
-        if let parent = folderPath.last {
-            loadFolder(parent, selecting: leaving, clearingFirst: true)
+        guard !navigation.isAtTop else { return }
+        renameEditor?.commit()
+        endQuickLook()
+        guard let leaving = navigation.goBack() else { return }
+        if !navigation.isAtTop {
+            listOpenFolder(selecting: leaving, clearingFirst: true)
         } else {
-            // A folder listing still running would otherwise leave "Loading…" over the shelf's items.
-            listingTask?.cancel()
-            isLoadingFolder = false
-            showEntries(shelfItems.reversed().map { ItemListEntry(url: $0.url, item: $0) })
+            applyShelfItems()
             select(leaving)
         }
     }
 
     /// Lists the open folder again in place, after some of its contents were moved away.
     private func reloadCurrentFolder() {
-        guard let folder = folderPath.last else { return }
-        loadFolder(folder, selecting: nil, clearingFirst: false)
+        listOpenFolder(selecting: nil, clearingFirst: false)
     }
 
-    /// Lists `folder` off the main thread. When `clearingFirst`, the list empties and shows "Loading…" meanwhile.
-    private func loadFolder(_ folder: URL, selecting child: URL?, clearingFirst: Bool) {
-        listingTask?.cancel()
+    /// Lists the open folder off the main thread. When `clearingFirst`, the list empties and shows "Loading…"
+    /// meanwhile. `navigation` alone decides whether the result is still wanted: only the latest listing of the
+    /// open folder is shown, so a superseded one can't show stale contents or leave "Loading…" behind. Listing is
+    /// one blocking call, so there is nothing to cancel.
+    private func listOpenFolder(selecting child: URL?, clearingFirst: Bool) {
+        guard let listing = navigation.startListing(showingLoading: clearingFirst) else { return }
         if clearingFirst {
-            isLoadingFolder = true
             showEntries([])
         }
-        listingTask = Task { [weak self] in
+        let folder = listing.folder
+        Task { [weak self] in
             let listed = await Task.detached(priority: .userInitiated) {
                 Result { try FolderContents.children(of: folder).map { ItemListEntry(url: $0, item: nil) } }
             }.value
-            guard let self, !Task.isCancelled, folderPath.last == folder else { return }
-            isLoadingFolder = false
+            guard let self, navigation.finishListing(listing) else { return }
             switch listed {
             case .success(let children):
                 showEntries(children)
@@ -408,7 +407,7 @@ final class ItemListView: NSView {
     /// was dropped again.
     func reveal(itemIDs: Set<UUID>, saying message: String) {
         // A repeat of a link still loading has nothing to point at; the selection stays as it is.
-        if folderPath.isEmpty, !itemIDs.isEmpty {
+        if navigation.isAtTop, !itemIDs.isEmpty {
             let indexes = IndexSet(entries.indices.filter { entries[$0].item.map { itemIDs.contains($0.id) } == true })
             browser.selectedIndexes = indexes
             if let first = indexes.first {
@@ -428,8 +427,8 @@ final class ItemListView: NSView {
     // MARK: Chrome
 
     private func renderChrome() {
-        backButton.isHidden = folderPath.isEmpty
-        if let folder = folderPath.last {
+        backButton.isHidden = navigation.isAtTop
+        if let folder = navigation.current {
             titleField.stringValue = FileManager.default.displayName(atPath: folder.path)
             titleField.toolTip = folder.path
         } else {
@@ -437,12 +436,12 @@ final class ItemListView: NSView {
             titleField.toolTip = nil
         }
 
-        if isLoadingFolder {
+        if navigation.isLoading {
             emptyField.stringValue = "Loading…"
         } else if entries.isEmpty {
-            emptyField.stringValue = folderPath.isEmpty ? "No Items" : "Empty Folder"
+            emptyField.stringValue = navigation.isAtTop ? "No Items" : "Empty Folder"
         }
-        emptyField.isHidden = !entries.isEmpty && !isLoadingFolder
+        emptyField.isHidden = !entries.isEmpty && !navigation.isLoading
         renderFooter()
     }
 
@@ -540,7 +539,7 @@ final class ItemListView: NSView {
         // A rename in progress holds back list updates (`setShelfItems`): finish it so the removal shows.
         renameEditor?.commit()
         let ids = Set(selectedEntries.compactMap(\.item?.id))
-        guard !ids.isEmpty, folderPath.isEmpty else {
+        guard !ids.isEmpty, navigation.isAtTop else {
             NSSound.beep()
             return
         }
@@ -691,7 +690,7 @@ extension ItemListView: ItemBrowserHost {
             if controlsQuickLook, QLPreviewPanel.shared()?.isVisible == true {
                 endQuickLook()
             } else {
-                folderPath.isEmpty ? collapse() : goBack()
+                navigation.isAtTop ? collapse() : goBack()
             }
         case (125, .command):  // Command-Down
             openSelection(nil)
@@ -727,7 +726,7 @@ extension ItemListView: ItemBrowserHost {
         menu.addItem(.separator())
         add("Rename", #selector(renameSelection(_:)), enabled: selection.count == 1 && selection[0].canRename)
         add("Copy", #selector(copy(_:)))
-        if folderPath.isEmpty {
+        if navigation.isAtTop {
             menu.addItem(.separator())
             add("Remove from Shelf", #selector(removeSelection(_:)), enabled: selection.allSatisfy(\.canRemove))
         }
