@@ -44,7 +44,13 @@ final class ItemGridBrowser: NSScrollView, ItemBrowser {
 
     var selectedIndexes: IndexSet {
         get { IndexSet(collectionView.selectionIndexPaths.map(\.item)) }
-        set { collectionView.selectionIndexPaths = Set(newValue.map { IndexPath(item: $0, section: 0) }) }
+        set {
+            let paths = Set(newValue.map { IndexPath(item: $0, section: 0) })
+            guard paths != collectionView.selectionIndexPaths else { return }
+            // Unlike a table's, a collection view's selection set in code doesn't reach its delegate.
+            collectionView.selectionIndexPaths = paths
+            host?.browserSelectionDidChange()
+        }
     }
 
     var keyView: NSView { collectionView }

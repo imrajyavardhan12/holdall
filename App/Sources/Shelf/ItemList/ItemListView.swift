@@ -176,7 +176,6 @@ final class ItemListView: NSView {
 
         func debugSelect(_ indexes: IndexSet) {
             browser.selectedIndexes = indexes
-            browserSelectionDidChange()
         }
 
         /// Opens the first folder entry, as a double-click would.

@@ -54,6 +54,8 @@ protocol ItemBrowser: NSView {
     var host: ItemBrowserHost? { get set }
     /// The view that takes keyboard focus.
     var keyView: NSView { get }
+    /// Setting it calls `browserSelectionDidChange` when the selection changes, as the user's clicks do, so the
+    /// footer and Quick Look follow selections made in code.
     var selectedIndexes: IndexSet { get set }
     func scrollToEntry(at index: Int)
     func reload()
