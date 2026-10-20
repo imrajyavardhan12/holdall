@@ -31,8 +31,14 @@ build: project
 test:
 	swift test --package-path $(PACKAGE)
 
+# Quits a running Holdall normally, so its open shelves are archived; a force-quit would lose them, and storage
+# cleanup could then delete their item copies.
 run: build
-	-pkill -x Holdall
+	@if pgrep -xq Holdall; then \
+		osascript -e 'tell application "Holdall" to quit'; \
+		for i in $$(seq 50); do pgrep -xq Holdall || break; sleep 0.2; done; \
+	fi
+	@if pgrep -xq Holdall; then echo "Holdall is still running: quit it, then run again." >&2; exit 1; fi
 	open $(APP)
 
 lint:
