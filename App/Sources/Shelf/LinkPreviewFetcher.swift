@@ -52,25 +52,42 @@ enum LinkPreviewFetcher {
     /// The preview image if it is sharp enough (`LinkArtwork`), else the site icon if that is, else nothing.
     /// A site logo is never stretched into a preview.
     private static func artwork(for metadata: LinkMetadata) async -> LinkPreview.Artwork? {
-        if let url = metadata.imageURL, let (image, size) = try? await downloadImage(url) {
-            if LinkArtwork.isUsablePreview(size) { return .preview(image) }
-            Log.shelf.notice(
-                "Preview image too small or narrow (\(size.width, privacy: .public)×\(size.height, privacy: .public))")
-        }
-        if let url = metadata.iconURL, let (image, size) = try? await downloadImage(url),
-            LinkArtwork.isUsableSiteIcon(size)
+        if let url = metadata.imageURL,
+            let image = await picture(at: url, maximumSide: 1024, accepting: LinkArtwork.isUsablePreview)
         {
-            return .siteIcon(image)
+            return .preview(image)
+        }
+        if let url = metadata.iconURL,
+            let icon = await picture(at: url, maximumSide: 512, accepting: LinkArtwork.isUsableSiteIcon)
+        {
+            return .siteIcon(icon)
         }
         return nil
     }
 
-    private static func downloadImage(_ url: URL) async throws -> (NSImage, PixelSize)? {
-        let (data, response) = try await BoundedDownloader.fetch(
-            url, limit: maximumImageBytes, timeout: timeout, headers: headers)
-        guard response.mimeType?.hasPrefix("image/") ?? true, let size = PixelSize.largest(in: data),
-            let image = NSImage(data: data)
+    /// Downloads a picture, then measures, checks and decodes it off the main thread (`LinkArtwork.decode`).
+    private static func picture(
+        at url: URL, maximumSide: Int, accepting: @escaping @Sendable (PixelSize) -> Bool
+    ) async -> NSImage? {
+        guard
+            let (data, response) = try? await BoundedDownloader.fetch(
+                url, limit: maximumImageBytes, timeout: timeout, headers: headers),
+            response.mimeType?.hasPrefix("image/") ?? true
         else { return nil }
-        return (image, size)
+        let decoded = await Task.detached(priority: .userInitiated) {
+            LinkArtwork.decode(data, maximumSide: maximumSide, accepting: accepting)
+        }.value
+        switch decoded {
+        case .image(let image, _):
+            return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+        case .refused(let size):
+            Log.shelf.notice(
+                "Picture refused: \(size.width, privacy: .public)×\(size.height, privacy: .public) is too small, too narrow or too large"
+            )
+            return nil
+        case .unreadable:
+            Log.shelf.notice("Picture unreadable")
+            return nil
+        }
     }
 }

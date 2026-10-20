@@ -63,6 +63,9 @@ untrusted (fixed after a security review of the first implementation):
 - **Displayed addresses are the link's own.** The list shows the address a link file opens, never one learned
   from fetching it. Addresses are shown with percent escapes decoded unless that would produce invisible
   characters (controls, direction overrides, zero-width marks); those stay encoded.
+- **Downloaded images are measured before they are decoded.** Previews and site icons whose headers claim more
+  than 50 megapixels are refused, and accepted ones are decoded straight to at most 1,024 pixels
+  on the long side (`LinkArtwork.decode`), so a small file claiming huge dimensions can't exhaust memory.
 
 Residual risk: a rebinding race can still deliver one GET request (no cookies or credentials) to a device on
 the local network. Its response is discarded, so nothing from the local network reaches the shelf.

@@ -12,16 +12,28 @@ public struct PixelSize: Equatable, Hashable, Sendable {
     }
 
     var shortSide: Int { min(width, height) }
+    /// As `Double`: sizes come from untrusted headers, and their product can overflow `Int`.
+    var pixelCount: Double { Double(width) * Double(height) }
     var longSide: Int { max(width, height) }
 }
 
 extension PixelSize {
     /// The largest image in `data` (icon files hold several sizes), or `nil` if it isn't an image.
     public static func largest(in data: Data) -> PixelSize? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-        return (0..<CGImageSourceGetCount(source))
-            .compactMap { size(of: source, at: $0, applyingOrientation: false) }
-            .max { $0.width * $0.height < $1.width * $1.height }
+        CGImageSourceCreateWithData(data as CFData, nil).flatMap(largestFrame(in:))?.size
+    }
+
+    /// The index and size of the largest image in `source`.
+    static func largestFrame(in source: CGImageSource) -> (index: Int, size: PixelSize)? {
+        let frames = (0..<CGImageSourceGetCount(source)).compactMap { index in
+            size(of: source, at: index, applyingOrientation: false).map { (index: index, size: $0) }
+        }
+        return frames.max { $0.size.pixelCount < $1.size.pixelCount }
+    }
+
+    /// Compared as `Double`: sizes come from untrusted headers, and their product can overflow `Int`.
+    static func largest(of sizes: [PixelSize]) -> PixelSize? {
+        sizes.max { $0.pixelCount < $1.pixelCount }
     }
 
     /// The size an image file is displayed at (EXIF rotation applied), read from its header.
@@ -33,7 +45,7 @@ extension PixelSize {
         return size(of: source, at: CGImageSourceGetPrimaryImageIndex(source), applyingOrientation: true)
     }
 
-    private static func size(of source: CGImageSource, at index: Int, applyingOrientation: Bool) -> PixelSize? {
+    static func size(of source: CGImageSource, at index: Int, applyingOrientation: Bool) -> PixelSize? {
         guard
             let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any],
             let width = properties[kCGImagePropertyPixelWidth] as? Int,
@@ -59,12 +71,47 @@ public enum LinkArtwork {
     /// A badge covers under half of a 64-point icon; smaller sources turn to mush.
     public static let minimumSiteIconSide = 32
 
+    /// More pixels than this is refused unread: a small file can claim huge dimensions, and decoding it would
+    /// take gigabytes of memory.
+    public static let maximumPixelCount = 50_000_000.0
+
+    /// The pixel cap is checked first: sizes come from untrusted headers, and multiplying huge ones overflows.
     public static func isUsablePreview(_ size: PixelSize) -> Bool {
-        size.shortSide >= minimumPreviewSide && size.longSide <= size.shortSide * maximumPreviewAspectRatio
+        size.pixelCount <= maximumPixelCount && size.shortSide >= minimumPreviewSide
+            && Double(size.longSide) <= Double(size.shortSide) * Double(maximumPreviewAspectRatio)
     }
 
     public static func isUsableSiteIcon(_ size: PixelSize) -> Bool {
-        size.shortSide >= minimumSiteIconSide && size.longSide <= size.shortSide * 2
+        size.pixelCount <= maximumPixelCount && size.shortSide >= minimumSiteIconSide
+            && Double(size.longSide) <= Double(size.shortSide) * 2
+    }
+
+    /// A downloaded picture, checked and decoded.
+    public enum Decoded: Sendable {
+        case image(CGImage, PixelSize)
+        /// Readable, but `accepting` refused its size.
+        case refused(PixelSize)
+        case unreadable
+    }
+
+    /// Measures the largest picture in `data` (icon files hold several sizes) from its header, checks it with
+    /// `accepting`, and only then decodes it, straight to at most `maximumSide` pixels on its long side (EXIF
+    /// rotation applied), so a large picture is never held in memory at full size. Smaller pictures keep their
+    /// size. Reads the data once. Slow for large pictures: call it off the main thread.
+    public static func decode(_ data: Data, maximumSide: Int, accepting: (PixelSize) -> Bool) -> Decoded {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+            let frame = PixelSize.largestFrame(in: source)
+        else { return .unreadable }
+        guard accepting(frame.size) else { return .refused(frame.size) }
+        let options =
+            [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: maximumSide,
+            ] as CFDictionary
+        return CGImageSourceCreateThumbnailAtIndex(source, frame.index, options).map { .image($0, frame.size) }
+            ?? .unreadable
     }
 }
 

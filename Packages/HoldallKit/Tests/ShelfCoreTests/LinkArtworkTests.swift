@@ -48,6 +48,68 @@ struct LinkArtworkTests {
         #expect(PixelSize.largest(in: Data()) == nil)
     }
 
+    @Test func imagesTooLargeToDecodeSafelyAreRefused() {
+        // A small file can claim huge dimensions; decoding it would take gigabytes.
+        #expect(!LinkArtwork.isUsablePreview(PixelSize(width: 30000, height: 30000)))
+        #expect(!LinkArtwork.isUsableSiteIcon(PixelSize(width: 20000, height: 20000)))
+        #expect(LinkArtwork.isUsablePreview(PixelSize(width: 4000, height: 3000)))
+    }
+
+    @Test func picturesAreDecodedAtReducedSize() throws {
+        let any: (PixelSize) -> Bool = { _ in true }
+        let wide = try ImageFixture.data(type: .png, sizes: [(3000, 1000)])
+        guard case .image(let reduced, let size) = LinkArtwork.decode(wide, maximumSide: 1024, accepting: any) else {
+            Issue.record("not decoded")
+            return
+        }
+        #expect(max(reduced.width, reduced.height) == 1024)
+        #expect(size == PixelSize(width: 3000, height: 1000))
+        // Small pictures are not enlarged.
+        let small = try ImageFixture.data(type: .png, sizes: [(100, 50)])
+        guard case .image(let kept, _) = LinkArtwork.decode(small, maximumSide: 1024, accepting: any) else {
+            Issue.record("not decoded")
+            return
+        }
+        #expect(kept.width == 100 && kept.height == 50)
+        // Several sizes in one file (like a site icon): the largest is checked and decoded.
+        let icon = try ImageFixture.data(type: .tiff, sizes: [(16, 16), (180, 180), (32, 32)])
+        guard case .image(let largest, _) = LinkArtwork.decode(icon, maximumSide: 512, accepting: any) else {
+            Issue.record("not decoded")
+            return
+        }
+        #expect(largest.width == 180)
+    }
+
+    @Test func refusedPicturesAreNotDecoded() throws {
+        let logo = try ImageFixture.data(type: .png, sizes: [(160, 160)])
+        guard
+            case .refused(let size) = LinkArtwork.decode(
+                logo, maximumSide: 1024, accepting: LinkArtwork.isUsablePreview)
+        else {
+            Issue.record("not refused")
+            return
+        }
+        #expect(size == PixelSize(width: 160, height: 160))
+        guard case .unreadable = LinkArtwork.decode(Data("text".utf8), maximumSide: 1024, accepting: { _ in true })
+        else {
+            Issue.record("read")
+            return
+        }
+    }
+
+    @Test func absurdClaimedSidesAreRefusedWithoutOverflow() {
+        // Larger than Int.max / 4: multiplying it for the aspect check would trap.
+        let absurd = PixelSize(width: Int.max / 2, height: Int.max / 3)
+        #expect(!LinkArtwork.isUsablePreview(absurd))
+        #expect(!LinkArtwork.isUsableSiteIcon(absurd))
+    }
+
+    @Test func hugeClaimedSizesDoNotOverflow() {
+        // A crafted header can claim any size; multiplying two such values overflows Int.
+        let huge = PixelSize(width: Int(UInt32.max), height: Int(UInt32.max))
+        #expect(PixelSize.largest(of: [PixelSize(width: 10, height: 10), huge]) == huge)
+    }
+
     @Test func imageFilesAreMeasuredAsDisplayed() throws {
         let directory = try TemporaryDirectory()
         let upright = directory.url.appendingPathComponent("upright.png")
