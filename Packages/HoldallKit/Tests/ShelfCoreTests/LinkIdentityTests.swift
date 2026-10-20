@@ -26,6 +26,20 @@ struct LinkIdentityTests {
     }
 }
 
+@Suite("LinkIdentity site")
+struct LinkSiteTests {
+    @Test(arguments: [
+        ("https://www.Example.com/a", "example.com"),
+        ("https://www.münchen.de/x", "xn--mnchen-3ya.de"),  // Internationalized names in their ASCII form.
+        ("https://p%D0%B0ypal.com/", "xn--pypal-4ve.com"),
+        ("https://WWW.pay%E2%80%8Bpal.com/", "pay%e2%80%8bpal.com"),  // Invisible characters stay encoded.
+        ("https://%FFexample.com/", "%ffexample.com"),
+    ])
+    func sitesAreShownAsBrowsersShowThem(address: String, site: String) throws {
+        #expect(LinkIdentity.site(of: try #require(URL(string: address))) == site)
+    }
+}
+
 @Suite("LinkIdentity sorting")
 struct LinkSortingTests {
     let first = URL(string: "https://example.com/a")!
@@ -52,28 +66,5 @@ struct LinkSortingTests {
         #expect(sorted.fresh.isEmpty)
         #expect(sorted.alreadyOnShelf.isEmpty)
         #expect(sorted.hasRepeats)
-    }
-}
-
-@Suite("LinkDestination")
-struct LinkDestinationTests {
-    @Test func onlyRedirectsToAnotherSiteAreWorthShowing() throws {
-        let short = try #require(URL(string: "https://t.co/abc"))
-        let article = try #require(URL(string: "https://www.example.com/agents"))
-        #expect(LinkDestination.isWorthRecording(article, for: short))
-        // Same site: http to https, "www.", a trailing slash. The dropped address already says where it goes.
-        let page = try #require(URL(string: "http://example.com/agents"))
-        #expect(!LinkDestination.isWorthRecording(article, for: page))
-        #expect(!LinkDestination.isWorthRecording(page, for: page))
-    }
-
-    @Test func destinationIsRecordedOnTheFile() throws {
-        let directory = try TemporaryDirectory()
-        let file = try directory.makeFile(named: "Agents.webloc")
-        #expect(LinkDestination.recorded(on: file) == nil)
-
-        let article = try #require(URL(string: "https://example.com/news/a%20story?id=1"))
-        try LinkDestination.record(article, on: file)
-        #expect(LinkDestination.recorded(on: file) == article)
     }
 }

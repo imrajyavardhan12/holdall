@@ -46,27 +46,8 @@ struct ItemFactsTests {
         let file = try storage.writeWebLink(page, title: "Disney+ Hotstar - Wikipedia")
         #expect(try ItemFacts.read(file).linkURL == page)
 
-        // Where a shortened link really goes, when Holdall followed it.
-        let short = try storage.writeWebLink(try #require(URL(string: "https://t.co/abc")), title: "Agents")
-        let article = try #require(URL(string: "https://example.com/agents"))
-        try LinkDestination.record(article, on: short)
-        #expect(try ItemFacts.read(short, trustingRecordedDestination: true).destinationURL == article)
-
         let broken = try directory.makeFile(named: "Broken.webloc", contents: "not a plist")
         #expect(try ItemFacts.read(broken).linkURL == nil)
-    }
-
-    @Test func recordedDestinationsOnOtherFilesAreIgnored() throws {
-        // A link file from elsewhere could carry a made-up destination, showing a trusted site's name for a
-        // link that opens another one. Only what Holdall recorded on its own files is shown.
-        let directory = try TemporaryDirectory()
-        let file = try ItemStorage(rootDirectory: directory.url).writeWebLink(
-            try #require(URL(string: "https://attacker.example/login")))
-        try LinkDestination.record(try #require(URL(string: "https://www.paypal.com/signin")), on: file)
-
-        let facts = try ItemFacts.read(file, trustingRecordedDestination: false)
-        #expect(facts.destinationURL == nil)
-        #expect(facts.summary == "attacker.example")
     }
 
     // MARK: Describing
@@ -79,6 +60,17 @@ struct ItemFactsTests {
         #expect(newline.detail(kind: "") == "example.com/a%0Apaypal.com")
         let zeroWidth = ItemFacts(linkURL: URL(string: "https://example.com/pay%E2%80%8Bpal"))
         #expect(zeroWidth.detail(kind: "") == "example.com/pay%E2%80%8Bpal")
+        // In the host too, shown like any other site: lowercased, without "www.".
+        let host = ItemFacts(linkURL: URL(string: "https://WWW.pay%E2%80%8Bpal.com/"))
+        #expect(host.summary == "pay%e2%80%8bpal.com")
+        // A lookalike written with escapes shows as browsers show it, in its ASCII (punycode) form.
+        let lookalike = ItemFacts(linkURL: URL(string: "https://p%D0%B0ypal.com/login"))
+        #expect(lookalike.summary == "xn--pypal-4ve.com")
+        #expect(lookalike.detail(kind: "") == "xn--pypal-4ve.com/login")
+        // A host that doesn't decode shows encoded, once.
+        let undecodable = ItemFacts(linkURL: URL(string: "https://%FFexample.com/page"))
+        #expect(undecodable.summary == "%ffexample.com")
+        #expect(undecodable.detail(kind: "") == "%ffexample.com/page")
         // Ordinary escapes (spaces, accented letters) are still shown decoded.
         let accented = ItemFacts(linkURL: URL(string: "https://example.com/caf%C3%A9%20menu"))
         #expect(accented.detail(kind: "") == "example.com/café menu")
@@ -93,14 +85,6 @@ struct ItemFactsTests {
         let home = ItemFacts(byteCount: 200, linkURL: URL(string: "https://en.wikipedia.org/"))
         #expect(home.summary == "en.wikipedia.org")
         #expect(home.detail(kind: "Web site location") == "en.wikipedia.org")
-    }
-
-    @Test func shortLinksAreDescribedByWhereTheyLead() throws {
-        let facts = ItemFacts(
-            byteCount: 200, linkURL: URL(string: "https://t.co/abc"),
-            destinationURL: URL(string: "https://www.example.com/agents"))
-        #expect(facts.summary == "example.com")
-        #expect(facts.detail(kind: "Web site location") == "example.com/agents")
     }
 
     @Test func imagesShowDimensionsAndSize() {

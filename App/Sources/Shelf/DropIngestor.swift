@@ -87,14 +87,6 @@ final class DropIngestor {
                 case .siteIcon(let icon): setIcon(LinkIcon.badged(with: icon), kind: .icon, on: file)
                 case nil: break
                 }
-                if let destination = preview?.destination, LinkDestination.isWorthRecording(destination, for: url) {
-                    do {
-                        try LinkDestination.record(destination, on: file)
-                    } catch {
-                        Log.shelf.error(
-                            "Could not record link destination: \(error.localizedDescription, privacy: .public)")
-                    }
-                }
                 Log.shelf.notice(
                     "Link stored (title: \(preview?.title != nil, privacy: .public), artwork: \(artwork.logDescription, privacy: .public))"
                 )

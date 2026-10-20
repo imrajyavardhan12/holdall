@@ -28,9 +28,6 @@ That metadata is only available by fetching the page.
 
   Quick Look can't tell a preview from a badge, so the kind is recorded on the file in an extended attribute
   (`CustomIconKind`). Previews are drawn like photos, badges like icons.
-- When the page was served from another site after redirects (a `t.co`, `bit.ly` or `youtu.be` link), that final
-  address is recorded on the file too (`LinkDestination`), and the item list shows where the link leads. The file
-  keeps the address that was dropped: rewriting it would change what the user saved.
 - Bound each request at 6 s; on timeout or failure, fall back to the host-named link file with no preview.
 - The fetch is user-visible and can be turned off: **Show Link Previews** (on by default).
 
@@ -63,10 +60,9 @@ untrusted (fixed after a security review of the first implementation):
   Missing metrics count as a failure. Proxied hops are exempt: the proxy resolves the name, and its own
   address is often private.
 
-- **Displayed addresses can't be forged.** The recorded destination is shown only for link files Holdall saved
-  itself: extended attributes travel with files, so a `.webloc` from elsewhere could otherwise name a trusted
-  site for a link that opens another. Addresses are shown with percent escapes decoded unless that would produce
-  invisible characters (controls, direction overrides, zero-width marks); those stay encoded.
+- **Displayed addresses are the link's own.** The list shows the address a link file opens, never one learned
+  from fetching it. Addresses are shown with percent escapes decoded unless that would produce invisible
+  characters (controls, direction overrides, zero-width marks); those stay encoded.
 
 Residual risk: a rebinding race can still deliver one GET request (no cookies or credentials) to a device on
 the local network. Its response is discarded, so nothing from the local network reaches the shelf.
@@ -81,3 +77,18 @@ means owning an HTTP and TLS client on `Network.framework`, which brings more ri
   analytics or other traffic.
 - A dropped link appears after its metadata arrives (measured 1.7 s for a YouTube video page) instead of instantly;
   the shelf shows a loading state meanwhile.
+
+## Rejected: showing where short links lead
+
+Tried and removed (October 2026). A `t.co` or `bit.ly` link says nothing about its target, so the list showed the
+site the link redirected to. Every rule for picking that site could be forged by someone controlling a hop:
+
+- the final address: a site can send Holdall's request (recognisable by its headers) somewhere other than a
+  browser's, or a cookie-consent page intervenes;
+- the first site after a shortener: a trusted site's open redirect (`google.com/url?q=…`) puts its name on a link
+  that opens somewhere else;
+- only well-known shorteners: several let a link's owner route browsers or devices differently, and any could add
+  that later.
+
+A shown name the link's owner can choose is worse than showing the shortener, so the list shows the address the
+link file opens. Destinations recorded on link files by builds that had the feature are ignored.

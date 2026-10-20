@@ -21,6 +21,31 @@ public enum LinkIdentity {
         return components.string ?? url.absoluteString
     }
 
+    /// The site a URL is on, for showing and comparing: its host as browsers show it, lowercased, without a
+    /// leading "www.". Internationalized names appear in their ASCII form (`xn--…`), so a lookalike of a trusted
+    /// name can't be shown, even when written with percent escapes; a host with invisible characters, or one that
+    /// doesn't decode, stays encoded.
+    public static func site(of url: URL) -> String? {
+        guard let host = displayHost(of: url)?.lowercased(), !host.isEmpty else { return nil }
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
+
+    private static func displayHost(of url: URL) -> String? {
+        let encoded = url.host(percentEncoded: true)
+        guard let decoded = url.host(percentEncoded: false), !hasInvisibleCharacters(decoded) else { return encoded }
+        if decoded.unicodeScalars.allSatisfy(\.isASCII) { return decoded }
+        // Parsed from Unicode, a host comes back in its ASCII form.
+        let ascii = URL(string: "https://\(decoded)/")?.host(percentEncoded: false)
+        return ascii.flatMap { $0.unicodeScalars.allSatisfy(\.isASCII) ? $0 : nil } ?? encoded
+    }
+
+    /// Controls, direction overrides and zero-width marks: decoded, they could make an address read as another.
+    static func hasInvisibleCharacters(_ text: String) -> Bool {
+        text.unicodeScalars.contains {
+            [.control, .format, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory)
+        }
+    }
+
     /// Dropped links sorted against a shelf.
     public struct Sorted: Sendable {
         /// Links to add, each once, with their keys.
@@ -53,31 +78,6 @@ public enum LinkIdentity {
             }
         }
         return sorted
-    }
-}
-
-/// Where a link leads after redirects, when that is another site: a shortened `t.co` or `bit.ly` link says
-/// nothing about where it goes. Recorded on the link file (an extended attribute, which follows the file);
-/// the file itself keeps the address that was dropped.
-public enum LinkDestination {
-    static let attributeName = "io.github.imrajyavardhan12.Holdall.destination"
-
-    /// Whether `destination` is on a different site than `link` ("www." and the scheme don't count).
-    public static func isWorthRecording(_ destination: URL, for link: URL) -> Bool {
-        site(of: destination) != site(of: link)
-    }
-
-    public static func record(_ destination: URL, on file: URL) throws {
-        try ExtendedAttribute.write(destination.absoluteString, named: attributeName, on: file)
-    }
-
-    public static func recorded(on file: URL) -> URL? {
-        ExtendedAttribute.read(named: attributeName, on: file).flatMap(URL.init(string:))
-    }
-
-    private static func site(of url: URL) -> String? {
-        guard let host = url.host(percentEncoded: false)?.lowercased() else { return nil }
-        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 }
 

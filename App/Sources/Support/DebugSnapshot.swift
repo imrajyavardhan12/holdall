@@ -44,7 +44,7 @@
                 for _ in 0..<40 where shelf.items.count < samples.count + 4 {
                     try? await Task.sleep(for: .seconds(0.5))
                 }
-                // A short link (shown by where it leads) and a link already on the shelf (skipped).
+                // A short link and a link already on the shelf (skipped).
                 pasteboard.clearContents()
                 pasteboard.writeObjects(
                     ["https://youtu.be/jNQXAC9IVRw", "https://EN.wikipedia.org/wiki/Salman_Khan"]

@@ -15,8 +15,7 @@ there, go wherever you need it, and drag it back out. Shelves hold files, images
 - **Holds anything you can drag.** Files, file promises (Photos, Mail), images, text and web links. Content without
   a file of its own is saved as a real file, so you can drop it anywhere.
 - **Real previews.** Photos, PDFs and documents show their content. Links are named after the page title and
-  show its preview image when the page has a good one, or the site's icon on the link otherwise. Short links
-  (`t.co`, `bit.ly`) show the site they lead to.
+  show its preview image when the page has a good one, or the site's icon on the link otherwise.
 - **Sensible names.** Pictures dragged from a browser are named after their description or source file, not
   "Image".
 - **Item list.** Open a shelf into a grid or list of everything on it: Quick Look, rename, remove, show in

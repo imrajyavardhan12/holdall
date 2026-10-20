@@ -12,7 +12,7 @@ Each milestone ships something usable on its own.
 - [x] Recent-shelf archive with bookmark-based restore that follows moved files
 - [x] Liquid Glass shelf (macOS 26+), Glass/Clear styles, blurred fallback on macOS 14–15
 - [x] Content previews: Quick Look thumbnails for files and images; page title and preview image for links
-- [x] Link artwork by quality (preview image, site badge, or plain icon); short links show their destination
+- [x] Link artwork by quality (preview image, site badge, or plain icon)
 - [x] Pictures dropped as bytes named from their alt text or source file; duplicates on a shelf pointed out
 - [x] Browser drags: inline image bytes preferred over file promises; promise timeout with fallback
 - [x] Item pile: newest in front, older items fanned at alternating angles, photo-card previews, drop-in spring

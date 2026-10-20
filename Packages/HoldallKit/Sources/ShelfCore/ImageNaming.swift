@@ -38,8 +38,8 @@ public enum ImageNaming {
         if let source = image?["src"], let fileName = fileName(inSource: source) {
             return fileName
         }
-        if let host = pageURL?.host(percentEncoded: false)?.lowercased(), !host.isEmpty {
-            return "Image from \(host.hasPrefix("www.") ? String(host.dropFirst(4)) : host)"
+        if let site = pageURL.flatMap(LinkIdentity.site(of:)) {
+            return "Image from \(site)"
         }
         return nil
     }
