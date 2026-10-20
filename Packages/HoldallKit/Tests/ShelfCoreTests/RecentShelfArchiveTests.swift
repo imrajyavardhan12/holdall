@@ -34,23 +34,24 @@ struct RecentShelfArchiveTests {
         #expect(reloaded.shelves.first?.items.first?.displayName == "notes.txt")
     }
 
-    @Test func archivedHoldallFilesAreReportedEvenOnceGone() throws {
+    @Test func archivedFilesAreReportedEvenOnceGone() throws {
         let storage = ItemStorage(rootDirectory: scratch.url.appendingPathComponent("Items"))
         let saved = try storage.writeText("archived note")
-        let userFile = try scratch.makeFile(named: "mine.txt")
+        // A Holdall item dragged onto another shelf arrives there as a plain file, yet lives in storage.
+        let dragged = try storage.writeText("dragged to another shelf")
         let archive = makeArchive()
         try archive.archive(items: [
-            ShelfItem(url: saved, origin: .materialized), ShelfItem(url: userFile, origin: .userFile),
+            ShelfItem(url: saved, origin: .materialized), ShelfItem(url: dragged, origin: .userFile),
         ])
 
         let reloaded = makeArchive()
         try reloaded.load()
-        let savedPath = ItemStorage.resolvedPath(of: saved)
-        #expect(Set(reloaded.materializedFiles.map(ItemStorage.resolvedPath(of:))) == [savedPath])
+        let paths = [saved, dragged].map(ItemStorage.resolvedPath(of:))
+        #expect(Set(reloaded.referencedFiles.map(ItemStorage.resolvedPath(of:))) == Set(paths))
 
         // The path recorded in the bookmark still counts after the file itself is gone.
         try FileManager.default.removeItem(at: saved)
-        #expect(Set(reloaded.materializedFiles.map(ItemStorage.resolvedPath(of:))).contains(savedPath))
+        #expect(Set(reloaded.referencedFiles.map(ItemStorage.resolvedPath(of:))).contains(paths[0]))
     }
 
     @Test func newestShelfComesFirstAndCapacityIsEnforced() throws {

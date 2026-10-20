@@ -126,7 +126,7 @@ final class ShelfCoordinator {
             Log.shelf.notice("Storage cleanup skipped: another Holdall is running")
             return
         }
-        let referenced = shelves.flatMap { $0.items.map(\.url) } + archive.materializedFiles
+        let referenced = shelves.flatMap { $0.items.map(\.url) } + archive.referencedFiles
         let storage = self.storage
         let result = await Task.detached(priority: .utility) {
             Result { try storage.removeUnreferencedItems(keeping: referenced, unchangedFor: Self.cleanupGracePeriod) }

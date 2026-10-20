@@ -32,7 +32,7 @@ final class ShelfController {
     private var accessTokens: [SecurityScopedAccess]
     /// The address (`LinkIdentity` key) of each link item, and of links still being fetched, so a shelf
     /// holds each link once.
-    private var linkKeys: [UUID: String] = [:]
+    private var itemForLink: [String: UUID] = [:]
     private var pendingLinkKeys: Set<String> = []
     private var isClosed = false
     private var pendingDeliveries = 0 {
@@ -267,7 +267,7 @@ final class ShelfController {
     private func remove(_ ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
         items.removeAll { ids.contains($0.id) }
-        linkKeys = linkKeys.filter { !ids.contains($0.key) }
+        itemForLink = itemForLink.filter { !ids.contains($0.value) }
         let remaining = Set(items.map(\.url.standardizedFileURL))
         accessTokens.removeAll { !remaining.contains($0.url.standardizedFileURL) }
         shelfView.setItems(items)
@@ -277,33 +277,17 @@ final class ShelfController {
     }
 
     /// Adds items that aren't on the shelf yet. The same file, or a link to the same address, is pointed
-    /// out instead of added twice.
+    /// out instead of added twice (`Duplicates`).
     private func add(_ newItems: [ShelfItem]) {
-        var itemForFile = Dictionary(items.map { ($0.url.standardizedFileURL, $0.id) }, uniquingKeysWith: { a, _ in a })
-        var itemForLink = Dictionary(linkKeys.map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
-        var fresh: [ShelfItem] = []
-        var alreadyHere: Set<UUID> = []
-        for item in newItems {
-            let file = item.url.standardizedFileURL
-            let link = ShelfItem.linkAddress(of: item.url).map(LinkIdentity.key(for:))
-            if let existing = itemForFile[file] ?? link.flatMap({ itemForLink[$0] }) {
-                alreadyHere.insert(existing)
-                continue
-            }
-            fresh.append(item)
-            itemForFile[file] = item.id
-            if let link {
-                itemForLink[link] = item.id
-                linkKeys[item.id] = link
-            }
+        let sorted = Duplicates.sort(newItems, onShelf: items, links: itemForLink)
+        if !sorted.repeated.isEmpty {
+            pointOut(sorted.repeated)
         }
-        if !alreadyHere.isEmpty {
-            pointOut(alreadyHere)
-        }
-        guard !fresh.isEmpty else { return }
-        items.append(contentsOf: fresh)
+        guard !sorted.fresh.isEmpty else { return }
+        itemForLink.merge(sorted.links) { existing, _ in existing }
+        items.append(contentsOf: sorted.fresh)
         shelfView.setItems(items)
-        loadThumbnails(for: fresh)
+        loadThumbnails(for: sorted.fresh)
     }
 
     /// Shows that dropped items were already on the shelf: the list selects them, the pile says so.
@@ -413,7 +397,6 @@ extension ShelfController {
 
     /// Links already on the shelf, or still being fetched for it, are pointed out rather than fetched again.
     private func ingestLinks(_ urls: [URL]) {
-        let itemForLink = Dictionary(linkKeys.map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
         let sorted = LinkIdentity.sort(urls, onShelf: itemForLink, loading: pendingLinkKeys)
         if sorted.hasRepeats {
             pointOut(sorted.alreadyOnShelf)

@@ -108,23 +108,20 @@ public final class RecentShelfArchive {
         try save()
     }
 
-    /// Holdall's own files that archived shelves refer to, so cleanup keeps them while they can be restored:
-    /// where each was when its shelf closed (recorded in the bookmark, which survives the file) and where it
-    /// is now.
-    public var materializedFiles: [URL] {
-        shelves.flatMap(\.items).filter { $0.origin == .materialized }.flatMap { item -> [URL] in
-            var urls: [URL] = []
+    /// The files archived shelves refer to, so cleanup keeps those in Holdall's storage while they can be
+    /// restored. Every item counts, whatever its origin: a Holdall item dragged onto another shelf arrives there
+    /// as a plain file, yet lives in storage. Each is where it was when its shelf closed, read from the path
+    /// recorded in its bookmark: no disk access, and it survives the file.
+    public var referencedFiles: [URL] {
+        shelves.flatMap(\.items).compactMap { item in
             if let path = URL.resourceValues(forKeys: [.pathKey], fromBookmarkData: item.bookmark)?.path {
-                urls.append(URL(fileURLWithPath: path))
+                return URL(fileURLWithPath: path)
             }
+            // No recorded path: resolve instead. Missing an item here would let cleanup delete it.
             var isStale = false
-            if let current = try? URL(
+            return try? URL(
                 resolvingBookmarkData: item.bookmark, options: policy.resolutionOptions.union(.withoutMounting),
                 relativeTo: nil, bookmarkDataIsStale: &isStale)
-            {
-                urls.append(current)
-            }
-            return urls
         }
     }
 

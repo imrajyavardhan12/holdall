@@ -68,3 +68,45 @@ struct LinkSortingTests {
         #expect(sorted.hasRepeats)
     }
 }
+
+@Suite("Duplicates")
+struct DuplicatesTests {
+    private func item(_ path: String) -> ShelfItem { ShelfItem(url: URL(fileURLWithPath: path), origin: .userFile) }
+
+    /// Link addresses by file name, standing in for reading `.webloc` files.
+    private let addresses = ["a.webloc": "https://example.com/a", "a2.webloc": "https://EXAMPLE.com/a"]
+    private func linkKey(_ item: ShelfItem) -> String? {
+        addresses[item.url.lastPathComponent].flatMap(URL.init(string:)).map(LinkIdentity.key(for:))
+    }
+
+    @Test func newItemsAreAdded() {
+        let sorted = Duplicates.sort(
+            [item("/x/one.txt"), item("/x/a.webloc")], onShelf: [], links: [:], linkKey: linkKey)
+        #expect(sorted.fresh.map(\.url.lastPathComponent) == ["one.txt", "a.webloc"])
+        #expect(sorted.links.count == 1)
+        #expect(sorted.repeated.isEmpty)
+    }
+
+    @Test func theSameFileIsHeldOnce() {
+        let existing = item("/x/one.txt")
+        let sorted = Duplicates.sort(
+            [item("/x/./one.txt"), item("/x/two.txt"), item("/x/two.txt")], onShelf: [existing], links: [:],
+            linkKey: linkKey)
+        #expect(sorted.fresh.map(\.url.lastPathComponent) == ["two.txt"])
+        #expect(sorted.repeated == [existing.id])
+    }
+
+    @Test func linksToTheSameAddressAreHeldOnce() {
+        let existing = item("/x/a.webloc")
+        let links = [linkKey(existing)!: existing.id]
+        // Another file, same address (spelled differently): a repeat of the link already on the shelf.
+        let sorted = Duplicates.sort([item("/y/a2.webloc")], onShelf: [existing], links: links, linkKey: linkKey)
+        #expect(sorted.fresh.isEmpty)
+        #expect(sorted.repeated == [existing.id])
+
+        // Two files with one address in the same drop: the first is kept.
+        let batch = Duplicates.sort(
+            [item("/y/a.webloc"), item("/z/a2.webloc")], onShelf: [], links: [:], linkKey: linkKey)
+        #expect(batch.fresh.map(\.url.path) == ["/y/a.webloc"])
+    }
+}

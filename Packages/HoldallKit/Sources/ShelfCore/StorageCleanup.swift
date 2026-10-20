@@ -20,7 +20,11 @@ extension ItemStorage {
         let fileManager = FileManager.default
         let root = Self.resolvedPath(of: rootDirectory)
         guard fileManager.fileExists(atPath: root) else { return [] }
-        let keptNames = Set(referenced.compactMap { Self.itemDirectoryName(of: $0, under: root) })
+        // Only references that can be in storage are resolved: the rest (the user's own files anywhere on disk,
+        // network volumes) would cost a disk lookup each, or start a mount.
+        let prefixes = [root, rootDirectory.standardizedFileURL.path].map { $0 + "/" }
+        let candidates = referenced.filter { url in prefixes.contains { url.standardizedFileURL.path.hasPrefix($0) } }
+        let keptNames = Set(candidates.compactMap { Self.itemDirectoryName(of: $0, under: root) })
 
         let keys: Set<URLResourceKey> = [
             .isDirectoryKey, .isSymbolicLinkKey, .creationDateKey, .contentModificationDateKey,
