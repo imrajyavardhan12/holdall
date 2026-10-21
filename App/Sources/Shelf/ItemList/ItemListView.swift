@@ -37,6 +37,8 @@ final class ItemListView: NSView {
     private var shelfItems: [ShelfItem] = []
     /// The folders opened from the shelf, and whether the open one is still being listed.
     private var navigation = FolderNavigation()
+    /// The latest folder listing. Cancelled once superseded, so one still waiting for its turn never runs.
+    private var listingTask: Task<Void, Never>?
     /// What a drag out of the list carries, kept from when it began.
     private var draggedEntries: [ItemListEntry] = []
     /// The shelf changed during a rename; the list catches up when it ends.
@@ -111,6 +113,7 @@ final class ItemListView: NSView {
             endQuickLook()
         }
         if navigation.isAtTop {
+            listingTask?.cancel()
             showEntries(shelfItems.reversed().map { ItemListEntry(url: $0.url, item: $0) })
         }
     }
@@ -143,6 +146,7 @@ final class ItemListView: NSView {
         endQuickLook()
         loads.values.forEach { $0.cancel() }
         loads = [:]
+        listingTask?.cancel()
         if !navigation.isAtTop || needsShelfRefresh {
             navigation.returnToTop()
             // Not `setShelfItems`, which waits for a rename to end: the list must be up to date now.
@@ -375,18 +379,26 @@ final class ItemListView: NSView {
 
     /// Lists the open folder off the main thread. When `clearingFirst`, the list empties and shows "Loading…"
     /// meanwhile. `navigation` alone decides whether the result is still wanted: only the latest listing of the
-    /// open folder is shown, so a superseded one can't show stale contents or leave "Loading…" behind. Listing is
-    /// one blocking call, so there is nothing to cancel.
+    /// open folder is shown, so a superseded one can't show stale contents or leave "Loading…" behind.
+    /// Cancelling a superseded listing only skips it if it hasn't started: one stuck on an unresponsive network
+    /// volume holds a `BlockingIO.fileSystem` slot until the volume answers.
     private func listOpenFolder(selecting child: URL?, clearingFirst: Bool) {
         guard let listing = navigation.startListing(showingLoading: clearingFirst) else { return }
         if clearingFirst {
             showEntries([])
         }
         let folder = listing.folder
-        Task { [weak self] in
-            let listed = await Task.detached(priority: .userInitiated) {
-                Result { try FolderContents.children(of: folder).map { ItemListEntry(url: $0, item: nil) } }
-            }.value
+        listingTask?.cancel()
+        listingTask = Task { [weak self] in
+            let listed: Result<[ItemListEntry], any Error>
+            do {
+                listed = .success(
+                    try await BlockingIO.fileSystem.run {
+                        try FolderContents.children(of: folder).map { ItemListEntry(url: $0, item: nil) }
+                    })
+            } catch {
+                listed = .failure(error)
+            }
             guard let self, navigation.finishListing(listing) else { return }
             switch listed {
             case .success(let children):

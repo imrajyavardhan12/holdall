@@ -32,36 +32,47 @@ enum BoundedDownloader {
         timeout: TimeInterval,
         headers: [String: String]
     ) async throws -> (Data, URLResponse) {
-        guard await isSafeDestination(url) else { throw Failure.blockedDestination }
+        // One budget for the lookup and the transfer together.
+        let deadline = ContinuousClock.now + .seconds(timeout)
+        guard try await isSafeDestination(url, before: deadline) else { throw Failure.blockedDestination }
+        guard let remaining = deadline.secondsLeft() else { throw URLError(.timedOut) }
 
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = timeout
-        configuration.timeoutIntervalForResource = timeout
+        configuration.timeoutIntervalForRequest = remaining
+        configuration.timeoutIntervalForResource = remaining
         configuration.httpAdditionalHeaders = headers
         configuration.httpShouldSetCookies = false
         configuration.urlCredentialStorage = nil
 
-        let delegate = Delegate(limit: limit)
+        let delegate = Delegate(limit: limit, deadline: deadline)
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 1
         let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: queue)
         defer { session.finishTasksAndInvalidate() }
 
+        // Made before cancellation can arrive: a task cancelled before it starts simply ends as cancelled.
+        let task = session.dataTask(with: url)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                delegate.start(session.dataTask(with: url), continuation: continuation)
+                delegate.start(task, continuation: continuation)
             }
         } onCancel: {
-            session.invalidateAndCancel()
+            task.cancel()
         }
     }
 
-    /// Syntactic check plus DNS resolution, run off the main thread.
-    static func isSafeDestination(_ url: URL) async -> Bool {
+    /// Syntactic check plus DNS resolution. An unresponsive DNS server can stall the lookup far longer than a
+    /// preview is worth waiting for, so it gives up at `deadline`, including any wait for a turn.
+    static func isSafeDestination(_ url: URL, before deadline: ContinuousClock.Instant) async throws -> Bool {
         guard NetworkPolicy.isAllowedPreviewURL(url), let host = url.host(percentEncoded: false) else { return false }
-        return await Task.detached(priority: .userInitiated) {
-            NetworkPolicy.hostResolvesToPublicAddresses(host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")))
-        }.value
+        do {
+            return try await BlockingIO.nameResolution.run(until: deadline) {
+                NetworkPolicy.hostResolvesToPublicAddresses(
+                    host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")))
+            }
+        } catch is BlockingIO.TimedOut {
+            throw URLError(.timedOut)
+        }
     }
 
     /// Accumulates the body and enforces the limits. Callbacks arrive on the session's serial queue;
@@ -77,10 +88,13 @@ enum BoundedDownloader {
         }
 
         private let limit: Int
+        /// The fetch's budget, which redirect lookups share.
+        private let deadline: ContinuousClock.Instant
         private let state = OSAllocatedUnfairLock(initialState: State())
 
-        init(limit: Int) {
+        init(limit: Int, deadline: ContinuousClock.Instant) {
             self.limit = limit
+            self.deadline = deadline
         }
 
         func start(_ task: URLSessionDataTask, continuation: CheckedContinuation<(Data, URLResponse), Error>) {
@@ -120,18 +134,28 @@ enum BoundedDownloader {
             _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
             newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
         ) {
-            // Already on a background queue, so resolving synchronously here is fine.
-            guard let target = request.url, NetworkPolicy.isAllowedPreviewURL(target),
-                let host = target.host(percentEncoded: false),
-                NetworkPolicy.hostResolvesToPublicAddresses(
-                    host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")))
-            else {
-                state.withLock { $0.failure = Failure.blockedDestination }
+            // Not resolved on this serial queue: a stalled lookup would hold back the session's timeout and
+            // cancellation, which are delivered here too.
+            let deadline = deadline
+            Task {
+                var failure: (any Error)? = Failure.blockedDestination
+                if let target = request.url {
+                    do {
+                        if try await isSafeDestination(target, before: deadline) {
+                            failure = nil
+                        }
+                    } catch {
+                        failure = error
+                    }
+                }
+                guard let failure else {
+                    completionHandler(request)
+                    return
+                }
+                state.withLock { $0.failure = failure }
                 completionHandler(nil)
                 task.cancel()
-                return
             }
-            completionHandler(request)
         }
 
         /// URLSession delivers metrics before `didCompleteWithError`. Proxied hops are exempt: the
