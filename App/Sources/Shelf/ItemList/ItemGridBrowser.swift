@@ -35,6 +35,11 @@ final class ItemGridBrowser: NSScrollView, ItemBrowser {
         collectionView.setDraggingSourceOperationMask(ItemDragOperations.mask(for: .withinApplication), forLocal: true)
         collectionView.browser = self
         documentView = collectionView
+        observeVisibleRect(self, calling: #selector(visibleRectDidChange))
+    }
+
+    @objc private func visibleRectDidChange(_ notification: Notification) {
+        host?.browserVisibleEntriesDidChange()
     }
 
     @available(*, unavailable)
@@ -57,6 +62,8 @@ final class ItemGridBrowser: NSScrollView, ItemBrowser {
 
     func reload() {
         collectionView.reloadData()
+        // Until laid out again, the layout describes the old entries: the host asks once it is.
+        collectionView.needsVisibilityReport = true
     }
 
     func refresh(at indexes: IndexSet) {
@@ -64,6 +71,14 @@ final class ItemGridBrowser: NSScrollView, ItemBrowser {
             guard let tile = collectionView.item(at: IndexPath(item: index, section: 0)) as? GridTile else { continue }
             configure(tile, at: index, updatingName: false)
         }
+    }
+
+    var knowsVisibleEntries: Bool { !collectionView.needsVisibilityReport }
+
+    var visibleIndexes: IndexSet {
+        // From the layout, not the tiles shown: those catch up only when the grid is next laid out, after a scroll.
+        let shown = collectionView.collectionViewLayout?.layoutAttributesForElements(in: collectionView.visibleRect)
+        return IndexSet((shown ?? []).compactMap { $0.representedElementCategory == .item ? $0.indexPath?.item : nil })
     }
 
     func scrollToEntry(at index: Int) {
@@ -160,7 +175,17 @@ extension ItemGridBrowser: NSCollectionViewDataSource, NSCollectionViewDelegate 
 private final class GridCollectionView: NSCollectionView {
     weak var browser: ItemGridBrowser?
 
+    /// Set when the entries change; the next layout tells the host which are on screen.
+    var needsVisibilityReport = false
+
     override var acceptsFirstResponder: Bool { true }
+
+    override func layout() {
+        super.layout()
+        guard needsVisibilityReport else { return }
+        needsVisibilityReport = false
+        browser?.host?.browserVisibleEntriesDidChange()
+    }
 
     override func mouseDown(with event: NSEvent) {
         super.mouseDown(with: event)

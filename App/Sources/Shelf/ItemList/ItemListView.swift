@@ -34,6 +34,9 @@ final class ItemListView: NSView {
     }
 
     private(set) var entries: [ItemListEntry] = []
+    /// Where each entry's file is in `entries`. Each file is listed once: a shelf holds each item once, and a folder
+    /// lists each child once.
+    private var entryIndexes: [URL: Int] = [:]
     private var shelfItems: [ShelfItem] = []
     /// The folders opened from the shelf, and whether the open one is still being listed.
     private var navigation = FolderNavigation()
@@ -52,14 +55,16 @@ final class ItemListView: NSView {
     private var images: [URL: (image: NSImage, isPreview: Bool)] = [:]
     private var facts: [URL: ItemFacts] = [:]
     private var kinds: [URL: String] = [:]
-    private var loads: [Load: Task<Void, Never>] = [:]
-
-    /// One part of an entry being loaded. The parts load separately: facts can wait long for a turn.
-    private struct Load: Hashable {
-        enum Part { case image, facts }
-        let url: URL
-        let part: Part
-    }
+    // Images and facts load separately: facts can wait long for a turn.
+    private var imageLoads: [URL: Task<Void, Never>] = [:]
+    private var factsLoads: [URL: Task<Void, Never>] = [:]
+    /// Which entries' facts to read next, and how many at once: at most as many as the lane runs, so that reads kept
+    /// for rows on screen never wait in it behind this list's own. Restarted whenever the entries change or loads are
+    /// dropped.
+    private var factsOrder = LoadOrder(
+        limit: BlockingIO.itemFacts.limit - ItemListView.factsKeptForScreen,
+        keptForScreen: ItemListView.factsKeptForScreen)
+    private static let factsKeptForScreen = 2
     private var renameEditor: RenameEditor?
     private var statusMessage: String?
     /// Whether the status message reports a failure (red) or is just informative.
@@ -151,8 +156,11 @@ final class ItemListView: NSView {
     func reset() {
         renameEditor?.commit()
         endQuickLook()
-        loads.values.forEach { $0.cancel() }
-        loads = [:]
+        for task in imageLoads.values { task.cancel() }
+        for task in factsLoads.values { task.cancel() }
+        imageLoads = [:]
+        factsLoads = [:]
+        factsOrder.restart()
         listingTask?.cancel()
         if !navigation.isAtTop || needsShelfRefresh {
             navigation.returnToTop()
@@ -168,7 +176,8 @@ final class ItemListView: NSView {
 
     #if DEBUG
         var debugSummary: String {
-            "mode=\(mode) entries=\(entries.count) images=\(images.count) facts=\(facts.count) "
+            "mode=\(mode) entries=\(entries.count) visible=\(browser.visibleIndexes.count) images=\(images.count) "
+                + "facts=\(facts.count) "
                 + "footer=\"\(footerField.stringValue)\""
         }
 
@@ -309,11 +318,17 @@ final class ItemListView: NSView {
         renameEditor?.cancel()
         // Work for entries that are no longer shown (a folder left behind) is stopped.
         let shown = Set(newEntries.map(\.url))
-        for (load, task) in loads where !shown.contains(load.url) {
+        for (url, task) in imageLoads where !shown.contains(url) {
             task.cancel()
-            loads[load] = nil
+            imageLoads[url] = nil
+        }
+        for (url, task) in factsLoads where !shown.contains(url) {
+            task.cancel()
+            factsLoads[url] = nil
         }
         entries = newEntries
+        entryIndexes = Dictionary(newEntries.enumerated().map { ($1.url, $0) }, uniquingKeysWith: { first, _ in first })
+        factsOrder.restart()
         browser.reload()
         browser.selectedIndexes = IndexSet(entries.indices.filter { selectedIDs.contains(entries[$0].id) })
         startLoading()
@@ -321,44 +336,63 @@ final class ItemListView: NSView {
     }
 
     /// Requests thumbnails and facts (size, dimensions, ...) for entries not loaded yet, each shown as soon as it
-    /// arrives: facts can wait long for a turn. A finished load always stores something (the file icon when there is
-    /// no preview, empty facts when they were unreadable), which marks that part done.
+    /// arrives. A finished load always stores something (the file icon when there is no preview, empty facts when
+    /// they were unreadable), which marks that part done.
     private func startLoading() {
         // Collapsed, nobody sees previews or sizes: a large dropped folder would be scanned for nothing.
         guard isShowing else { return }
         let scale = window?.backingScaleFactor ?? 2
         for entry in entries {
             let url = entry.url
-            let imageLoad = Load(url: url, part: .image)
-            if images[url] == nil, loads[imageLoad] == nil {
-                loads[imageLoad] = Task { [weak self, thumbnails] in
-                    let thumbnail = await thumbnails.thumbnail(for: url, side: Self.thumbnailSide, scale: scale)
-                    guard let self, !Task.isCancelled else { return }
-                    loads[imageLoad] = nil
-                    images[url] =
-                        thumbnail.map { ($0, true) }
-                        ?? (ThumbnailProvider.icon(for: url, side: Self.thumbnailSide), false)
-                    refresh(url)
-                }
+            guard images[url] == nil, imageLoads[url] == nil else { continue }
+            imageLoads[url] = Task { [weak self, thumbnails] in
+                let thumbnail = await thumbnails.thumbnail(for: url, side: Self.thumbnailSide, scale: scale)
+                guard let self, !Task.isCancelled else { return }
+                imageLoads[url] = nil
+                images[url] =
+                    thumbnail.map { ($0, true) } ?? (ThumbnailProvider.icon(for: url, side: Self.thumbnailSide), false)
+                refresh(url)
             }
-            let factsLoad = Load(url: url, part: .facts)
-            if facts[url] == nil, loads[factsLoad] == nil {
-                loads[factsLoad] = Task { [weak self] in
-                    // Read on a lane of its own: items on a volume that stops responding hold that lane's threads,
-                    // not the few Swift concurrency shares. Cancelling the load stops a folder scan early.
-                    let found = try? await BlockingIO.itemFacts.run { try ItemFacts.read(url, cancellation: $0) }
-                    guard let self, !Task.isCancelled else { return }
-                    loads[factsLoad] = nil
-                    facts[url] = found ?? ItemFacts()
-                    refresh(url)
-                    renderFooter()
-                }
+        }
+        loadMoreFacts()
+    }
+
+    /// Starts reading facts for more entries, a few at a time, rows on screen first (`factsOrder`). Facts can wait long
+    /// for a turn: queued all at once, a folder of thousands would hold up the rows the user scrolls to, and every
+    /// other list. One list keeps the lane busy, and several take turns.
+    private func loadMoreFacts() {
+        // Called on every scroll: nothing to work out once every entry was handed out, or while the list reads all it
+        // may, or before the browser knows what it shows.
+        guard isShowing, factsOrder.hasMore(of: entries.count),
+            factsLoads.count < factsOrder.limit + factsOrder.keptForScreen, browser.knowsVisibleEntries
+        else { return }
+        let picked = factsOrder.take(
+            of: entries.count, visible: browser.visibleIndexes,
+            loading: factsLoads.keys.compactMap { entryIndexes[$0] },
+            where: needsFacts)
+        for index in picked {
+            let url = entries[index].url
+            factsLoads[url] = Task { [weak self] in
+                // Read on a lane of its own: items on a volume that stops responding hold that lane's threads,
+                // not the few Swift concurrency shares. Cancelling the load stops a folder scan early.
+                let found = try? await BlockingIO.itemFacts.run { try ItemFacts.read(url, cancellation: $0) }
+                guard let self, !Task.isCancelled else { return }
+                factsLoads[url] = nil
+                facts[url] = found ?? ItemFacts()
+                refresh(url)
+                renderFooter()
+                loadMoreFacts()
             }
         }
     }
 
+    private func needsFacts(_ index: Int) -> Bool {
+        let url = entries[index].url
+        return facts[url] == nil && factsLoads[url] == nil && entryIndexes[url] == index
+    }
+
     private func refresh(_ url: URL) {
-        if let index = entries.firstIndex(where: { $0.url == url }) {
+        if let index = entryIndexes[url] {
             browser.refresh(at: [index])
         }
     }
@@ -689,6 +723,10 @@ extension ItemListView: ItemBrowserHost {
             kinds[entry.url] = kind
         }
         return (facts[entry.url] ?? ItemFacts()).detail(kind: kind)
+    }
+
+    func browserVisibleEntriesDidChange() {
+        loadMoreFacts()
     }
 
     func browserSelectionDidChange() {

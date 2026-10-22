@@ -48,10 +48,14 @@ files Holdall may change.
   pixel size and file size, a folder how many items it holds, anything else its size. Link files are shown
   without `.webloc`, whatever Finder's extension setting, and are renamed without it.
 - **Facts are read off the main thread** (`ItemFacts.read`), on a bounded queue of their own (`BlockingIO`) so that
-  items on a volume that stops responding can't stall the rest of the app. They can stall facts, though: the queue is
-  shared by every list, and a read stuck in a system call keeps its place until the call returns. Each read is
-  cancelled when the list stops showing the entry (a folder scan stops at its next item), thumbnails never wait for
-  facts, and folder sizes don't follow symbolic links.
+  items on a volume that stops responding can't stall the rest of the app. Each list hands out a few reads at a time,
+  rows on screen first (`LoadOrder`), so open lists take turns: eight, of which rows off screen get six. A row
+  scrolled into view starts reading at once rather than after slow reads (a large folder's size) for rows scrolled
+  past: while those still run, the list may go up to ten. The queue runs ten, so one list never waits in it behind
+  its own reads, though it can behind other lists'.
+  A read stuck in a system call keeps its thread until the call returns, so a volume that stops responding can still
+  stall facts. Each read is cancelled when the list stops showing the entry (a folder scan stops at its next item),
+  thumbnails never wait for facts, and folder sizes don't follow symbolic links.
 
 ## Consequences
 

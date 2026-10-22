@@ -38,6 +38,8 @@ protocol ItemBrowserHost: AnyObject {
     /// A row's line under the name: kind, then the same facts, or a link's address.
     func detail(for entry: ItemListEntry) -> String
     func browserSelectionDidChange()
+    /// The browser scrolled or resized, so other entries may be on screen.
+    func browserVisibleEntriesDidChange()
     func browserDidDoubleClick(at index: Int)
     /// Returns `true` when the key was handled.
     func browserHandleKey(_ event: NSEvent) -> Bool
@@ -57,6 +59,11 @@ protocol ItemBrowser: NSView {
     /// Setting it calls `browserSelectionDidChange` when the selection changes, as the user's clicks do, so the
     /// footer and Quick Look follow selections made in code.
     var selectedIndexes: IndexSet { get set }
+    /// Entries on screen, even partly; empty until the browser is first laid out.
+    var visibleIndexes: IndexSet { get }
+    /// Whether `visibleIndexes` describes the current entries. When it doesn't yet, the browser calls
+    /// `browserVisibleEntriesDidChange` once it does.
+    var knowsVisibleEntries: Bool { get }
     func scrollToEntry(at index: Int)
     func reload()
     /// Updates the image and detail of visible entries without disturbing a rename in progress.
@@ -65,6 +72,17 @@ protocol ItemBrowser: NSView {
     func nameField(at index: Int) -> NSTextField?
     /// The entry's image frame in screen coordinates, for the Quick Look zoom.
     func imageFrameOnScreen(at index: Int) -> NSRect?
+}
+
+extension NSScrollView {
+    /// Has `selector` called on `observer` whenever other content may come into view: scrolling, or resizing.
+    func observeVisibleRect(_ observer: Any, calling selector: Selector) {
+        contentView.postsBoundsChangedNotifications = true
+        contentView.postsFrameChangedNotifications = true
+        for name in [NSView.boundsDidChangeNotification, NSView.frameDidChangeNotification] {
+            NotificationCenter.default.addObserver(observer, selector: selector, name: name, object: contentView)
+        }
+    }
 }
 
 extension NSLineBreakMode {

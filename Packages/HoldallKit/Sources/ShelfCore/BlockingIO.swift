@@ -16,7 +16,7 @@ public final class BlockingIO: Sendable {
     public struct TimedOut: Error {}
 
     // Each limit trades threads against waiting: stuck calls pin up to `limit` threads until they return, and
-    // once that many are stuck every later call waits, even a healthy one. The three total 32, about half of the
+    // once that many are stuck every later call waits, even a healthy one. The three total 34, about half of the
     // pool; a new lane, or other code that blocks Dispatch threads, eats into what remains.
 
     /// Folder listings. Twelve listings stuck on unresponsive volumes block the next one, even of a local folder.
@@ -25,10 +25,11 @@ public final class BlockingIO: Sendable {
     /// counts against each preview's time budget).
     public static let nameResolution = BlockingIO(name: "name-resolution", limit: 12)
     /// Sizes, dimensions and other facts the item list shows. Apart from listings, because sizing a large folder
-    /// takes a while even when nothing is stuck: eight such scans delay the rest of the facts, never a listing.
-    /// One line serves every list, first come first served. A list cancels the reads of entries it stops showing,
-    /// but a list on screen with thousands of entries still holds up the facts of every other list behind it.
-    public static let itemFacts = BlockingIO(name: "item-facts", limit: 8, qos: .utility)
+    /// takes a while even when nothing is stuck: ten such scans delay the rest of the facts, never a listing.
+    /// Calls are served first come first served, so the item list hands out a few reads at a time (``LoadOrder``),
+    /// never more than this runs at once. A read the list stopped waiting for runs on until it notices, or until the
+    /// system call it is stuck in returns.
+    public static let itemFacts = BlockingIO(name: "item-facts", limit: 10, qos: .utility)
 
     /// Calls running and calls waiting, first come first served. A list can queue thousands of calls and cancel them
     /// all at once from the main thread, so joining, leaving and taking the next turn each cost O(1) on average.
@@ -85,7 +86,8 @@ public final class BlockingIO: Sendable {
         }
     }
 
-    private let limit: Int
+    /// Calls run at once at most.
+    public let limit: Int
     private let threads: DispatchQueue
     private let line = OSAllocatedUnfairLock(initialState: Line())
 

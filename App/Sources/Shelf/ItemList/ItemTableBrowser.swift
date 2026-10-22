@@ -34,6 +34,11 @@ final class ItemTableBrowser: NSScrollView, ItemBrowser {
         tableView.setDraggingSourceOperationMask(ItemDragOperations.mask(for: .withinApplication), forLocal: true)
         tableView.browser = self
         documentView = tableView
+        observeVisibleRect(self, calling: #selector(visibleRectDidChange))
+    }
+
+    @objc private func visibleRectDidChange(_ notification: Notification) {
+        host?.browserVisibleEntriesDidChange()
     }
 
     @available(*, unavailable)
@@ -59,6 +64,13 @@ final class ItemTableBrowser: NSScrollView, ItemBrowser {
             }
             configure(cell, row: row, updatingName: false)
         }
+    }
+
+    /// Rows have a fixed height, so the table knows its rows as soon as it reloads.
+    var knowsVisibleEntries: Bool { true }
+
+    var visibleIndexes: IndexSet {
+        IndexSet(integersIn: Range(tableView.rows(in: tableView.visibleRect)) ?? 0..<0)
     }
 
     func scrollToEntry(at index: Int) {
