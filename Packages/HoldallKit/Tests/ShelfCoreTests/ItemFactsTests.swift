@@ -14,7 +14,7 @@ struct ItemFactsTests {
     @Test func filesReportTheirSize() throws {
         let directory = try TemporaryDirectory()
         let file = try directory.makeFile(named: "notes.txt", contents: "hello")
-        let facts = try ItemFacts.read(file)
+        let facts = try ItemFacts.read(file, cancellation: .never)
         #expect(facts == ItemFacts(byteCount: 5))
     }
 
@@ -26,7 +26,7 @@ struct ItemFactsTests {
         try Data("de".utf8).write(to: folder.appendingPathComponent("b.txt"))
         try Data("hidden".utf8).write(to: folder.appendingPathComponent(".DS_Store"))
 
-        let facts = try ItemFacts.read(folder)
+        let facts = try ItemFacts.read(folder, cancellation: .never)
         // Hidden files count toward the size, as in Finder, but not as visible items.
         #expect(facts.childCount == 2)
         #expect(facts.byteCount == 11)
@@ -36,7 +36,7 @@ struct ItemFactsTests {
         let directory = try TemporaryDirectory()
         let image = directory.url.appendingPathComponent("photo.png")
         try ImageFixture.data(type: .png, sizes: [(1024, 768)]).write(to: image)
-        #expect(try ItemFacts.read(image).pixelSize == PixelSize(width: 1024, height: 768))
+        #expect(try ItemFacts.read(image, cancellation: .never).pixelSize == PixelSize(width: 1024, height: 768))
     }
 
     @Test func linkFilesReportTheirAddress() throws {
@@ -44,10 +44,31 @@ struct ItemFactsTests {
         let storage = ItemStorage(rootDirectory: directory.url)
         let page = try #require(URL(string: "https://en.wikipedia.org/wiki/Disney%2B_Hotstar"))
         let file = try storage.writeWebLink(page, title: "Disney+ Hotstar - Wikipedia")
-        #expect(try ItemFacts.read(file).linkURL == page)
+        #expect(try ItemFacts.read(file, cancellation: .never).linkURL == page)
 
         let broken = try directory.makeFile(named: "Broken.webloc", contents: "not a plist")
-        #expect(try ItemFacts.read(broken).linkURL == nil)
+        #expect(try ItemFacts.read(broken, cancellation: .never).linkURL == nil)
+    }
+
+    @Test func aCancelledReadOfAFolderStops() throws {
+        let directory = try TemporaryDirectory()
+        _ = try directory.makeFile(named: "a.txt", contents: "abc")
+        #expect(throws: CancellationError.self) {
+            try ItemFacts.read(directory.url, cancellation: Cancellation { true })
+        }
+    }
+
+    @Test func aCancelledReadStopsBeforeLookingCloser() throws {
+        // Sizing these never checks for cancellation (nothing to scan); listing the folder or opening the image
+        // must not happen anyway.
+        let directory = try TemporaryDirectory()
+        let empty = directory.url.appendingPathComponent("Empty", isDirectory: true)
+        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: false)
+        let image = directory.url.appendingPathComponent("photo.png")
+        try ImageFixture.data(type: .png, sizes: [(16, 16)]).write(to: image)
+        for url in [empty, image] {
+            #expect(throws: CancellationError.self) { try ItemFacts.read(url, cancellation: Cancellation { true }) }
+        }
     }
 
     // MARK: Describing

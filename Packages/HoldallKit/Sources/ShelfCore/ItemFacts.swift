@@ -20,11 +20,14 @@ public struct ItemFacts: Equatable, Sendable {
         self.linkURL = linkURL
     }
 
-    /// Reads everything known about `url`. Folder sizes take a while: call it off the main thread.
-    /// It stops with `CancellationError` when the calling task is cancelled.
-    public static func read(_ url: URL) throws -> ItemFacts {
+    /// Reads everything known about `url`. Folder sizes take a while, and a volume that stops responding can
+    /// block it indefinitely: call it on ``BlockingIO/itemFacts``. It stops with `CancellationError` once
+    /// `cancellation` says so.
+    public static func read(_ url: URL, cancellation: Cancellation) throws -> ItemFacts {
         let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey, .contentTypeKey])
-        var facts = ItemFacts(byteCount: try FolderContents.totalSize(of: url))
+        var facts = ItemFacts(byteCount: try FolderContents.totalSize(of: url, cancellation: cancellation))
+        // A listing or an image read can't be interrupted once started, so don't start one nobody waits for.
+        try cancellation.checkCancellation()
         if values.isDirectory == true, values.isPackage != true {
             facts.childCount = try? FolderContents.children(of: url).count
         } else if let type = values.contentType {

@@ -15,12 +15,13 @@ struct BlockingIOTests {
 
     /// Polls until `condition` holds, failing the test instead of hanging it if it never does.
     private func waitUntil(
-        _ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation
+        checkingEvery interval: Duration = .milliseconds(10), _ condition: () -> Bool,
+        sourceLocation: SourceLocation = #_sourceLocation
     ) async throws {
         let deadline = ContinuousClock.now + .seconds(10)
         while !condition() {
             try #require(ContinuousClock.now < deadline, "Gave up waiting", sourceLocation: sourceLocation)
-            try await Task.sleep(for: .milliseconds(10))
+            try await Task.sleep(for: interval)
         }
     }
 
@@ -29,6 +30,15 @@ struct BlockingIOTests {
         let blocker = Task { try await io.run { _ = gate.wait(timeout: .now() + Self.stall) } }
         try await waitUntil { io.load.running == 1 }
         return blocker
+    }
+
+    /// Runs until `cancellation` says the caller stopped waiting, and reports whether it did before giving up.
+    private static func spin(until cancellation: Cancellation) -> Bool {
+        let giveUp = ContinuousClock.now + .seconds(30)
+        while !cancellation.isCancelled, ContinuousClock.now < giveUp {
+            Thread.sleep(forTimeInterval: 0.001)
+        }
+        return cancellation.isCancelled
     }
 
     @Test func returnsTheResult() async throws {
@@ -111,6 +121,37 @@ struct BlockingIOTests {
         #expect(!ran.withLock { $0 })
     }
 
+    /// Enough calls that the line tidies itself up along the way: as many leave (one in `keepingEvery` stays), and as
+    /// turns are taken.
+    @Test(arguments: [(calls: 260, keepingEvery: 4), (calls: 100, keepingEvery: 1)])
+    func callsKeepTheirOrderWhenOthersLeaveTheLine(calls: Int, keepingEvery: Int) async throws {
+        let io = BlockingIO(name: "test", limit: 1)
+        let gate = DispatchSemaphore(value: 0)
+        let blocker = try await occupy(io, until: gate)
+        let order = OSAllocatedUnfairLock(initialState: [Int]())
+        let numbers = 0..<calls
+        let staying = numbers.filter { $0.isMultiple(of: keepingEvery) }
+        var queued: [Task<Void, any Error>] = []
+        for number in numbers {
+            queued.append(Task { try await io.run { order.withLock { $0.append(number) } } })
+            // One at a time, so they join in this order; checked often, as there are many.
+            try await waitUntil(checkingEvery: .milliseconds(1)) { io.load.waiting == number + 1 }
+        }
+        for number in numbers where !staying.contains(number) {
+            queued[number].cancel()
+        }
+        try await waitUntil { io.load.waiting == staying.count }
+        // Ids that left aren't all kept until their turn would have come.
+        #expect(io.lineLength <= 2 * staying.count + 64)
+
+        // Polled rather than awaited, and cancelled at the end: a call the line lost would hang an `await`.
+        defer { queued.forEach { $0.cancel() } }
+        gate.signal()
+        try await blocker.value
+        try await waitUntil { io.load == (running: 0, waiting: 0) }
+        #expect(order.withLock { $0 } == staying)
+    }
+
     @Test func aCallerAlreadyCancelledNeverStartsTheCall() async throws {
         let io = BlockingIO(name: "test", limit: 1)
         let ran = OSAllocatedUnfairLock(initialState: false)
@@ -165,6 +206,47 @@ struct BlockingIOTests {
         try await blocker.value
         try await io.run {}
         #expect(!ran.withLock { $0 })
+    }
+
+    @Test func aCallWaitedForIsNotCancelled() async throws {
+        #expect(try await BlockingIO(name: "test", limit: 1).run { $0.isCancelled } == false)
+    }
+
+    /// Spins until its caller stops waiting, recording that it started and whether it saw the caller stop.
+    private static func spinning(
+        _ state: OSAllocatedUnfairLock<(started: Bool, stopped: Bool)>
+    ) -> @Sendable (Cancellation) -> Void {
+        { cancellation in
+            state.withLock { $0.started = true }
+            let stopped = spin(until: cancellation)
+            state.withLock { $0.stopped = stopped }
+        }
+    }
+
+    // Both wait for the call to start, not for `load.running`: a slot is taken before the call starts on its thread,
+    // and a call whose caller stops waiting in between is skipped, never started.
+
+    @Test func aRunningCallLearnsItsCallerWasCancelled() async throws {
+        let io = BlockingIO(name: "test", limit: 1)
+        let state = OSAllocatedUnfairLock(initialState: (started: false, stopped: false))
+        let call = Task { try await io.run(Self.spinning(state)) }
+        try await waitUntil(checkingEvery: .milliseconds(1)) { state.withLock { $0.started } }
+        call.cancel()
+        await #expect(throws: CancellationError.self) { try await call.value }
+        // The call stopped early, so its slot is free long before it would have given up.
+        try await waitUntil { io.load.running == 0 }
+        #expect(state.withLock { $0.stopped })
+    }
+
+    @Test func aRunningCallLearnsItsDeadlinePassed() async throws {
+        let io = BlockingIO(name: "test", limit: 1)
+        let state = OSAllocatedUnfairLock(initialState: (started: false, stopped: false))
+        // Far enough off that the call is sure to have started when the deadline passes.
+        let call = Task { try await io.run(until: .now + .milliseconds(500), Self.spinning(state)) }
+        try await waitUntil(checkingEvery: .milliseconds(1)) { state.withLock { $0.started } }
+        await #expect(throws: BlockingIO.TimedOut.self) { try await call.value }
+        try await waitUntil { io.load.running == 0 }
+        #expect(state.withLock { $0.stopped })
     }
 
     @Test func secondsLeftCountsDownToNothing() {

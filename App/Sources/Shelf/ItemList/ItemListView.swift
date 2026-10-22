@@ -52,7 +52,14 @@ final class ItemListView: NSView {
     private var images: [URL: (image: NSImage, isPreview: Bool)] = [:]
     private var facts: [URL: ItemFacts] = [:]
     private var kinds: [URL: String] = [:]
-    private var loads: [URL: Task<Void, Never>] = [:]
+    private var loads: [Load: Task<Void, Never>] = [:]
+
+    /// One part of an entry being loaded. The parts load separately: facts can wait long for a turn.
+    private struct Load: Hashable {
+        enum Part { case image, facts }
+        let url: URL
+        let part: Part
+    }
     private var renameEditor: RenameEditor?
     private var statusMessage: String?
     /// Whether the status message reports a failure (red) or is just informative.
@@ -302,9 +309,9 @@ final class ItemListView: NSView {
         renameEditor?.cancel()
         // Work for entries that are no longer shown (a folder left behind) is stopped.
         let shown = Set(newEntries.map(\.url))
-        for (url, load) in loads where !shown.contains(url) {
-            load.cancel()
-            loads[url] = nil
+        for (load, task) in loads where !shown.contains(load.url) {
+            task.cancel()
+            loads[load] = nil
         }
         entries = newEntries
         browser.reload()
@@ -313,35 +320,46 @@ final class ItemListView: NSView {
         renderChrome()
     }
 
-    /// Requests thumbnails and facts (size, dimensions, ...) for entries not loaded yet. A finished load always
-    /// stores an image (the file icon when there is no preview), which marks the entry done even if its facts
-    /// were unreadable.
+    /// Requests thumbnails and facts (size, dimensions, ...) for entries not loaded yet, each shown as soon as it
+    /// arrives: facts can wait long for a turn. A finished load always stores something (the file icon when there is
+    /// no preview, empty facts when they were unreadable), which marks that part done.
     private func startLoading() {
         // Collapsed, nobody sees previews or sizes: a large dropped folder would be scanned for nothing.
         guard isShowing else { return }
         let scale = window?.backingScaleFactor ?? 2
-        for entry in entries where loads[entry.url] == nil && images[entry.url] == nil {
+        for entry in entries {
             let url = entry.url
-            loads[url] = Task { [weak self, thumbnails] in
-                let factsTask = Task.detached(priority: .utility) { try ItemFacts.read(url) }
-                let thumbnail = await thumbnails.thumbnail(for: url, side: Self.thumbnailSide, scale: scale)
-                let found = await withTaskCancellationHandler {
-                    try? await factsTask.value
-                } onCancel: {
-                    factsTask.cancel()
+            let imageLoad = Load(url: url, part: .image)
+            if images[url] == nil, loads[imageLoad] == nil {
+                loads[imageLoad] = Task { [weak self, thumbnails] in
+                    let thumbnail = await thumbnails.thumbnail(for: url, side: Self.thumbnailSide, scale: scale)
+                    guard let self, !Task.isCancelled else { return }
+                    loads[imageLoad] = nil
+                    images[url] =
+                        thumbnail.map { ($0, true) }
+                        ?? (ThumbnailProvider.icon(for: url, side: Self.thumbnailSide), false)
+                    refresh(url)
                 }
-                guard let self, !Task.isCancelled else { return }
-                loads[url] = nil
-                images[url] =
-                    thumbnail.map { ($0, true) } ?? (ThumbnailProvider.icon(for: url, side: Self.thumbnailSide), false)
-                if let found {
-                    facts[url] = found
-                }
-                if let index = entries.firstIndex(where: { $0.url == url }) {
-                    browser.refresh(at: [index])
-                }
-                renderFooter()
             }
+            let factsLoad = Load(url: url, part: .facts)
+            if facts[url] == nil, loads[factsLoad] == nil {
+                loads[factsLoad] = Task { [weak self] in
+                    // Read on a lane of its own: items on a volume that stops responding hold that lane's threads,
+                    // not the few Swift concurrency shares. Cancelling the load stops a folder scan early.
+                    let found = try? await BlockingIO.itemFacts.run { try ItemFacts.read(url, cancellation: $0) }
+                    guard let self, !Task.isCancelled else { return }
+                    loads[factsLoad] = nil
+                    facts[url] = found ?? ItemFacts()
+                    refresh(url)
+                    renderFooter()
+                }
+            }
+        }
+    }
+
+    private func refresh(_ url: URL) {
+        if let index = entries.firstIndex(where: { $0.url == url }) {
+            browser.refresh(at: [index])
         }
     }
 

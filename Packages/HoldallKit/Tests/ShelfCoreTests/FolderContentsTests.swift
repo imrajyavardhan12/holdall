@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import os
 
 @testable import ShelfCore
 
@@ -24,7 +25,7 @@ struct FolderContentsTests {
 
     @Test func fileSizeIsItsLength() throws {
         let file = try scratch.makeFile(named: "a.txt", contents: String(repeating: "x", count: 1234))
-        #expect(try FolderContents.totalSize(of: file) == 1234)
+        #expect(try FolderContents.totalSize(of: file, cancellation: .never) == 1234)
     }
 
     @Test func folderSizeSumsNestedFilesIncludingHiddenOnes() throws {
@@ -34,7 +35,7 @@ struct FolderContentsTests {
         _ = try scratch.makeFile(named: ".hidden", contents: String(repeating: "x", count: 10))
         try Data(count: 1000).write(to: nested.appendingPathComponent("b.bin"))
 
-        #expect(try FolderContents.totalSize(of: scratch.url) == 1110)
+        #expect(try FolderContents.totalSize(of: scratch.url, cancellation: .never) == 1110)
     }
 
     @Test func symbolicLinksAreNotFollowed() throws {
@@ -44,10 +45,28 @@ struct FolderContentsTests {
         try FileManager.default.createSymbolicLink(
             at: scratch.url.appendingPathComponent("link"), withDestinationURL: outside.url)
 
-        #expect(try FolderContents.totalSize(of: scratch.url) == 3)
+        #expect(try FolderContents.totalSize(of: scratch.url, cancellation: .never) == 3)
     }
 
     @Test func emptyFolderHasZeroSize() throws {
-        #expect(try FolderContents.totalSize(of: scratch.url) == 0)
+        #expect(try FolderContents.totalSize(of: scratch.url, cancellation: .never) == 0)
+    }
+
+    @Test func aCancelledSizeStopsPartway() throws {
+        for name in ["a.txt", "b.txt", "c.txt", "d.txt"] {
+            _ = try scratch.makeFile(named: name)
+        }
+        // Cancelled once the scan has looked at two entries.
+        let checks = OSAllocatedUnfairLock(initialState: 0)
+        let cancellation = Cancellation {
+            checks.withLock {
+                $0 += 1
+                return $0 > 2
+            }
+        }
+        #expect(throws: CancellationError.self) {
+            try FolderContents.totalSize(of: scratch.url, cancellation: cancellation)
+        }
+        #expect(checks.withLock { $0 } == 3)
     }
 }

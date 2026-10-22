@@ -15,9 +15,9 @@ public enum FolderContents {
     /// Size in bytes of a file, or of everything inside a folder (hidden files included), as Finder
     /// reports it. Symbolic links count as nothing and are not followed.
     ///
-    /// Large folders take a while: call it off the main thread. It stops with `CancellationError` when
-    /// the calling task is cancelled.
-    public static func totalSize(of url: URL) throws -> Int64 {
+    /// Large folders take a while: call it off the main thread. It stops with `CancellationError` once
+    /// `cancellation` says so.
+    public static func totalSize(of url: URL, cancellation: Cancellation) throws -> Int64 {
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey, .isRegularFileKey, .fileSizeKey]
         let values = try url.resourceValues(forKeys: keys)
         if values.isSymbolicLink == true { return 0 }
@@ -29,7 +29,7 @@ public enum FolderContents {
         else { return 0 }
         var total: Int64 = 0
         for case let child as URL in enumerator {
-            try Task.checkCancellation()
+            try cancellation.checkCancellation()
             guard let childValues = try? child.resourceValues(forKeys: keys), childValues.isRegularFile == true,
                 childValues.isSymbolicLink != true
             else { continue }

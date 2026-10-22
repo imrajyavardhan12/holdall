@@ -5,49 +5,117 @@ import os
 ///
 /// Swift concurrency keeps one thread per core and never adds more, so a few calls stuck on an unresponsive
 /// network volume or DNS server would stall every task in the app. Each `BlockingIO` runs at most `limit` calls
-/// at a time on threads of their own; the rest wait in line without holding a thread. The lanes draw on the same
-/// few dozen Dispatch threads as the rest of the app, so keep the sum of their limits well below that (see below).
+/// at a time on threads of their own; the rest wait in line without holding a thread. The lanes draw on Dispatch's
+/// limited thread pool (a few dozen threads) along with the app's other Dispatch work, so the sum of their limits must
+/// leave room for it (see below).
 ///
-/// A call can't be interrupted once it has started. A caller that is cancelled, or whose deadline passes, stops
-/// waiting at once: a call still in line is dropped from it, and one already running finishes on its own with
-/// its result discarded.
+/// A caller that is cancelled, or whose deadline passes, stops waiting at once: a call still in line is dropped from
+/// it, and one already running finishes on its own with its result discarded. A long call can stop early by checking
+/// the ``Cancellation`` it is handed; a call blocked inside the system can't be interrupted.
 public final class BlockingIO: Sendable {
     public struct TimedOut: Error {}
 
     // Each limit trades threads against waiting: stuck calls pin up to `limit` threads until they return, and
-    // once that many are stuck every later call waits, even a healthy one. The two total 24.
+    // once that many are stuck every later call waits, even a healthy one. The three total 32, about half of the
+    // pool; a new lane, or other code that blocks Dispatch threads, eats into what remains.
 
     /// Folder listings. Twelve listings stuck on unresponsive volumes block the next one, even of a local folder.
     public static let fileSystem = BlockingIO(name: "file-system", limit: 12)
     /// DNS lookups for link previews. Wide enough that a drop of many links rarely waits for a turn (a wait
     /// counts against each preview's time budget).
     public static let nameResolution = BlockingIO(name: "name-resolution", limit: 12)
+    /// Sizes, dimensions and other facts the item list shows. Apart from listings, because sizing a large folder
+    /// takes a while even when nothing is stuck: eight such scans delay the rest of the facts, never a listing.
+    /// One line serves every list, first come first served. A list cancels the reads of entries it stops showing,
+    /// but a list on screen with thousands of entries still holds up the facts of every other list behind it.
+    public static let itemFacts = BlockingIO(name: "item-facts", limit: 8, qos: .utility)
 
+    /// Calls running and calls waiting, first come first served. A list can queue thousands of calls and cancel them
+    /// all at once from the main thread, so joining, leaving and taking the next turn each cost O(1) on average.
     private struct Line {
         var running = 0
-        var waiting: [(id: UInt64, call: @Sendable () -> Void)] = []
         var lastID: UInt64 = 0
+        private var waiting: [UInt64: @Sendable () -> Void] = [:]
+        /// Ids in the order they joined, from `head` on. Ids that left are skipped when their turn comes.
+        private var order: [UInt64] = []
+        private var head = 0
+
+        var waitingCount: Int { waiting.count }
+        /// Ids still kept in `order`, including ones that left: how well the line tidies up.
+        var keptCount: Int { order.count - head }
+
+        mutating func join(id: UInt64, call: @escaping @Sendable () -> Void) {
+            waiting[id] = call
+            order.append(id)
+        }
+
+        mutating func leave(id: UInt64) {
+            guard waiting.removeValue(forKey: id) != nil else { return }
+            // Empty: give back what a burst of calls took, even while every slot is stuck and `next` never runs.
+            if waiting.isEmpty {
+                order = []
+                waiting = [:]
+                head = 0
+                return
+            }
+            // Mostly ids that left: drop them, so a long outage with every slot stuck doesn't build a backlog.
+            if order.count - head > 2 * waiting.count + 64 {
+                order = order[head...].filter { waiting[$0] != nil }
+                head = 0
+            }
+        }
+
+        mutating func next() -> (@Sendable () -> Void)? {
+            while head < order.count {
+                let id = order[head]
+                head += 1
+                if let call = waiting.removeValue(forKey: id) {
+                    if head > 64, head * 2 > order.count {
+                        order.removeFirst(head)
+                        head = 0
+                    }
+                    return call
+                }
+            }
+            // Empty: give back what a burst of calls took.
+            order = []
+            waiting = [:]
+            head = 0
+            return nil
+        }
     }
 
     private let limit: Int
     private let threads: DispatchQueue
     private let line = OSAllocatedUnfairLock(initialState: Line())
 
-    init(name: String, limit: Int) {
+    init(name: String, limit: Int, qos: DispatchQoS = .userInitiated) {
         self.limit = limit
-        threads = DispatchQueue(
-            label: "io.github.imrajyavardhan12.Holdall.\(name)", qos: .userInitiated, attributes: .concurrent)
+        threads = DispatchQueue(label: "io.github.imrajyavardhan12.Holdall.\(name)", qos: qos, attributes: .concurrent)
     }
 
     /// Calls running, and calls waiting for their turn; for tests.
     var load: (running: Int, waiting: Int) {
-        line.withLock { ($0.running, $0.waiting.count) }
+        line.withLock { ($0.running, $0.waitingCount) }
+    }
+
+    /// Entries the line keeps for calls waiting or gone; for tests.
+    var lineLength: Int {
+        line.withLock { $0.keptCount }
     }
 
     /// Runs `work` and returns its result, throwing `TimedOut` if `deadline` passes first (waiting in line counts)
     /// and `CancellationError` if the calling task is cancelled first.
     public func run<T: Sendable>(
         until deadline: ContinuousClock.Instant? = nil, _ work: @escaping @Sendable () throws -> T
+    ) async throws -> T {
+        try await run(until: deadline) { _ in try work() }
+    }
+
+    /// Runs `work` as `run(until:_:)` does, handing it a ``Cancellation`` that turns true once the caller stops
+    /// waiting, so a long call can give up its slot early.
+    public func run<T: Sendable>(
+        until deadline: ContinuousClock.Instant? = nil, _ work: @escaping @Sendable (Cancellation) throws -> T
     ) async throws -> T {
         guard let deadline else { return try await enqueue(work) }
         return try await withThrowingTaskGroup(of: T.self) { group in
@@ -62,7 +130,7 @@ public final class BlockingIO: Sendable {
         }
     }
 
-    private func enqueue<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+    private func enqueue<T: Sendable>(_ work: @escaping @Sendable (Cancellation) throws -> T) async throws -> T {
         let waiter = Handoff<T>()
         let id = line.withLock {
             $0.lastID += 1
@@ -74,7 +142,8 @@ public final class BlockingIO: Sendable {
                 submit(id: id) {
                     // Cancelled between waiting and joining the line, so `withdraw` missed it: skip the call.
                     guard waiter.isWaiting else { return }
-                    waiter.finish(with: Result(catching: work))
+                    // A deadline ends the wait by cancelling it too (`run`), so both end up in `onCancel` below.
+                    waiter.finish(with: Result { try work(Cancellation { !waiter.isWaiting }) })
                 }
             }
         } onCancel: {
@@ -86,7 +155,7 @@ public final class BlockingIO: Sendable {
     private func submit(id: UInt64, _ call: @escaping @Sendable () -> Void) {
         let startsNow = line.withLock {
             guard $0.running < limit else {
-                $0.waiting.append((id, call))
+                $0.join(id: id, call: call)
                 return false
             }
             $0.running += 1
@@ -98,18 +167,18 @@ public final class BlockingIO: Sendable {
     }
 
     private func withdraw(id: UInt64) {
-        line.withLock { $0.waiting.removeAll { $0.id == id } }
+        line.withLock { $0.leave(id: id) }
     }
 
     private func start(_ call: @escaping @Sendable () -> Void) {
         threads.async {
             call()
             let next: (@Sendable () -> Void)? = self.line.withLock {
-                guard !$0.waiting.isEmpty else {
+                guard let next = $0.next() else {
                     $0.running -= 1
                     return nil
                 }
-                return $0.waiting.removeFirst().call
+                return next
             }
             if let next {
                 self.start(next)

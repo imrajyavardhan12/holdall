@@ -47,8 +47,11 @@ files Holdall may change.
 - **Each item shows what identifies it** (`ItemFacts`): a link its site (its address in the list), an image its
   pixel size and file size, a folder how many items it holds, anything else its size. Link files are shown
   without `.webloc`, whatever Finder's extension setting, and are renamed without it.
-- **Facts are read off the main thread** (`ItemFacts.read`), are cancelled when the list stops showing the entry,
-  and folder sizes don't follow symbolic links.
+- **Facts are read off the main thread** (`ItemFacts.read`), on a bounded queue of their own (`BlockingIO`) so that
+  items on a volume that stops responding can't stall the rest of the app. They can stall facts, though: the queue is
+  shared by every list, and a read stuck in a system call keeps its place until the call returns. Each read is
+  cancelled when the list stops showing the entry (a folder scan stops at its next item), thumbnails never wait for
+  facts, and folder sizes don't follow symbolic links.
 
 ## Consequences
 
