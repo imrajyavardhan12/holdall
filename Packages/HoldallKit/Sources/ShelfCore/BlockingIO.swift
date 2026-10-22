@@ -5,8 +5,8 @@ import os
 ///
 /// Swift concurrency keeps one thread per core and never adds more, so a few calls stuck on an unresponsive
 /// network volume or DNS server would stall every task in the app. Each `BlockingIO` runs at most `limit` calls
-/// at a time on threads of their own; the rest wait in line without holding a thread, so stuck calls can't
-/// exhaust Dispatch's threads either.
+/// at a time on threads of their own; the rest wait in line without holding a thread. The lanes draw on the same
+/// few dozen Dispatch threads as the rest of the app, so keep the sum of their limits well below that (see below).
 ///
 /// A call can't be interrupted once it has started. A caller that is cancelled, or whose deadline passes, stops
 /// waiting at once: a call still in line is dropped from it, and one already running finishes on its own with
@@ -14,10 +14,14 @@ import os
 public final class BlockingIO: Sendable {
     public struct TimedOut: Error {}
 
-    /// Folder listings.
-    public static let fileSystem = BlockingIO(name: "file-system", limit: 16)
-    /// DNS lookups for link previews.
-    public static let nameResolution = BlockingIO(name: "name-resolution", limit: 4)
+    // Each limit trades threads against waiting: stuck calls pin up to `limit` threads until they return, and
+    // once that many are stuck every later call waits, even a healthy one. The two total 24.
+
+    /// Folder listings. Twelve listings stuck on unresponsive volumes block the next one, even of a local folder.
+    public static let fileSystem = BlockingIO(name: "file-system", limit: 12)
+    /// DNS lookups for link previews. Wide enough that a drop of many links rarely waits for a turn (a wait
+    /// counts against each preview's time budget).
+    public static let nameResolution = BlockingIO(name: "name-resolution", limit: 12)
 
     private struct Line {
         var running = 0
@@ -59,7 +63,7 @@ public final class BlockingIO: Sendable {
     }
 
     private func enqueue<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
-        let waiter = Waiter<T>()
+        let waiter = Handoff<T>()
         let id = line.withLock {
             $0.lastID += 1
             return $0.lastID
@@ -110,59 +114,6 @@ public final class BlockingIO: Sendable {
             if let next {
                 self.start(next)
             }
-        }
-    }
-
-    /// Hands a call's outcome to its caller exactly once, whichever comes first: the result or a cancellation.
-    private final class Waiter<T: Sendable>: Sendable {
-        private enum State {
-            case starting
-            /// Cancelled before the caller began waiting.
-            case cancelledEarly(Result<T, any Error>)
-            case waiting(CheckedContinuation<T, any Error>)
-            case delivered
-        }
-
-        private let state = OSAllocatedUnfairLock(initialState: State.starting)
-
-        var isWaiting: Bool {
-            state.withLock { if case .waiting = $0 { true } else { false } }
-        }
-
-        /// Called once per waiter. Returns `false` when the caller was cancelled before it began waiting; the
-        /// continuation has then been resumed already.
-        func wait(with continuation: CheckedContinuation<T, any Error>) -> Bool {
-            let early: Result<T, any Error>? = state.withLock {
-                switch $0 {
-                case .starting:
-                    $0 = .waiting(continuation)
-                    return nil
-                case .cancelledEarly(let outcome):
-                    $0 = .delivered
-                    return outcome
-                case .waiting, .delivered:
-                    preconditionFailure("A waiter waits once")
-                }
-            }
-            guard let early else { return true }
-            continuation.resume(with: early)
-            return false
-        }
-
-        func finish(with outcome: Result<T, any Error>) {
-            let continuation: CheckedContinuation<T, any Error>? = state.withLock {
-                switch $0 {
-                case .starting:
-                    $0 = .cancelledEarly(outcome)
-                    return nil
-                case .waiting(let continuation):
-                    $0 = .delivered
-                    return continuation
-                case .cancelledEarly, .delivered:
-                    return nil
-                }
-            }
-            continuation?.resume(with: outcome)
         }
     }
 }

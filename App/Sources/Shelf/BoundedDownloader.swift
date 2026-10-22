@@ -50,7 +50,8 @@ enum BoundedDownloader {
         let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: queue)
         defer { session.finishTasksAndInvalidate() }
 
-        // Made before cancellation can arrive: a task cancelled before it starts simply ends as cancelled.
+        // Made before cancellation can arrive. A task cancelled before `start` may report completing before
+        // `start` runs; the delegate keeps that outcome for `start`.
         let task = session.dataTask(with: url)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
@@ -58,6 +59,7 @@ enum BoundedDownloader {
             }
         } onCancel: {
             task.cancel()
+            delegate.endRedirectChecks()
         }
     }
 
@@ -84,13 +86,19 @@ enum BoundedDownloader {
             var failure: Error?
             /// Set once task metrics confirm that every direct connection reached a public address.
             var peersVerified = false
-            var continuation: CheckedContinuation<(Data, URLResponse), Error>?
+            /// The lookup deciding whether to follow a redirect, if one is under way.
+            var redirectCheck: Task<Void, Never>?
+            /// Set once the fetch is over: a redirect lookup starting after that is cancelled at once.
+            var redirectChecksEnded = false
         }
 
         private let limit: Int
         /// The fetch's budget, which redirect lookups share.
         private let deadline: ContinuousClock.Instant
         private let state = OSAllocatedUnfairLock(initialState: State())
+        /// Hands the outcome to `start`'s continuation, whether the task completes after `start` or before it
+        /// (cancelled before it was ever resumed).
+        private let outcome = Handoff<(Data, URLResponse)>()
 
         init(limit: Int, deadline: ContinuousClock.Instant) {
             self.limit = limit
@@ -98,8 +106,18 @@ enum BoundedDownloader {
         }
 
         func start(_ task: URLSessionDataTask, continuation: CheckedContinuation<(Data, URLResponse), Error>) {
-            state.withLock { $0.continuation = continuation }
-            task.resume()
+            if outcome.wait(with: continuation) {
+                task.resume()
+            }
+        }
+
+        /// Ends any redirect lookup, now or as it starts, so it gives up its turn once the fetch is over.
+        func endRedirectChecks() {
+            let check = state.withLock {
+                $0.redirectChecksEnded = true
+                return $0.redirectCheck
+            }
+            check?.cancel()
         }
 
         func urlSession(
@@ -137,13 +155,18 @@ enum BoundedDownloader {
             // Not resolved on this serial queue: a stalled lookup would hold back the session's timeout and
             // cancellation, which are delivered here too.
             let deadline = deadline
-            Task {
+            let check = Task {
                 var failure: (any Error)? = Failure.blockedDestination
                 if let target = request.url {
                     do {
                         if try await isSafeDestination(target, before: deadline) {
                             failure = nil
                         }
+                    } catch is CancellationError {
+                        // The fetch is over and has its own outcome; cancelling again is harmless.
+                        completionHandler(nil)
+                        task.cancel()
+                        return
                     } catch {
                         failure = error
                     }
@@ -155,6 +178,13 @@ enum BoundedDownloader {
                 state.withLock { $0.failure = failure }
                 completionHandler(nil)
                 task.cancel()
+            }
+            let ended = state.withLock {
+                $0.redirectCheck = check
+                return $0.redirectChecksEnded
+            }
+            if ended {
+                check.cancel()
             }
         }
 
@@ -175,22 +205,17 @@ enum BoundedDownloader {
         }
 
         func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-            let (continuation, result) = state.withLock {
-                state -> (CheckedContinuation<(Data, URLResponse), Error>?, Result<(Data, URLResponse), Error>) in
-                let continuation = state.continuation
-                state.continuation = nil
+            let result = state.withLock { state -> Result<(Data, URLResponse), Error> in
                 if let failure = state.failure ?? error {
-                    return (continuation, .failure(failure))
+                    return .failure(failure)
                 }
-                guard state.peersVerified else {
-                    return (continuation, .failure(Failure.blockedDestination))
-                }
-                guard let response = state.response else {
-                    return (continuation, .failure(URLError(.badServerResponse)))
-                }
-                return (continuation, .success((state.data, response)))
+                guard state.peersVerified else { return .failure(Failure.blockedDestination) }
+                guard let response = state.response else { return .failure(URLError(.badServerResponse)) }
+                return .success((state.data, response))
             }
-            continuation?.resume(with: result)
+            // A lookup can outlive the task when the session's idle timeout ends it before the shared deadline.
+            endRedirectChecks()
+            outcome.finish(with: result)
         }
 
         private func fail(
