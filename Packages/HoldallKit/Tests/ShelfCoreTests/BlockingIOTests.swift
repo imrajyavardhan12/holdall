@@ -13,18 +13,6 @@ struct BlockingIOTests {
     /// Long enough that a loaded machine never reaches it in a passing run.
     static let stall: DispatchTimeInterval = .seconds(30)
 
-    /// Polls until `condition` holds, failing the test instead of hanging it if it never does.
-    private func waitUntil(
-        checkingEvery interval: Duration = .milliseconds(10), _ condition: () -> Bool,
-        sourceLocation: SourceLocation = #_sourceLocation
-    ) async throws {
-        let deadline = ContinuousClock.now + .seconds(10)
-        while !condition() {
-            try #require(ContinuousClock.now < deadline, "Gave up waiting", sourceLocation: sourceLocation)
-            try await Task.sleep(for: interval)
-        }
-    }
-
     /// Occupies `io`'s only slot until `gate` is signalled.
     private func occupy(_ io: BlockingIO, until gate: DispatchSemaphore) async throws -> Task<Void, any Error> {
         let blocker = Task { try await io.run { _ = gate.wait(timeout: .now() + Self.stall) } }

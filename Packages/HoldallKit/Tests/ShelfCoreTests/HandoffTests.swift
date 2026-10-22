@@ -52,23 +52,38 @@ struct HandoffTests {
         #expect(value == 1)
     }
 
-    @Test func anOutcomeRacingTheWaitIsNeverLost() async throws {
+    // Each round has its own deadline; the limit keeps a slow machine from stretching the rounds into hours.
+    @Test(.timeLimit(.minutes(1))) func anOutcomeRacingTheWaitIsNeverLost() async throws {
+        // A serial queue of its own runs on a thread Dispatch adds even while every thread of Swift concurrency is
+        // busy, as when other tests run beside this one. The global queues wait for one of those threads: don't
+        // target them.
+        let finishing = DispatchQueue(label: "HandoffTests.finishing")
         for round in 0..<2000 {
             let handoff = Handoff<Int>()
+            // A round that fails leaves its waiting task stuck: this lets it go. After the outcome it does nothing.
+            defer { handoff.finish(with: .failure(CancellationError())) }
             let received = OSAllocatedUnfairLock<Int?>(initialState: nil)
-            let finish = { DispatchQueue.global().async { handoff.finish(with: .success(round)) } }
-            // Alternates which side sets off first, so both orders meet the race.
+            let finished = OSAllocatedUnfairLock(initialState: false)
+            let finish = {
+                finishing.async {
+                    handoff.finish(with: .success(round))
+                    finished.withLock { $0 = true }
+                }
+            }
+            // Alternates which side sets off first, so either can win the race.
             if round.isMultiple(of: 2) { finish() }
-            // Waits in a task of its own: a lost outcome leaves only that task stuck, and the test fails below.
+            // Waits in a task of its own, so that a lost outcome fails the test below instead of hanging it.
             Task {
                 let value = try await withCheckedThrowingContinuation { _ = handoff.wait(with: $0) }
                 received.withLock { $0 = value }
             }
             if !round.isMultiple(of: 2) { finish() }
-            let deadline = ContinuousClock.now + .seconds(5)
-            while received.withLock({ $0 }) == nil {
-                try #require(ContinuousClock.now < deadline, "Outcome lost in round \(round)")
-                await Task.yield()
+            // Finished and still waiting means the outcome was lost; anything else, that one side never got to run.
+            try await waitUntil(
+                checkingEvery: .milliseconds(1),
+                "No outcome in round \(round): finished \(finished.withLock { $0 }), waiting \(handoff.isWaiting)"
+            ) {
+                received.withLock { $0 } != nil
             }
             #expect(received.withLock { $0 } == round)
         }
