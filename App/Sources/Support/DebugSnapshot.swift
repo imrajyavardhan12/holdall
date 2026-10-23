@@ -165,11 +165,25 @@
             keyWindow.sendEvent(event)
         }
 
-        /// Renames the text item (and tries to rename a user file), then removes one image, logging each
-        /// outcome. Exercises the same controller methods the item list calls.
+        /// Logs the quarantine of the files Holdall made (text and link files), renames the text item (and tries
+        /// to rename a user file), then removes one image, logging each outcome. Exercises the same controller
+        /// methods the item list calls.
         @MainActor
         private static func exerciseItemActions(on shelf: ShelfController) {
             let list = shelf.debugItemList
+            // The sandbox quarantines every file Holdall writes; opening them shows no prompt (ADR 0007).
+            let quarantine = shelf.items.filter { $0.origin == .materialized }.map { item in
+                let agent: String
+                do {
+                    let properties = try item.url.resourceValues(forKeys: [.quarantinePropertiesKey])
+                        .quarantineProperties
+                    agent = properties.map { $0["LSQuarantineAgentName"] as? String ?? "unnamed" } ?? "none"
+                } catch {
+                    agent = "unreadable"
+                }
+                return "\(item.url.pathExtension)=\(agent)"
+            }
+            Log.app.notice("Quarantine of files Holdall made: \(quarantine.joined(separator: " "), privacy: .public)")
             if let text = shelf.items.first(where: { $0.origin == .materialized }) {
                 do {
                     try shelf.itemListView(list, renameItemWithID: text.id, to: "Groceries")

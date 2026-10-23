@@ -29,6 +29,7 @@ in what they accept, and almost every app accepts a file.
 
 ## Consequences
 
+- Files Holdall creates carry the quarantine the sandbox gives them (ADR 0007).
 - Drag-out is uniform: every item is an `NSURL` pasteboard writer.
 - Materialized files are cleaned up (`ItemStorage.removeUnreferencedItems`, run by `ShelfCoordinator` 10 s after
   launch and 2 s after a shelf closes): an item directory is deleted once no open shelf and no archived shelf

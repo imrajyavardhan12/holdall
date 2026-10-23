@@ -20,8 +20,9 @@ Each milestone ships something usable on its own.
 - [x] Count badge, hover-only close button, fade in/out, dimmed pile while dragging out; Reduce Motion respected
 - [ ] Manual QA pass on real drags (Finder ✅, Safari ✅, Brave ✅, Photos, Mail)
 - [ ] Verify quarantine attributes on materialized files never trigger Gatekeeper prompts when opened
-  (debug build, 2026-10-16: saved files carry no `com.apple.quarantine` flag; recheck with a downloaded release
-  build, and with a link file AirDropped to another Mac)
+  (debug build on macOS 27, 2026-10-22: the sandbox quarantines every file Holdall writes, and a quarantined
+  `.webloc` and `.txt` open without a prompt; ADR 0007 lists what is still to check, including a downloaded
+  release build and a link file AirDropped to another Mac)
 - [ ] App icon
 
 ## v0.2 — Shelf ergonomics
