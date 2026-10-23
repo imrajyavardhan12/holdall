@@ -23,7 +23,7 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
 - Bug fix: first add the failing Swift Testing case in `HoldallKit`.
 - UI: launch a Debug build with `-HoldallDebugSnapshot YES`. It renders a sample shelf (resting, drop highlight,
   item grid, item list, folder) to PNGs in `~/Library/Containers/io.github.imrajyavardhan12.Holdall.debug/Data/tmp/Snapshots/`
-  and logs rename, remove and Quick Look checks. Look at the PNGs.
+  and logs rename, remove, Quick Look and scrolling checks. Look at the PNGs.
 - A drop end to end: `open HoldallDebug.app --args -HoldallDebugDrop "<url or text>"`; `@drag` replays the last real
   drag, such as a browser's image drag.
 - Drag, shake and docking behaviour: launch with `-HoldallDebugDragTest "x,y"` (two shelves with throwaway files;

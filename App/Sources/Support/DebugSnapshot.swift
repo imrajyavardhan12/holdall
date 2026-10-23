@@ -4,8 +4,8 @@
 
     /// QA hook, Debug builds only: opens a shelf filled with sample images, a folder and a text item, and
     /// renders it to PNG files in the app's temporary directory (resting, drop-highlight, item grid and
-    /// item list), so UI changes can be reviewed without screen recording. It then renames and removes an
-    /// item through the shelf's own code paths and logs the outcome.
+    /// item list), so UI changes can be reviewed without screen recording. It checks that both views can reach an
+    /// entry out of view, then renames and removes an item through the shelf's own code paths and logs the outcome.
     ///
     ///     open HoldallDebug.app --args -HoldallDebugSnapshot YES
     ///
@@ -81,6 +81,20 @@
                 try? await Task.sleep(for: .seconds(1))
                 shelf.debugRender(to: directory.appendingPathComponent("shelf-folder.png"), highlighted: false)
                 Log.app.notice("Folder: \(list.debugSummary, privacy: .public)")
+
+                // A folder longer than the list, in both modes: reaching an entry out of view.
+                list.debugOpenFirstFolder()
+                for _ in 0..<50 where list.entries.count != manyFiles {
+                    try? await Task.sleep(for: .seconds(0.1))
+                }
+                if list.entries.count != manyFiles {
+                    Log.app.error("Scrolling: \(manyFiles, privacy: .public) files not listed in 5 s")
+                }
+                for mode in [ItemListMode.grid, .list] {
+                    list.mode = mode
+                    try? await Task.sleep(for: .seconds(0.5))
+                    Log.app.notice("Scrolling: \(list.debugCheckScrolling(), privacy: .public)")
+                }
                 list.reset()
 
                 exerciseItemActions(on: shelf)
@@ -183,6 +197,9 @@
             }
         }
 
+        /// Files in the sample folder's subfolder: more than the list shows at once, in either mode.
+        private static let manyFiles = 40
+
         private static func sampleFolder(directory: URL) -> URL? {
             let folder = directory.appendingPathComponent("Sample Folder", isDirectory: true)
             try? FileManager.default.removeItem(at: folder)
@@ -190,6 +207,11 @@
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 try Data(count: 150_000).write(to: folder.appendingPathComponent("Notes.bin"))
                 try Data("Hello".utf8).write(to: folder.appendingPathComponent("Readme.txt"))
+                let many = folder.appendingPathComponent("Many Files", isDirectory: true)
+                try FileManager.default.createDirectory(at: many, withIntermediateDirectories: true)
+                for number in 1...manyFiles {
+                    try Data("\(number)".utf8).write(to: many.appendingPathComponent("File \(number).txt"))
+                }
                 return folder
             } catch {
                 return nil

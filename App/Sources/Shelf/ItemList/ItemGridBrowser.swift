@@ -83,12 +83,14 @@ final class ItemGridBrowser: NSScrollView, ItemBrowser {
 
     func scrollToEntry(at index: Int) {
         guard index < collectionView.numberOfItems(inSection: 0) else { return }
-        collectionView.scrollToItems(at: [IndexPath(item: index, section: 0)], scrollPosition: .nearestVerticalEdge)
+        // The grid scrolls up and down: to the nearer of the top and bottom edges, which AppKit calls horizontal.
+        collectionView.scrollToItems(at: [IndexPath(item: index, section: 0)], scrollPosition: .nearestHorizontalEdge)
     }
 
     func nameField(at index: Int) -> NSTextField? {
+        guard index < collectionView.numberOfItems(inSection: 0) else { return nil }
         let indexPath = IndexPath(item: index, section: 0)
-        collectionView.scrollToItems(at: [indexPath], scrollPosition: .nearestVerticalEdge)
+        scrollToEntry(at: index)
         collectionView.layoutSubtreeIfNeeded()
         return (collectionView.item(at: indexPath) as? GridTile)?.nameField
     }

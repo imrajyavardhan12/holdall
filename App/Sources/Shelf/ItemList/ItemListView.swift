@@ -203,6 +203,35 @@ final class ItemListView: NSView {
             guard let index = entries.firstIndex(where: \.isFolder) else { return }
             browserDidDoubleClick(at: index)
         }
+
+        /// Whether the entry's image is entirely on screen, not cut off by the edge of the list.
+        private func debugIsFullyVisible(_ index: Int) -> Bool {
+            guard let image = browser.imageFrameOnScreen(at: index), let window = browser.window else { return false }
+            return window.convertToScreen(browser.convert(browser.bounds, to: nil)).contains(image)
+        }
+
+        private func debugScroll(to index: Int) {
+            browser.scrollToEntry(at: index)
+            browser.layoutSubtreeIfNeeded()
+        }
+
+        /// Scrolls to the last entry and reports whether it came fully on screen from off it; then, from the top,
+        /// whether its name field can be reached for a rename, and whether revealing an entry fully on screen, away
+        /// from the edges, leaves the list where it is.
+        func debugCheckScrolling() -> String {
+            guard let last = entries.indices.last else { return "no entries" }
+            debugScroll(to: 0)
+            let top = browser.visibleIndexes
+            let whole = top.filter(debugIsFullyVisible)
+            debugScroll(to: whole.isEmpty ? 0 : whole[whole.count / 2])
+            let steady = browser.visibleIndexes == top
+            debugScroll(to: last)
+            let revealed = !top.contains(last) && debugIsFullyVisible(last)
+            debugScroll(to: 0)
+            let nameField = browser.nameField(at: last) != nil
+            debugScroll(to: 0)
+            return "mode=\(mode) entries=\(entries.count) revealed=\(revealed) nameField=\(nameField) steady=\(steady)"
+        }
     #endif
 
     // MARK: Layout
