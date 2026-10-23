@@ -35,14 +35,15 @@ fi
 make -C "$src" lint test release
 product="$src/.build/Release/Build/Products/Release/Holdall.app"
 codesign --verify --strict "$product"
-# Only the installed copy should carry the release bundle ID, or LaunchServices may open another one instead.
-"$lsregister" -u "$product"
+# Only the installed copy should carry the release bundle ID, or LaunchServices may open another one instead. The
+# product is registered only when Xcode chose to, so not finding it is fine.
+"$lsregister" -u "$product" 2>/dev/null || true
 
-staged="$app.new"
-mkdir -p "$(dirname "$app")"
+# Staged outside ~/Applications, which LaunchServices watches and would register the copy in.
+staged="$repo/.build/install/Holdall.app"
 rm -rf "$staged"
 ditto "$product" "$staged"
-"$lsregister" -u "$staged"
+mkdir -p "$(dirname "$app")"
 
 "$repo/Scripts/quit-app.sh" "$id"
 # Swaps the new app in; if that fails, puts back the one this run moved aside.
