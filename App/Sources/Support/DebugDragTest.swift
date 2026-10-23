@@ -5,7 +5,7 @@
     /// QA hook, Debug builds only: sets up shelves for real drags driven from outside the app with
     /// synthetic mouse events, and logs where every item is on screen so a script can aim.
     ///
-    ///     open Holdall.app --args -HoldallDebugDragTest "x,y"
+    ///     open HoldallDebug.app --args -HoldallDebugDragTest "x,y"
     ///
     /// Shelf A (top centre at x,y) holds four text files, a picture, a folder and some dropped text, opened as a
     /// list.

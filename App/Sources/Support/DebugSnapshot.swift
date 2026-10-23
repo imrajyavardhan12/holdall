@@ -7,7 +7,7 @@
     /// item list), so UI changes can be reviewed without screen recording. It then renames and removes an
     /// item through the shelf's own code paths and logs the outcome.
     ///
-    ///     open Holdall.app --args -HoldallDebugSnapshot YES
+    ///     open HoldallDebug.app --args -HoldallDebugSnapshot YES
     ///
     /// Liquid Glass is composited by the window server and does not appear in layer renders; the
     /// snapshot paints a dark backdrop in its place.

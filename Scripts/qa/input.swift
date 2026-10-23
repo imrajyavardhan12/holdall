@@ -13,8 +13,8 @@
 //   holdall-qa-input key CODE
 //       A virtual key code: 49 Space, 53 Escape, 125 Down, 126 Up.
 //   holdall-qa-input windows [OWNER...]
-//       On-screen windows of the given apps (default Holdall and Finder), front to back, in window-server
-//       coordinates (origin top left).
+//       On-screen windows of the given apps (default the Debug build, "Holdall Debug", and Finder), front to back,
+//       in window-server coordinates (origin top left).
 import CoreGraphics
 import Foundation
 
@@ -136,7 +136,7 @@ case "key" where args.count >= 2:
     pause(0.05)
     key(code, down: false)
 case "windows":
-    let owners = args.count > 1 ? Array(args.dropFirst()) : ["Holdall", "Finder"]
+    let owners = args.count > 1 ? Array(args.dropFirst()) : ["Holdall Debug", "Finder"]
     let windows =
         CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
         as? [[String: Any]] ?? []

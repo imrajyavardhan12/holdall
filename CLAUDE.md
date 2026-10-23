@@ -6,10 +6,15 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
 
 - `make lint` / `make format`: swift-format check / fix
 - `make test`: Swift Testing suite for `Packages/HoldallKit`
-- `make build`: regenerate the Xcode project from `project.yml` and build the app; `make run` also relaunches it
+- `make build`: regenerate the Xcode project from `project.yml` and build the Debug app; `make run` also relaunches it,
+  quitting the installed copy first. `make release` builds Release
+- `make install`: test and build the last commit (Release) into `~/Applications/Holdall.app`, the copy the user runs
+  every day, and relaunch it. Uncommitted changes are left out; install after committing, when the user asks
+- Debug builds are "Holdall Debug" (`HoldallDebug`, bundle ID `io.github.imrajyavardhan12.Holdall.debug`): their own
+  sandbox container, defaults and logs, so they never see the installed copy's shelves (ADR 0008)
 - `make qa-tools`: build the scripted-input tools into `.build/qa/`
-- Logs: `/usr/bin/log show --last 10m --predicate 'subsystem == "io.github.imrajyavardhan12.Holdall"'`. Use the
-  full path: in zsh, `log` is a shell builtin.
+- Logs: `/usr/bin/log show --last 10m --predicate 'subsystem == "io.github.imrajyavardhan12.Holdall.debug"'` (drop
+  `.debug` for the installed copy). Use the full path: in zsh, `log` is a shell builtin.
 
 ## Verify before you say done
 
@@ -17,15 +22,17 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
   `App/Sources`. Quote the result line (`Test run with N tests … passed`, or the failures).
 - Bug fix: first add the failing Swift Testing case in `HoldallKit`.
 - UI: launch a Debug build with `-HoldallDebugSnapshot YES`. It renders a sample shelf (resting, drop highlight,
-  item grid, item list, folder) to PNGs in `~/Library/Containers/io.github.imrajyavardhan12.Holdall/Data/tmp/Snapshots/`
+  item grid, item list, folder) to PNGs in `~/Library/Containers/io.github.imrajyavardhan12.Holdall.debug/Data/tmp/Snapshots/`
   and logs rename, remove and Quick Look checks. Look at the PNGs.
-- A drop end to end: `open Holdall.app --args -HoldallDebugDrop "<url or text>"`; `@drag` replays the last real
+- A drop end to end: `open HoldallDebug.app --args -HoldallDebugDrop "<url or text>"`; `@drag` replays the last real
   drag, such as a browser's image drag.
 - Drag, shake and docking behaviour: launch with `-HoldallDebugDragTest "x,y"` (two shelves with throwaway files;
   `DragTest layout:` log lines give each item's screen position), drive it with `.build/qa/holdall-qa-input` (needs
   Accessibility for the terminal) and `.build/qa/holdall-qa-dragsource`, then check the logs and the files on disk.
-- Before any debug run, quit the user's Holdall normally (`osascript -e 'quit app "Holdall"'`) so their shelves are
-  archived. Force-quit (`pkill -9 -x Holdall`) only debug instances.
+- Snapshot and drop runs leave the installed copy running. `make run`, and drag and shake tests, need it quit: it
+  would open shelves for the same shakes. For tests, quit it normally (`make quit-installed`) so its shelves are archived,
+  and relaunch it afterwards (`open ~/Applications/Holdall.app`). Force-quit only debug instances, by their own name:
+  `pkill -9 -x HoldallDebug`.
 
 ## Rules
 

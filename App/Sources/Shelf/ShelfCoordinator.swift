@@ -117,7 +117,8 @@ final class ShelfCoordinator {
             Log.shelf.notice("Storage cleanup skipped: recent shelves unavailable")
             return
         }
-        // Another copy of Holdall (a second build) shares this storage, and its open shelves are invisible here.
+        // Another copy with this bundle ID (a second build of the same configuration) shares this storage, and its open
+        // shelves are invisible here. Debug builds have an ID and so a container of their own (ADR 0008).
         let bundleID = Bundle.main.bundleIdentifier ?? ""
         guard
             !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).contains(where: { $0 != .current }

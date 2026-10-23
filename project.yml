@@ -46,6 +46,16 @@ targets:
         SWIFT_STRICT_CONCURRENCY: complete
         SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
         GCC_TREAT_WARNINGS_AS_ERRORS: YES
+        # The same in every configuration, though Debug's product name differs.
+        PRODUCT_MODULE_NAME: Holdall
+        APP_DISPLAY_NAME: Holdall
+      # Debug builds get a name, bundle ID and so a sandbox container of their own: they run beside the installed
+      # copy (`make install`) without reading or cleaning up its shelves.
+      configs:
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: io.github.imrajyavardhan12.Holdall.debug
+          PRODUCT_NAME: HoldallDebug
+          APP_DISPLAY_NAME: Holdall Debug
 
 schemes:
   Holdall:

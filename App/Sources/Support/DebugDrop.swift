@@ -4,7 +4,7 @@
     /// QA hook, Debug builds only: opens a shelf and drops a link or text into it at launch, so the
     /// ingestion pipeline can be exercised end to end without simulating a mouse drag.
     ///
-    ///     open Holdall.app --args -HoldallDebugDrop "https://example.com"
+    ///     open HoldallDebug.app --args -HoldallDebugDrop "https://example.com"
     ///
     /// `@drag` drops whatever the last real drag carried (the system drag pasteboard keeps it), so a
     /// browser's drag can be replayed exactly.
