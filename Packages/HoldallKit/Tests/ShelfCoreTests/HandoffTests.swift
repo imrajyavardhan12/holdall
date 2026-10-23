@@ -73,7 +73,7 @@ struct HandoffTests {
             // Alternates which side sets off first, so either can win the race.
             if round.isMultiple(of: 2) { finish() }
             // Waits in a task of its own, so that a lost outcome fails the test below instead of hanging it.
-            Task {
+            _ = Task {
                 let value = try await withCheckedThrowingContinuation { _ = handoff.wait(with: $0) }
                 received.withLock { $0 = value }
             }
