@@ -83,7 +83,7 @@
                 .map { "\($0.name)@\(Int($0.center.x)),\(Int($0.center.y))" }
                 .joined(separator: ";")
             return "frame=\(Int(frame.minX)),\(Int(frame.minY)),\(Int(frame.width)),\(Int(frame.height)) "
-                + "expanded=\(shelf.isExpanded) count=\(shelf.items.count) \(shelf.debugItemList.debugSummary) items=\(items)"
+                + "expanded=\(shelf.isExpanded) \(shelf.debugDockState) count=\(shelf.items.count) \(shelf.debugItemList.debugSummary) items=\(items)"
         }
 
         private static func writeSamplePicture(to url: URL) {

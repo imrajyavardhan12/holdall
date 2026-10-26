@@ -8,11 +8,21 @@ protocol ShelfViewDelegate: AnyObject {
     func shelfView(_ view: ShelfView, didEndDraggingItemsWith operation: NSDragOperation)
     func shelfViewDidRequestClose(_ view: ShelfView)
     func shelfViewDidRequestExpand(_ view: ShelfView)
+    /// The user started moving the shelf, with a press at `time` (event time).
+    func shelfViewDidBeginMoving(_ view: ShelfView, time: TimeInterval)
+    /// The pointer has traveled `translation` (screen points, y up) since the press. It keeps counting while the
+    /// edge of the screen stops the pointer, so the shelf can be pushed past it.
+    func shelfView(_ view: ShelfView, didMoveBy translation: CGVector, time: TimeInterval)
+    /// The user let go. `freely`: the Command key was down, so the shelf stays exactly where it was left.
+    func shelfView(_ view: ShelfView, didEndMovingAt time: TimeInterval, freely: Bool)
+    /// `isInUse` changed.
+    func shelfViewDidChangeInUse(_ view: ShelfView)
 }
 
 /// Content of a shelf: the item pile and caption, a drop target, and a drag source.
 ///
-/// Dragging from the pile drags the items out. Dragging anywhere else moves the window. Expanded, the
+/// Dragging from the pile drags the items out. Dragging anywhere else moves the window, through the delegate,
+/// which decides where it goes on release (docking, ADR 0009). Expanded, the
 /// shelf shows its ``ItemListView`` in place of the pile; drops still land anywhere on it.
 final class ShelfView: NSView {
     weak var delegate: ShelfViewDelegate?
@@ -56,8 +66,17 @@ final class ShelfView: NSView {
 
     private var mouseDownEvent: NSEvent?
     private var dragHasStarted = false
+    /// Whether the press being dragged is moving the window, rather than dragging items out.
+    private var isMovingWindow = false
+    /// How far the pointer has traveled since the press, added up event by event, and where the last event had it.
+    private var travel = CGVector.zero
+    private var lastPosition: CGPoint?
     private var isHovered = false {
-        didSet { if isHovered != oldValue { updateCloseButtonVisibility() } }
+        didSet {
+            guard isHovered != oldValue else { return }
+            updateCloseButtonVisibility()
+            delegate?.shelfViewDidChangeInUse(self)
+        }
     }
     private var isDropTargeted = false {
         didSet {
@@ -66,8 +85,16 @@ final class ShelfView: NSView {
             backdrop.isHighlighted = isDropTargeted
             pileView.isLifted = isDropTargeted
             renderChrome()
+            delegate?.shelfViewDidChangeInUse(self)
         }
     }
+    private var isDraggingItemsOut = false {
+        didSet { if isDraggingItemsOut != oldValue { delegate?.shelfViewDidChangeInUse(self) } }
+    }
+
+    /// Whether the user is working with the shelf: pointing at it, dragging something over it, or dragging its
+    /// items out. A docked shelf stays slid out meanwhile.
+    var isInUse: Bool { isHovered || isDropTargeted || isDraggingItemsOut }
 
     /// Pointer travel, in points, before a press becomes a drag.
     private static let dragThreshold: CGFloat = 4
@@ -176,6 +203,10 @@ final class ShelfView: NSView {
             }
             return "click -> \(hit.map { String(describing: type(of: $0)) } ?? "nil"), "
                 + "drop -> \(dropTarget.map { String(describing: type(of: $0)) } ?? "nil")"
+        }
+
+        func debugSetHovered(_ hovered: Bool) {
+            isHovered = hovered
         }
 
         func debugSetDropHighlight(_ highlighted: Bool) {
@@ -406,28 +437,72 @@ final class ShelfView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        cancelMoving(at: event.timestamp)
         mouseDownEvent = event
         dragHasStarted = false
+        travel = .zero
+        lastPosition = Self.screenPosition(of: event)
     }
 
     override func mouseDragged(with event: NSEvent) {
+        // Each axis moves as far as the pointer did, or as its own movement (the event's delta) if that is more:
+        // at an edge of the screen the pointer stops but the movement keeps counting, so a shelf can be pushed past
+        // it. Some sources (Screen Sharing, scripted input) move the pointer without a delta.
+        var moved = CGVector.zero
+        if let position = Self.screenPosition(of: event) {
+            if let lastPosition {
+                moved = CGVector(dx: position.x - lastPosition.x, dy: position.y - lastPosition.y)
+            }
+            lastPosition = position
+        }
+        travel.dx += abs(event.deltaX) > abs(moved.dx) ? event.deltaX : moved.dx
+        travel.dy += abs(event.deltaY) > abs(moved.dy) ? -event.deltaY : moved.dy
+        if isMovingWindow {
+            delegate?.shelfView(self, didMoveBy: travel, time: event.timestamp)
+            return
+        }
         guard let mouseDownEvent, !dragHasStarted else { return }
         let start = mouseDownEvent.locationInWindow
-        let current = event.locationInWindow
-        guard hypot(current.x - start.x, current.y - start.y) >= Self.dragThreshold else { return }
+        guard hypot(travel.dx, travel.dy) >= Self.dragThreshold else { return }
         dragHasStarted = true
 
         let pressPoint = convert(start, from: nil)
         if !isExpanded, !items.isEmpty, pileFrame.insetBy(dx: -8, dy: -8).contains(pressPoint) {
             beginDraggingItems(with: mouseDownEvent)
         } else {
-            window?.performDrag(with: mouseDownEvent)
+            isMovingWindow = true
+            delegate?.shelfViewDidBeginMoving(self, time: mouseDownEvent.timestamp)
+            delegate?.shelfView(self, didMoveBy: travel, time: event.timestamp)
         }
     }
 
     override func mouseUp(with event: NSEvent) {
         mouseDownEvent = nil
         dragHasStarted = false
+        endMoving(at: event.timestamp, freely: event.modifierFlags.contains(.command))
+    }
+
+    /// Where the pointer was when `event` happened, in screen coordinates (origin at the bottom left of the main
+    /// display), whatever the window has done since.
+    private static func screenPosition(of event: NSEvent) -> CGPoint? {
+        guard let location = event.cgEvent?.location else { return nil }
+        // Event locations count down from the top of the main display.
+        return CGPoint(x: location.x, y: CGDisplayBounds(CGMainDisplayID()).height - location.y)
+    }
+
+    /// Ends a move whose release never arrived (the system took over the mouse), leaving the shelf where it is
+    /// unless that leaves it lost off screen.
+    func cancelMoving(at time: TimeInterval) {
+        guard isMovingWindow else { return }
+        mouseDownEvent = nil
+        dragHasStarted = false
+        endMoving(at: time, freely: true)
+    }
+
+    private func endMoving(at time: TimeInterval, freely: Bool) {
+        guard isMovingWindow else { return }
+        isMovingWindow = false
+        delegate?.shelfView(self, didEndMovingAt: time, freely: freely)
     }
 
     @objc private func closeClicked() {
@@ -455,6 +530,7 @@ final class ShelfView: NSView {
         session.draggingFormation = .pile
         session.animatesToStartingPositionsOnCancelOrFail = true
         pileView.isDimmed = true
+        isDraggingItemsOut = true
     }
 }
 
@@ -472,6 +548,7 @@ extension ShelfView: NSDraggingSource {
         mouseDownEvent = nil
         dragHasStarted = false
         pileView.isDimmed = false
+        isDraggingItemsOut = false
         delegate?.shelfView(self, didEndDraggingItemsWith: operation)
     }
 }

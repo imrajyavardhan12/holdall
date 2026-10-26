@@ -7,6 +7,10 @@
 //   holdall-qa-input drag X1 Y1 X2 Y2 [cmd|opt]
 //       Press, drag, release. The modifier is held once the drag has started (holding it at the press
 //       would change a list's selection).
+//   holdall-qa-input fling X1 Y1 X2 Y2
+//       Press, throw quickly (0.1 s) and let go while still moving.
+//   holdall-qa-input move X Y
+//       Moves the pointer without pressing, as hovering does.
 //   holdall-qa-input click X Y [cmd]
 //   holdall-qa-input doubleclick X Y
 //   holdall-qa-input rightclick X Y
@@ -94,6 +98,23 @@ case "drag" where args.count >= 5:
     mouse(.leftMouseUp, to, flags: flags)
     pause(0.1)
     if let held { key(held.code, down: false) }
+case "fling" where args.count >= 5:
+    let from = screenPoint(args[1], args[2])
+    let to = screenPoint(args[3], args[4])
+    mouse(.mouseMoved, from)
+    pause(0.3)
+    mouse(.leftMouseDown, from)
+    pause(0.25)
+    let steps = 10
+    for step in 1...steps {
+        let t = Double(step) / Double(steps)
+        mouse(.leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t))
+        pause(0.01)
+    }
+    mouse(.leftMouseUp, to)
+    pause(0.1)
+case "move" where args.count >= 3:
+    mouse(.mouseMoved, screenPoint(args[1], args[2]))
 case "click" where args.count >= 3:
     let point = screenPoint(args[1], args[2])
     let held = args.count > 3 ? modifier(args[3]) : nil
@@ -150,6 +171,6 @@ case "windows":
     }
 default:
     fail(
-        "usage: holdall-qa-input drag|click|doubleclick|rightclick|key|windows ... (see the comment at the top of input.swift)"
+        "usage: holdall-qa-input drag|fling|move|click|doubleclick|rightclick|key|windows ... (see the comment at the top of input.swift)"
     )
 }

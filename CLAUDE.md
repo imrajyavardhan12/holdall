@@ -29,10 +29,12 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
 - Drag, shake and docking behaviour: launch with `-HoldallDebugDragTest "x,y"` (two shelves with throwaway files;
   `DragTest layout:` log lines give each item's screen position), drive it with `.build/qa/holdall-qa-input` (needs
   Accessibility for the terminal) and `.build/qa/holdall-qa-dragsource`, then check the logs and the files on disk.
-- Snapshot and drop runs leave the installed copy running. `make run`, and drag and shake tests, need it quit: it
-  would open shelves for the same shakes. For tests, quit it normally (`make quit-installed`) so its shelves are archived,
-  and relaunch it afterwards (`open ~/Applications/Holdall.app`). Force-quit only debug instances, by their own name:
-  `pkill -9 -x HoldallDebug`.
+- Docking without real input: `-HoldallDebugDock YES` moves a shelf through its move handlers and logs `Dock check`
+  lines (where it ended up, docked or not).
+- Snapshot, drop and dock-check runs leave the installed copy running. `make run`, and drag and shake tests, need it
+  quit: it would open shelves for the same shakes. For tests, quit it normally (`make quit-installed`) so its shelves
+  are archived, and relaunch it afterwards (`open ~/Applications/Holdall.app`). Force-quit only debug instances, by
+  their own name: `pkill -9 -x HoldallDebug`.
 
 ## Rules
 

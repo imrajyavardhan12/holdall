@@ -29,6 +29,18 @@ final class ShelfController {
     /// The frame the panel is animating to, while it is.
     private var animatingTo: NSRect?
     private var animationGeneration = 0
+    /// The edge the shelf is docked to, if it is (ADR 0009).
+    private(set) var dockedEdge: EdgeDock.Edge?
+    /// Whether a docked shelf is slid out, and when it should slide.
+    private var reveal = DockReveal()
+    /// The slide `reveal` last decided on, waiting for its delay.
+    private var revealTask: Task<Void, Never>?
+    /// While the user moves the shelf: where the panel was when the move began, the pointer's velocity, the
+    /// displays for the fade on each step (read again on release), and when the pointer last moved (event time).
+    private var move: (origin: NSPoint, velocity: DragVelocity, screens: [EdgeDock.Screen], lastMoved: TimeInterval)?
+    /// Whether the slide `revealTask` waits for is out (`true`) or in.
+    private var pendingSlide: Bool?
+    private var screenObserver: NSObjectProtocol?
     private var accessTokens: [SecurityScopedAccess]
     /// The address (`LinkIdentity` key) of each link item, and of links still being fetched, so a shelf
     /// holds each link once.
@@ -65,11 +77,19 @@ final class ShelfController {
         shelfView.delegate = self
         itemList.delegate = self
         add(items)
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.screensDidChange() }
+        }
     }
 
     #if DEBUG
         var debugShelfView: ShelfView? { shelfView }
         var debugItemList: ItemListView { itemList }
+        var debugDockState: String {
+            dockedEdge.map { "docked=\($0.rawValue) revealed=\(reveal.isOut)" } ?? "undocked"
+        }
     #endif
 
     var appearance: ShelfAppearance {
@@ -114,6 +134,10 @@ final class ShelfController {
             }
         }
         stopWatchingOutsideClicks()
+        cancelSlide()
+        if let screenObserver {
+            NotificationCenter.default.removeObserver(screenObserver)
+        }
         itemList.didDisappear()
         itemList.reset()
         accessTokens.removeAll()
@@ -128,8 +152,14 @@ final class ShelfController {
     func expand() {
         guard !isClosed, !isExpanded, !items.isEmpty else { return }
         itemList.mode = preferences.itemListMode
-        // Reopened while closing: start from where the panel is heading, not from a frame in between.
-        let from = animatingTo ?? panel.frame
+        // Reopened while closing: start from where the panel is heading, not from a frame in between. A docked
+        // shelf opens from where it shows slid out.
+        var from = animatingTo ?? panel.frame
+        if let dockedEdge, let screen = dockScreen(for: from) {
+            from = EdgeDock.revealedFrame(from, at: dockedEdge, on: screen)
+            reveal.didSlide(out: true)
+            cancelSlide()
+        }
         let to = PanelGeometry.resized(from, to: Self.expandedSize, within: visibleFrame)
         openedFrames = (from, to)
         setPanelFrame(to)
@@ -154,12 +184,25 @@ final class ShelfController {
             ?? PanelGeometry.resized(current, to: Self.size, within: visibleFrame)
         openedFrames = nil
         setPanelFrame(target)
+        updateReveal()
     }
 
     private var reducesMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     private var visibleFrame: NSRect {
         (panel.screen ?? NSScreen.main)?.visibleFrame ?? panel.frame
+    }
+
+    /// Stops a frame animation where it is, so the user can take hold of the shelf.
+    private func stopFrameAnimation() {
+        guard animatingTo != nil else { return }
+        animatingTo = nil
+        animationGeneration += 1
+        let panel = self.panel
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            panel.animator().setFrame(panel.frame, display: true)
+        }
     }
 
     private func setPanelFrame(_ frame: NSRect) {
@@ -263,6 +306,124 @@ final class ShelfController {
         outsideClickMonitors.removeAll()
     }
 
+    // MARK: Docking
+
+    private static var screens: [EdgeDock.Screen] {
+        NSScreen.screens.map { EdgeDock.Screen(frame: $0.frame, visibleFrame: $0.visibleFrame) }
+    }
+
+    private func dockScreen(for frame: NSRect) -> EdgeDock.Screen? {
+        dockedEdge.flatMap { EdgeDock.screen(forDocked: frame, at: $0, screens: Self.screens) }
+    }
+
+    /// Where the shelf goes once the user lets go of it.
+    private func place(_ placement: EdgeDock.Placement) {
+        let wasDocked = dockedEdge
+        switch placement {
+        case .stay:
+            dockedEdge = nil
+        case .moveOnScreen(let frame):
+            dockedEdge = nil
+            setPanelFrame(frame)
+        case .dock(let edge, let frame):
+            dockedEdge = edge
+            reveal.didDock(inUse: shelfView.isInUse)
+            setPanelFrame(frame)
+        }
+        if dockedEdge != wasDocked {
+            Log.shelf.notice(
+                "Shelf \(self.dockedEdge.map { "docked to the \($0.rawValue) edge" } ?? "undocked", privacy: .public)")
+        }
+    }
+
+    /// Slides a docked shelf out while the user works with it (or its list is open), and back in shortly after.
+    private func updateReveal() {
+        endStaleMove()
+        guard dockedEdge != nil, move == nil, !isClosed else { return }
+        let out: Bool
+        let delay: Duration
+        switch reveal.update(inUse: shelfView.isInUse || isExpanded) {
+        case .stay:
+            cancelSlide()
+            return
+        case .slideOut(let after): (out, delay) = (true, after)
+        case .tuckIn(let after): (out, delay) = (false, after)
+        }
+        // The same slide is already waiting: flickers of use (a drag passing over) don't postpone it.
+        guard pendingSlide != out else { return }
+        cancelSlide()
+        pendingSlide = out
+        revealTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self, !Task.isCancelled else { return }
+            pendingSlide = nil
+            slide(out: out)
+        }
+    }
+
+    private func cancelSlide() {
+        revealTask?.cancel()
+        revealTask = nil
+        pendingSlide = nil
+    }
+
+    private func slide(out: Bool) {
+        let current = animatingTo ?? panel.frame
+        guard let edge = dockedEdge, let screen = dockScreen(for: current) else { return }
+        reveal.didSlide(out: out)
+        setPanelFrame(
+            out
+                ? EdgeDock.revealedFrame(current, at: edge, on: screen)
+                : EdgeDock.dockedFrame(current, at: edge, on: screen))
+    }
+
+    /// Ends a move whose release never arrived (the system took over the mouse): the button is up and the pointer
+    /// hasn't moved for a while, so no release is still on its way.
+    private func endStaleMove() {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard let move, NSEvent.pressedMouseButtons & 1 == 0, now - move.lastMoved > 0.5 else { return }
+        shelfView.cancelMoving(at: now)
+    }
+
+    /// Keeps a docked shelf docked to the same edge of its display, and every shelf where it can be seen, when
+    /// displays are added, removed or rearranged, or the Dock moves (`EdgeDock.rearranged`).
+    private func screensDidChange() {
+        endStaleMove()
+        guard !isClosed else { return }
+        let screens = Self.screens
+        if move != nil {
+            // Mid-move: the fade follows the new displays; the release reads them again.
+            move?.screens = screens
+            return
+        }
+        if isExpanded {
+            // An open list that still fits stays open, though its edge may now lead to another display; its
+            // frames to collapse back to no longer hold otherwise.
+            if EdgeDock.placement(forReleased: panel.frame, velocityX: 0, screens: screens, allowsDocking: false)
+                == .stay
+            {
+                if let dockedEdge, case .moveOnScreen = EdgeDock.redocked(panel.frame, at: dockedEdge, screens: screens)
+                {
+                    place(.stay)
+                }
+                return
+            }
+            collapse()
+        }
+        let current = animatingTo ?? panel.frame
+        // A slide decided for the old displays no longer fits.
+        cancelSlide()
+        switch EdgeDock.rearranged(current, dockedTo: dockedEdge, slidOut: reveal.isOut, screens: screens) {
+        case .stay:
+            break
+        case .moveOnScreen(let frame):
+            place(.moveOnScreen(frame))
+        case .dock(_, let frame):
+            setPanelFrame(frame)
+        }
+        updateReveal()
+    }
+
     /// Removes items from the shelf. Their files stay where they are.
     private func remove(_ ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
@@ -332,6 +493,48 @@ extension ShelfController: ShelfViewDelegate {
 
     func shelfViewDidRequestExpand(_ view: ShelfView) {
         expand()
+    }
+
+    func shelfViewDidBeginMoving(_ view: ShelfView, time: TimeInterval) {
+        stopFrameAnimation()
+        cancelSlide()
+        var velocity = DragVelocity()
+        velocity.add(.zero, at: time)
+        move = (panel.frame.origin, velocity, Self.screens, time)
+    }
+
+    func shelfView(_ view: ShelfView, didMoveBy translation: CGVector, time: TimeInterval) {
+        guard var move else { return }
+        move.velocity.add(CGPoint(x: translation.dx, y: translation.dy), at: time)
+        move.lastMoved = time
+        self.move = move
+        panel.setFrameOrigin(NSPoint(x: move.origin.x + translation.dx, y: move.origin.y + translation.dy))
+        // Fades the shelf while letting go would dock it.
+        let docks =
+            EdgeDock.dockingEdge(
+                for: panel.frame, screens: move.screens, dockedTo: dockedEdge, allowsDocking: !isExpanded) != nil
+        let alpha: CGFloat = docks ? 0.6 : 1
+        if panel.alphaValue != alpha {
+            panel.alphaValue = alpha
+        }
+    }
+
+    func shelfView(_ view: ShelfView, didEndMovingAt time: TimeInterval, freely: Bool) {
+        guard let move else { return }
+        self.move = nil
+        panel.alphaValue = 1
+        let screens = Self.screens
+        // Command leaves a shelf where it is, but not with its list open, which would then be out of reach.
+        place(
+            freely && !isExpanded
+                ? EdgeDock.freePlacement(for: panel.frame, screens: screens)
+                : EdgeDock.placement(
+                    forReleased: panel.frame, velocityX: move.velocity.velocity(at: time).dx, screens: screens,
+                    dockedTo: dockedEdge, allowsDocking: !isExpanded))
+    }
+
+    func shelfViewDidChangeInUse(_ view: ShelfView) {
+        updateReveal()
     }
 }
 
