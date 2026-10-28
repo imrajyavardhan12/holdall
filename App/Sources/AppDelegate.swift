@@ -6,6 +6,7 @@ import ShelfCore
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let preferences = Preferences()
     private let activationMonitor = DragActivationMonitor()
+    private let hotKeys = HotKeyCenter()
     private var coordinator: ShelfCoordinator?
     private var statusItemController: StatusItemController?
 
@@ -13,7 +14,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let coordinator = ShelfCoordinator(
             storage: makeItemStorage(), archive: loadArchive(), pinned: loadPinnedShelves(), preferences: preferences)
         self.coordinator = coordinator
-        statusItemController = StatusItemController(coordinator: coordinator, preferences: preferences)
+        statusItemController = StatusItemController(
+            coordinator: coordinator, preferences: preferences, hotKeys: hotKeys)
+        hotKeys.onPress = { [weak self] action in self?.perform(action) }
         coordinator.reopenPinnedShelves()
         // Leftovers from earlier sessions: shelves that fell out of the archive, items removed from shelves.
         coordinator.scheduleStorageCleanup(after: .seconds(10))
@@ -49,10 +52,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func applyPreferences() {
+        applyKeyboardShortcuts()
         activationMonitor.shakeSensitivity = preferences.shakeSensitivity
         activationMonitor.triggerModifiers = preferences.triggerModifier.flags
         coordinator?.appearance = preferences.shelfAppearance
         coordinator?.fetchesLinkPreviews = preferences.fetchesLinkPreviews
+    }
+
+    /// Registers the global shortcuts, or lets them go (ADR 0011). One another app holds already is left out, and
+    /// the menu says so.
+    private func applyKeyboardShortcuts() {
+        guard preferences.usesKeyboardShortcuts else {
+            hotKeys.unregisterAll()
+            return
+        }
+        let shortcuts = Dictionary(uniqueKeysWithValues: ShortcutAction.allCases.map { ($0, $0.defaultShortcut) })
+        // Keeps the ones held already and retries those another app held (`HotKeyCenter.register`).
+        let before = (hotKeys.registered, hotKeys.refused)
+        let refused = hotKeys.register(shortcuts)
+        guard hotKeys.registered != before.0 || refused != before.1 else { return }
+        Log.activation.notice(
+            "Keyboard shortcuts registered: \(self.hotKeys.registered.count, privacy: .public) of \(shortcuts.count, privacy: .public)"
+        )
+        if !refused.isEmpty {
+            let names = refused.map(\.rawValue).sorted().joined(separator: ", ")
+            Log.activation.notice("Keyboard shortcuts taken by another app: \(names, privacy: .public)")
+        }
+    }
+
+    private func perform(_ action: ShortcutAction) {
+        guard let coordinator else { return }
+        Log.activation.notice("Keyboard shortcut: \(action.rawValue, privacy: .public)")
+        switch action {
+        case .newShelf:
+            coordinator.openShelf()
+        case .newShelfFromClipboard:
+            if !coordinator.openShelfFromClipboard() { NSSound.beep() }
+        case .reopenLastShelf:
+            if !coordinator.restoreMostRecent() { NSSound.beep() }
+        case .closeAllShelves:
+            coordinator.closeAll()
+        }
     }
 
     private func makeItemStorage() -> ItemStorage {

@@ -750,10 +750,15 @@ extension ShelfController {
         }
         Log.shelf.notice(
             "Drop accepted as \(content.kind, privacy: .public). Offered types: \(offeredTypes, privacy: .public)")
+        ingest(content)
+        return true
+    }
 
+    /// Adds content read already (from the clipboard, `ShelfCoordinator.openShelfFromClipboard`).
+    func ingest(_ content: DroppedContent) {
         if case .webLinks(let urls) = content {
             ingestLinks(urls)
-            return true
+            return
         }
         let ingestion = ingestor.ingest(content) { [weak self] delivered in
             guard let self else { return }
@@ -762,7 +767,6 @@ extension ShelfController {
         }
         pendingDeliveries += ingestion.pendingCount
         add(ingestion.immediate)
-        return true
     }
 
     /// Links already on the shelf, or still being fetched for it, are pointed out rather than fetched again.

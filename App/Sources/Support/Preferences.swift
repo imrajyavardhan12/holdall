@@ -69,6 +69,7 @@ final class Preferences {
         static let fetchesLinkPreviews = "fetchesLinkPreviews"
         static let itemListMode = "itemListMode"
         static let collapsesItemListOnOutsideClick = "collapsesItemListOnOutsideClick"
+        static let usesKeyboardShortcuts = "usesKeyboardShortcuts"
     }
 
     /// Stored value for a disabled shake gesture.
@@ -124,6 +125,15 @@ final class Preferences {
         get { defaults.object(forKey: Key.collapsesItemListOnOutsideClick) as? Bool ?? true }
         set {
             defaults.set(newValue, forKey: Key.collapsesItemListOnOutsideClick)
+            onChange?()
+        }
+    }
+
+    /// Whether the global keyboard shortcuts work (ADR 0011). On by default.
+    var usesKeyboardShortcuts: Bool {
+        get { defaults.object(forKey: Key.usesKeyboardShortcuts) as? Bool ?? true }
+        set {
+            defaults.set(newValue, forKey: Key.usesKeyboardShortcuts)
             onChange?()
         }
     }

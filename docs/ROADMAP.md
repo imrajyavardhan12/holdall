@@ -31,7 +31,7 @@ Each milestone ships something usable on its own.
   remove, reveal in Finder, open, copy, drag-out of single items, and read-only folder browsing (ADR 0006)
 - [x] Pin, rename and color shelves; recent and pinned shelves in the menu (ADR 0010)
 - [x] Dock shelves to the left/right screen edge, with snapping and fling-to-dock (ADR 0009)
-- [ ] Global keyboard shortcuts (new shelf, new shelf from clipboard, reopen last, close all)
+- [x] Global keyboard shortcuts (new shelf, new shelf from clipboard, reopen last, close all) (ADR 0011)
 - [ ] Default shelf location; ignored-apps list for the shake gesture
 - [ ] Drop target over the MacBook notch
 - [x] Clean up materialized item files that no shelf or archive references any more

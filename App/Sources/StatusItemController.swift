@@ -9,10 +9,12 @@ final class StatusItemController: NSObject {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let coordinator: ShelfCoordinator
     private let preferences: Preferences
+    private let hotKeys: HotKeyCenter
 
-    init(coordinator: ShelfCoordinator, preferences: Preferences) {
+    init(coordinator: ShelfCoordinator, preferences: Preferences, hotKeys: HotKeyCenter) {
         self.coordinator = coordinator
         self.preferences = preferences
+        self.hotKeys = hotKeys
         super.init()
 
         if let button = statusItem.button {
@@ -27,11 +29,20 @@ final class StatusItemController: NSObject {
     private func rebuild(_ menu: NSMenu) {
         menu.removeAllItems()
 
-        menu.addItem(item("New Shelf", action: #selector(newShelf)))
-        menu.addItem(item("Restore Last Shelf", action: #selector(restoreShelf), enabled: coordinator.canRestore))
+        menu.addItem(shortcut(.newShelf, item("New Shelf", action: #selector(newShelf))))
+        menu.addItem(
+            shortcut(.newShelfFromClipboard, item("New Shelf from Clipboard", action: #selector(newShelfFromClipboard)))
+        )
+        menu.addItem(
+            shortcut(
+                .reopenLastShelf,
+                item("Restore Last Shelf", action: #selector(restoreShelf), enabled: coordinator.canRestore)))
         menu.addItem(submenu("Pinned Shelves", items: pinnedItems()))
         menu.addItem(submenu("Recent Shelves", items: recentItems()))
-        menu.addItem(item("Close All Shelves", action: #selector(closeAllShelves), enabled: coordinator.hasOpenShelves))
+        menu.addItem(
+            shortcut(
+                .closeAllShelves,
+                item("Close All Shelves", action: #selector(closeAllShelves), enabled: coordinator.hasOpenShelves)))
         menu.addItem(.separator())
 
         menu.addItem(submenu("Shake to Open", items: shakeItems()))
@@ -44,6 +55,12 @@ final class StatusItemController: NSObject {
         let outsideClick = item("Close Item List When Clicking Outside", action: #selector(toggleOutsideClickCollapse))
         outsideClick.state = preferences.collapsesItemListOnOutsideClick ? .on : .off
         menu.addItem(outsideClick)
+        let shortcuts = item("Keyboard Shortcuts", action: #selector(toggleKeyboardShortcuts))
+        shortcuts.state = preferences.usesKeyboardShortcuts ? .on : .off
+        shortcuts.toolTip =
+            "Work from anywhere: "
+            + ShortcutAction.allCases.map { "\($0.defaultShortcut.displayString) \($0.title)" }.joined(separator: ", ")
+        menu.addItem(shortcuts)
         let login = item("Launch at Login", action: #selector(toggleLaunchAtLogin))
         login.state = LaunchAtLogin.isEnabled ? .on : .off
         menu.addItem(login)
@@ -95,6 +112,17 @@ final class StatusItemController: NSObject {
 
     private static let recentLimit = 10
 
+    /// Shows the action's global shortcut beside its menu item, or says another app holds it.
+    private func shortcut(_ action: ShortcutAction, _ entry: NSMenuItem) -> NSMenuItem {
+        if let shortcut = hotKeys.registered[action] {
+            entry.keyEquivalent = shortcut.keyEquivalent
+            entry.keyEquivalentModifierMask = shortcut.modifiers.eventFlags
+        } else if hotKeys.refused.contains(action) {
+            entry.toolTip = "\(action.defaultShortcut.displayString) is used by another app"
+        }
+        return entry
+    }
+
     private func shakeItems() -> [NSMenuItem] {
         let current = preferences.shakeSensitivity
         let off = item("Off", action: #selector(selectShakeSensitivity(_:)))
@@ -145,6 +173,16 @@ final class StatusItemController: NSObject {
 
     @objc private func newShelf() {
         coordinator.openShelf()
+    }
+
+    @objc private func newShelfFromClipboard() {
+        if !coordinator.openShelfFromClipboard() {
+            NSSound.beep()
+        }
+    }
+
+    @objc private func toggleKeyboardShortcuts() {
+        preferences.usesKeyboardShortcuts.toggle()
     }
 
     @objc private func restoreShelf() {
@@ -218,6 +256,17 @@ extension StatusItemController: NSMenuDelegate {
     }
 }
 
+extension ShortcutAction {
+    fileprivate var title: String {
+        switch self {
+        case .newShelf: "new shelf"
+        case .newShelfFromClipboard: "new shelf from clipboard"
+        case .reopenLastShelf: "restore last shelf"
+        case .closeAllShelves: "close all shelves"
+        }
+    }
+}
+
 private extension DragActivationMonitor.Sensitivity {
     var title: String {
         switch self {
@@ -225,5 +274,16 @@ private extension DragActivationMonitor.Sensitivity {
         case .high: "Sensitive"
         case .highest: "Most Sensitive"
         }
+    }
+}
+
+extension KeyboardShortcut.Modifiers {
+    var eventFlags: NSEvent.ModifierFlags {
+        var flags: NSEvent.ModifierFlags = []
+        if contains(.control) { flags.insert(.control) }
+        if contains(.option) { flags.insert(.option) }
+        if contains(.shift) { flags.insert(.shift) }
+        if contains(.command) { flags.insert(.command) }
+        return flags
     }
 }

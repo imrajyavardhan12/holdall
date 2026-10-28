@@ -71,6 +71,21 @@ final class ShelfCoordinator {
         return shelf
     }
 
+    /// Opens a shelf near the pointer holding what the clipboard holds. Returns `false`, opening nothing, when the
+    /// clipboard holds nothing a shelf takes.
+    @discardableResult
+    func openShelfFromClipboard() -> Bool {
+        // Read first: a shelf is made only when there is something to put on it.
+        guard let content = DroppedContent.read(from: .general) else {
+            Log.shelf.notice("Clipboard holds nothing a shelf takes")
+            return false
+        }
+        let shelf = makeShelf()
+        present(shelf, at: nil)
+        shelf.ingest(content)
+        return true
+    }
+
     /// Reopens the most recently closed shelf. Returns `false` when nothing could be restored.
     @discardableResult
     func restoreMostRecent() -> Bool {
