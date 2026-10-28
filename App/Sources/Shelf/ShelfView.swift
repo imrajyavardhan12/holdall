@@ -5,7 +5,8 @@ import ShelfCore
 protocol ShelfViewDelegate: AnyObject {
     /// Returns whether the drop was accepted.
     func shelfView(_ view: ShelfView, acceptDropFrom pasteboard: NSPasteboard) -> Bool
-    func shelfView(_ view: ShelfView, didEndDraggingItemsWith operation: NSDragOperation)
+    /// A drag of the pile's items ended; `ids` are the items it carried.
+    func shelfView(_ view: ShelfView, didEndDraggingItemsWithIDs ids: Set<UUID>, operation: NSDragOperation)
     func shelfViewDidRequestClose(_ view: ShelfView)
     func shelfViewDidRequestExpand(_ view: ShelfView)
     /// The user started moving the shelf, with a press at `time` (event time).
@@ -17,6 +18,8 @@ protocol ShelfViewDelegate: AnyObject {
     func shelfView(_ view: ShelfView, didEndMovingAt time: TimeInterval, freely: Bool)
     /// `isInUse` changed.
     func shelfViewDidChangeInUse(_ view: ShelfView)
+    /// The shelf's own menu, for a right-click on it.
+    func shelfViewMenu(_ view: ShelfView) -> NSMenu?
 }
 
 /// Content of a shelf: the item pile and caption, a drop target, and a drag source.
@@ -34,6 +37,37 @@ final class ShelfView: NSView {
     var appearanceStyle: ShelfAppearance {
         didSet { backdrop.style = appearanceStyle }
     }
+
+    /// The shelf's name, captioning the pile and titling the list, and its tint.
+    var label = ShelfLabel() {
+        didSet {
+            guard label != oldValue else { return }
+            backdrop.tint = label.color.map(Self.tint(for:))
+            itemList.shelfName = label.name
+            renderChrome()
+        }
+    }
+
+    static func color(for color: ShelfColor) -> NSColor {
+        switch color {
+        case .red: .systemRed
+        case .orange: .systemOrange
+        case .yellow: .systemYellow
+        case .green: .systemGreen
+        case .blue: .systemBlue
+        case .purple: .systemPurple
+        case .gray: .systemGray
+        }
+    }
+
+    /// How a shelf color tints the surface: enough to tell shelves apart, not so much that content is hard to read.
+    static func tint(for color: ShelfColor) -> NSColor {
+        Self.color(for: color).withAlphaComponent(0.3)
+    }
+
+    private var captionEditor: RenameEditor?
+    /// The items a drag out of the pile carries, while it lasts.
+    private var draggedIDs: Set<UUID> = []
 
     /// Whether dropped content is still arriving (file promises, link previews); shows a spinner.
     var isReceiving = false {
@@ -370,16 +404,24 @@ final class ShelfView: NSView {
         emptyStateView.isHidden = !isEmpty || isReceiving
         badge.count = items.count > 1 ? items.count : nil
 
-        if isDropTargeted {
+        if captionEditor != nil {
+            // Being renamed: the editor owns the text and its color; a drop or a notice mustn't become the name.
+        } else if isDropTargeted {
             captionField.stringValue = "Drop to Add"
         } else if let notice {
             captionField.stringValue = notice
+        } else if isReceiving, isEmpty {
+            captionField.stringValue = "Receiving…"
+        } else if let name = label.name {
+            captionField.stringValue = name
         } else if isEmpty {
-            captionField.stringValue = isReceiving ? "Receiving…" : "Drop Here"
+            captionField.stringValue = "Drop Here"
         } else {
             captionField.stringValue = items.count == 1 ? items[0].displayName : "\(items.count) Items"
         }
-        captionField.textColor = isDropTargeted ? .controlAccentColor : .labelColor
+        if captionEditor == nil {
+            captionField.textColor = isDropTargeted ? .controlAccentColor : .labelColor
+        }
 
         if isReceiving {
             spinner.startAnimation(nil)
@@ -387,7 +429,9 @@ final class ShelfView: NSView {
             spinner.stopAnimation(nil)
         }
         updateCloseButtonVisibility()
-        setAccessibilityLabel(isEmpty ? "Empty shelf" : "Shelf with \(captionField.stringValue)")
+        let name = label.name.map { "shelf \($0)" } ?? "shelf"
+        setAccessibilityLabel(
+            isEmpty ? "Empty \(name)" : "\(name.prefix(1).uppercased())\(name.dropFirst()) with \(items.count) item(s)")
     }
 
     private func updateCloseButtonVisibility() {
@@ -429,6 +473,9 @@ final class ShelfView: NSView {
             return super.hitTest(point) ?? self
         }
         let local = convert(point, from: superview)
+        if captionEditor != nil, captionField.convert(captionField.bounds, to: self).contains(local) {
+            return captionField.hitTest(convert(local, to: captionField.superview))
+        }
         for button in [closeButton, expandButton]
         where button.alphaValue > 0 && button.convert(button.bounds, to: self).contains(local) {
             return button
@@ -505,6 +552,37 @@ final class ShelfView: NSView {
         delegate?.shelfView(self, didEndMovingAt: time, freely: freely)
     }
 
+    override func menu(for event: NSEvent) -> NSMenu? {
+        delegate?.shelfViewMenu(self)
+    }
+
+    /// Edits the shelf's name where it shows: the caption under the pile, or the list's title.
+    /// - Returns: Whether editing began.
+    @discardableResult
+    func beginRenaming(onCommit: @escaping (String) -> Void) -> Bool {
+        if isExpanded {
+            return itemList.beginRenamingShelf(onCommit: onCommit)
+        }
+        guard captionEditor == nil else { return false }
+        notice = nil
+        let editor = RenameEditor(
+            field: captionField, text: label.name ?? "", displayName: captionField.stringValue, onCommit: onCommit,
+            onFinish: { [weak self] in
+                self?.captionEditor = nil
+                self?.renderChrome()
+            })
+        captionEditor = editor
+        window?.makeKey()
+        editor.begin()
+        return captionEditor != nil
+    }
+
+    /// Ends a rename of the shelf, keeping what was typed.
+    func finishRenaming() {
+        captionEditor?.commit()
+        itemList.finishRename()
+    }
+
     @objc private func closeClicked() {
         delegate?.shelfViewDidRequestClose(self)
     }
@@ -519,6 +597,7 @@ final class ShelfView: NSView {
 
     private func beginDraggingItems(with event: NSEvent) {
         let frontFrame = pileView.convert(pileView.frontItemFrame, to: self)
+        draggedIDs = Set(items.map(\.id))
         let draggingItems = items.reversed().enumerated().map { index, item in
             let draggingItem = NSDraggingItem(pasteboardWriter: item.url as NSURL)
             let image = thumbnails[item.id] ?? ThumbnailProvider.icon(for: item.url, side: Self.pileSide)
@@ -549,7 +628,9 @@ extension ShelfView: NSDraggingSource {
         dragHasStarted = false
         pileView.isDimmed = false
         isDraggingItemsOut = false
-        delegate?.shelfView(self, didEndDraggingItemsWith: operation)
+        let dragged = draggedIDs
+        draggedIDs = []
+        delegate?.shelfView(self, didEndDraggingItemsWithIDs: dragged, operation: operation)
     }
 }
 

@@ -1,5 +1,6 @@
 import Activation
 import AppKit
+import ShelfCore
 
 /// The menu-bar icon and its menu. The menu is rebuilt each time it opens, so it always reflects
 /// current state without observers.
@@ -28,6 +29,8 @@ final class StatusItemController: NSObject {
 
         menu.addItem(item("New Shelf", action: #selector(newShelf)))
         menu.addItem(item("Restore Last Shelf", action: #selector(restoreShelf), enabled: coordinator.canRestore))
+        menu.addItem(submenu("Pinned Shelves", items: pinnedItems()))
+        menu.addItem(submenu("Recent Shelves", items: recentItems()))
         menu.addItem(item("Close All Shelves", action: #selector(closeAllShelves), enabled: coordinator.hasOpenShelves))
         menu.addItem(.separator())
 
@@ -49,6 +52,48 @@ final class StatusItemController: NSObject {
         menu.addItem(item("About Holdall", action: #selector(showAbout)))
         menu.addItem(item("Quit Holdall", action: #selector(quit), keyEquivalent: "q"))
     }
+
+    /// Each pinned shelf, checked while it shows; choosing one shows it.
+    private func pinnedItems() -> [NSMenuItem] {
+        guard let pinned = coordinator.pinnedShelves else {
+            return [item("Pinned Shelves Unavailable", action: #selector(showPinnedShelf(_:)), enabled: false)]
+        }
+        guard !pinned.isEmpty else {
+            let none = item("No Pinned Shelves", action: #selector(showPinnedShelf(_:)), enabled: false)
+            let hint = item("Right-click a shelf to pin it", action: #selector(showPinnedShelf(_:)), enabled: false)
+            return [none, hint]
+        }
+        return pinned.map { shelf, isOpen in
+            let entry = item(
+                shelf.label.title(forItemsNamed: shelf.items.map(\.displayName)), action: #selector(showPinnedShelf(_:))
+            )
+            entry.representedObject = shelf.id
+            entry.state = isOpen ? .on : .off
+            entry.image = shelf.label.color.map(ShelfController.swatch(for:))
+            return entry
+        }
+    }
+
+    /// The most recently closed shelves; choosing one reopens it.
+    private func recentItems() -> [NSMenuItem] {
+        let recent = coordinator.recentShelves.prefix(Self.recentLimit)
+        guard !recent.isEmpty else {
+            return [item("No Recent Shelves", action: #selector(restoreRecentShelf(_:)), enabled: false)]
+        }
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .short
+        return recent.map { shelf in
+            let label = shelf.label ?? ShelfLabel()
+            let entry = item(
+                label.title(forItemsNamed: shelf.items.map(\.displayName)), action: #selector(restoreRecentShelf(_:)))
+            entry.representedObject = shelf.id
+            entry.toolTip = "Closed \(formatter.localizedString(for: shelf.closedAt, relativeTo: Date()))"
+            entry.image = label.color.map(ShelfController.swatch(for:))
+            return entry
+        }
+    }
+
+    private static let recentLimit = 10
 
     private func shakeItems() -> [NSMenuItem] {
         let current = preferences.shakeSensitivity
@@ -105,6 +150,18 @@ final class StatusItemController: NSObject {
     @objc private func restoreShelf() {
         if !coordinator.restoreMostRecent() {
             NSSound.beep()
+        }
+    }
+
+    @objc private func showPinnedShelf(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID else { return }
+        coordinator.showPinned(id: id)
+    }
+
+    @objc private func restoreRecentShelf(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID, coordinator.restoreRecent(id: id) else {
+            NSSound.beep()
+            return
         }
     }
 

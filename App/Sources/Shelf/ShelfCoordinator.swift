@@ -1,7 +1,7 @@
 import AppKit
 import ShelfCore
 
-/// Creates, tracks, archives, and restores shelves.
+/// Creates, tracks, archives, pins and restores shelves.
 @MainActor
 final class ShelfCoordinator {
     private let ingestor: DropIngestor
@@ -10,8 +10,18 @@ final class ShelfCoordinator {
     private let thumbnails = ThumbnailProvider()
     /// `nil` when the archive could not be loaded; shelves then simply are not remembered.
     private let archive: RecentShelfArchive?
+    /// `nil` when the pinned shelves could not be loaded; shelves then can't be pinned (ADR 0010).
+    private let pinned: PinnedShelfStore?
     private var shelves: [ShelfController] = []
     private var cleanupTask: Task<Void, Never>?
+    /// Set while the app quits: pinned shelves closing now stay open, to show again at the next launch.
+    private var isQuitting = false
+    /// Pinned shelves changed since they were last saved. Saved once the current burst of changes is over (the
+    /// end of this turn of the main run loop), so a drop of many items or a display change writes each shelf once.
+    private var unsavedShelves: Set<UUID> = []
+    private var saveTask: Task<Void, Never>?
+    /// Pinned shelves being shown, while their files are resolved.
+    private var showingPinned: Set<UUID> = []
 
     /// Holdall's own item files changed this recently are never cleaned up: a drop may still be arriving
     /// (file promises can take up to two minutes) before any shelf refers to it.
@@ -28,22 +38,35 @@ final class ShelfCoordinator {
         set { ingestor.fetchesLinkPreviews = newValue }
     }
 
-    init(storage: ItemStorage, archive: RecentShelfArchive?, preferences: Preferences) {
+    init(storage: ItemStorage, archive: RecentShelfArchive?, pinned: PinnedShelfStore?, preferences: Preferences) {
         self.ingestor = DropIngestor(storage: storage)
         self.storage = storage
         self.archive = archive
+        self.pinned = pinned
         self.preferences = preferences
     }
 
     var hasOpenShelves: Bool { !shelves.isEmpty }
+
+    #if DEBUG
+        var debugOpenShelves: [ShelfController] { shelves }
+    #endif
     var canRestore: Bool { archive?.shelves.isEmpty == false }
+
+    /// Recently closed shelves, newest first.
+    var recentShelves: [ArchivedShelf] { archive?.shelves ?? [] }
+
+    /// Pinned shelves in the order they were pinned, and whether each is showing. `nil` when they are unavailable.
+    var pinnedShelves: [(shelf: PinnedShelf, isOpen: Bool)]? {
+        pinned.map { store in
+            store.shelves.map { shelf in (shelf, shelves.contains { $0.id == shelf.id }) }
+        }
+    }
 
     /// Opens an empty shelf centered on `point`, or near the pointer when `point` is `nil`.
     @discardableResult
     func openShelf(at point: CGPoint? = nil) -> ShelfController {
-        let shelf = ShelfController(
-            appearance: appearance, ingestor: ingestor, storage: storage, preferences: preferences,
-            thumbnails: thumbnails)
+        let shelf = makeShelf()
         present(shelf, at: point)
         return shelf
     }
@@ -51,10 +74,17 @@ final class ShelfCoordinator {
     /// Reopens the most recently closed shelf. Returns `false` when nothing could be restored.
     @discardableResult
     func restoreMostRecent() -> Bool {
-        guard let archive, let latest = archive.shelves.first else { return false }
-        let restored = archive.restore(latest)
+        guard let latest = archive?.shelves.first else { return false }
+        return restoreRecent(id: latest.id)
+    }
+
+    /// Reopens a recently closed shelf. Returns `false` when nothing could be restored.
+    @discardableResult
+    func restoreRecent(id: UUID) -> Bool {
+        guard let archive, let saved = archive.shelves.first(where: { $0.id == id }) else { return false }
+        let restored = archive.restore(saved)
         do {
-            try archive.remove(id: latest.id)
+            try archive.remove(id: saved.id)
         } catch {
             Log.shelf.error("Could not update recent shelves: \(error.localizedDescription, privacy: .public)")
         }
@@ -63,35 +93,234 @@ final class ShelfCoordinator {
         }
         guard !restored.items.isEmpty else { return false }
 
-        let shelf = ShelfController(
-            id: latest.id, items: restored.items, accessTokens: restored.accessTokens, appearance: appearance,
-            ingestor: ingestor, storage: storage, preferences: preferences, thumbnails: thumbnails
+        let shelf = makeShelf(
+            id: saved.id, items: restored.items, accessTokens: restored.accessTokens, label: saved.label ?? ShelfLabel()
         )
         present(shelf, at: nil)
         return true
     }
 
-    func closeAll() {
+    /// Shows a pinned shelf where it was, or brings it to the front if it is showing already.
+    func showPinned(id: UUID) {
+        if let open = shelves.first(where: { $0.id == id }) {
+            open.bringToFront()
+            return
+        }
+        guard let pinned, let saved = pinned.shelf(id: id), showingPinned.insert(id).inserted else { return }
+        // Resolving bookmarks can block on a drive that doesn't answer (a sleeping network share), so it runs off the
+        // main thread, with a deadline: past it the shelf stays hidden, its saved record untouched.
+        let policy = pinned.bookmarkPolicy
+        Task { [weak self] in
+            let restored = try? await BlockingIO.fileSystem.run(until: .now + Self.showDeadline) {
+                PinnedShelfStore.resolve(saved, policy: policy)
+            }
+            self?.finishShowing(saved, restored: restored)
+        }
+    }
+
+    /// How long showing a pinned shelf may wait on its files.
+    private static let showDeadline: Duration = .seconds(20)
+
+    private func finishShowing(_ saved: PinnedShelf, restored: RestoredShelf?) {
+        showingPinned.remove(saved.id)
+        guard let pinned, let restored else {
+            Log.shelf.error("A pinned shelf's files didn't answer in time; it stays hidden")
+            NSSound.beep()
+            return
+        }
+        // Unpinned or shown some other way meanwhile: nothing to do.
+        guard let current = pinned.shelf(id: saved.id), !shelves.contains(where: { $0.id == saved.id }) else { return }
+        // Changed meanwhile (an item arrived for it): show it as it is now.
+        guard current == saved else {
+            showPinned(id: saved.id)
+            return
+        }
+        pinned.didRestore(saved, restored)
+        if restored.unavailableCount > 0 {
+            Log.shelf.info("\(restored.unavailableCount) item(s) of a pinned shelf are out of reach")
+        }
+        let shelf = makeShelf(
+            id: saved.id, items: restored.items, accessTokens: restored.accessTokens, label: saved.label)
+        shelf.isPinned = true
+        if let placement = saved.placement {
+            register(shelf)
+            shelf.show(at: placement)
+        } else {
+            present(shelf, at: nil)
+        }
+        // Saved again: it is open now.
+        save(shelf)
+    }
+
+    /// Shows the pinned shelves that were showing when Holdall last quit.
+    func reopenPinnedShelves() {
+        for shelf in pinned?.shelves ?? [] where shelf.isOpen {
+            showPinned(id: shelf.id)
+        }
+    }
+
+    /// Closes every shelf. Pinned shelves are hidden, unless the app is quitting: those show again at the next launch.
+    func closeAll(quitting: Bool = false) {
+        isQuitting = quitting
+        defer { isQuitting = false }
         // Closing mutates `shelves` through `onClose`, so iterate over a copy.
         for shelf in shelves {
             shelf.close()
         }
     }
 
+    private func makeShelf(
+        id: UUID = UUID(), items: [ShelfItem] = [], accessTokens: [SecurityScopedAccess] = [],
+        label: ShelfLabel = ShelfLabel()
+    ) -> ShelfController {
+        ShelfController(
+            id: id, items: items, accessTokens: accessTokens, label: label, appearance: appearance, ingestor: ingestor,
+            storage: storage, preferences: preferences, thumbnails: thumbnails)
+    }
+
     private func present(_ shelf: ShelfController, at point: CGPoint?) {
+        register(shelf)
+        shelf.show(centeredAt: point ?? NSEvent.mouseLocation)
+    }
+
+    private func register(_ shelf: ShelfController) {
+        shelf.canPin = pinned != nil
         shelf.onClose = { [weak self] closed in
             self?.shelfDidClose(closed)
         }
+        shelf.onChange = { [weak self] changed in
+            guard changed.isPinned else { return }
+            self?.scheduleSave(of: changed)
+        }
+        shelf.onLateItems = { [weak self] closed, items in
+            self?.deliverLate(items, toShelf: closed.id)
+        }
+        shelf.onForgetUnavailable = { [weak self] shelf in
+            self?.forgetUnavailableItems(of: shelf)
+        }
+        shelf.shouldClose = { [weak self] shelf in
+            self?.mayClose(shelf) ?? true
+        }
+        shelf.onPinChange = { [weak self] shelf, pin in
+            self?.setPinned(shelf, pin)
+        }
         shelves.append(shelf)
-        shelf.show(centeredAt: point ?? NSEvent.mouseLocation)
+    }
+
+    /// Items that arrived after their shelf closed (a file promise) join the shelf as it is now: showing again, or
+    /// pinned and hidden. A closed shelf that isn't pinned has nowhere to keep them.
+    private func deliverLate(_ items: [ShelfItem], toShelf id: UUID) {
+        if let open = shelves.first(where: { $0.id == id }) {
+            open.receive(items)
+            return
+        }
+        var unsaved = items
+        if let pinned {
+            do {
+                unsaved = try pinned.add(items, toShelf: id)
+            } catch {
+                Log.shelf.error("Could not save pinned shelf: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        if !unsaved.isEmpty {
+            Log.shelf.error("\(unsaved.count, privacy: .public) item(s) arrived after their shelf closed")
+        }
+    }
+
+    private func forgetUnavailableItems(of shelf: ShelfController) {
+        guard let pinned else { return }
+        do {
+            try pinned.forgetUnavailableItems(id: shelf.id)
+            shelf.unavailableItemCount = 0
+        } catch {
+            Log.shelf.error("Could not save pinned shelf: \(error.localizedDescription, privacy: .public)")
+            NSSound.beep()
+        }
+    }
+
+    private func setPinned(_ shelf: ShelfController, _ pin: Bool) {
+        guard let pinned else { return }
+        if pin {
+            shelf.isPinned = true
+            // Pinned only once saved: a shelf the user believes kept must survive a relaunch.
+            shelf.isPinned = save(shelf)
+            if !shelf.isPinned {
+                NSSound.beep()
+            }
+        } else {
+            do {
+                try pinned.remove(id: shelf.id)
+                shelf.isPinned = false
+            } catch {
+                Log.shelf.error("Could not unpin shelf: \(error.localizedDescription, privacy: .public)")
+                NSSound.beep()
+            }
+        }
+        Log.shelf.notice("Shelf \(shelf.isPinned ? "pinned" : "unpinned", privacy: .public)")
+    }
+
+    private func scheduleSave(of shelf: ShelfController) {
+        unsavedShelves.insert(shelf.id)
+        guard saveTask == nil else { return }
+        saveTask = Task { [weak self] in
+            self?.saveChangedShelves()
+        }
+    }
+
+    private func saveChangedShelves() {
+        saveTask = nil
+        let changed = unsavedShelves
+        unsavedShelves = []
+        for shelf in shelves where changed.contains(shelf.id) {
+            save(shelf)
+        }
+    }
+
+    /// Saves a pinned shelf as it is now. Returns whether it was saved.
+    @discardableResult
+    private func save(_ shelf: ShelfController, isOpen: Bool = true) -> Bool {
+        guard let pinned, shelf.isPinned else { return false }
+        do {
+            let saved = try pinned.save(
+                id: shelf.id, label: shelf.label, items: shelf.items, placement: shelf.placement, isOpen: isOpen)
+            shelf.unavailableItemCount = pinned.unavailableCount(id: shelf.id)
+            if !saved.unsaved.isEmpty {
+                Log.shelf.error("\(saved.unsaved.count, privacy: .public) item(s) of a pinned shelf could not be saved")
+            }
+            return true
+        } catch {
+            Log.shelf.error("Could not save pinned shelf: \(error.localizedDescription, privacy: .public)")
+            return false
+        }
+    }
+
+    /// A pinned shelf hides only once saved as hidden: if that fails, closing it would lose what it holds since the
+    /// last save, so it stays open (and beeps), as a failed pin does. Quitting closes regardless.
+    private func mayClose(_ shelf: ShelfController) -> Bool {
+        guard shelf.isPinned, !isQuitting else { return true }
+        unsavedShelves.remove(shelf.id)
+        guard save(shelf, isOpen: false) else {
+            NSSound.beep()
+            return false
+        }
+        return true
     }
 
     private func shelfDidClose(_ shelf: ShelfController) {
         shelves.removeAll { $0 === shelf }
         defer { scheduleStorageCleanup() }
+        if shelf.isPinned {
+            // Hidden, not forgotten: it stays pinned, and comes back from the menu, or at launch when quitting. Hiding
+            // saved it already (`mayClose`).
+            if isQuitting {
+                unsavedShelves.remove(shelf.id)
+                save(shelf, isOpen: true)
+            }
+            return
+        }
         guard !shelf.items.isEmpty, let archive else { return }
         do {
-            try archive.archive(id: shelf.id, items: shelf.items)
+            try archive.archive(id: shelf.id, items: shelf.items, label: shelf.label)
         } catch {
             Log.shelf.error("Could not remember closed shelf: \(error.localizedDescription, privacy: .public)")
         }
@@ -112,9 +341,13 @@ final class ShelfCoordinator {
     }
 
     private func cleanUpStorage() async {
-        // Without the archive, what restorable shelves hold is unknown.
-        guard let archive else {
-            Log.shelf.notice("Storage cleanup skipped: recent shelves unavailable")
+        // Without the archive or the pinned shelves, what saved shelves hold is unknown.
+        guard
+            let referenced = ItemStorage.cleanupReferences(
+                open: shelves.flatMap { $0.items.map(\.url) },
+                saved: [archive?.referencedFiles, pinned?.referencedFiles])
+        else {
+            Log.shelf.notice("Storage cleanup skipped: recent or pinned shelves unavailable")
             return
         }
         // Another copy with this bundle ID (a second build of the same configuration) shares this storage, and its open
@@ -127,7 +360,6 @@ final class ShelfCoordinator {
             Log.shelf.notice("Storage cleanup skipped: another Holdall is running")
             return
         }
-        let referenced = shelves.flatMap { $0.items.map(\.url) } + archive.referencedFiles
         let storage = self.storage
         let result = await Task.detached(priority: .utility) {
             Result { try storage.removeUnreferencedItems(keeping: referenced, unchangedFor: Self.cleanupGracePeriod) }

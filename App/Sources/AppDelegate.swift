@@ -11,9 +11,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let coordinator = ShelfCoordinator(
-            storage: makeItemStorage(), archive: loadArchive(), preferences: preferences)
+            storage: makeItemStorage(), archive: loadArchive(), pinned: loadPinnedShelves(), preferences: preferences)
         self.coordinator = coordinator
         statusItemController = StatusItemController(coordinator: coordinator, preferences: preferences)
+        coordinator.reopenPinnedShelves()
         // Leftovers from earlier sessions: shelves that fell out of the archive, items removed from shelves.
         coordinator.scheduleStorageCleanup(after: .seconds(10))
 
@@ -31,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DebugSnapshot.performIfRequested(coordinator: coordinator)
             DebugDragTest.performIfRequested(coordinator: coordinator)
             DebugDock.performIfRequested(coordinator: coordinator)
+            DebugPin.performIfRequested(coordinator: coordinator)
         #endif
     }
 
@@ -40,10 +42,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
-    /// Open shelves are archived on quit so they can be restored next time.
+    /// Open shelves are archived on quit so they can be restored next time; pinned ones show again at launch.
     func applicationWillTerminate(_ notification: Notification) {
         activationMonitor.stop()
-        coordinator?.closeAll()
+        coordinator?.closeAll(quitting: true)
     }
 
     private func applyPreferences() {
@@ -60,6 +62,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Application Support should always exist; fall back to the temporary directory.
             Log.app.fault("Application Support unavailable: \(error.localizedDescription, privacy: .public)")
             return ItemStorage(rootDirectory: FileManager.default.temporaryDirectory.appendingPathComponent("Items"))
+        }
+    }
+
+    private func loadPinnedShelves() -> PinnedShelfStore? {
+        do {
+            let store = try PinnedShelfStore.applicationDefault()
+            try store.load()
+            return store
+        } catch {
+            // Never overwrite a file we failed to read; run without pinned shelves instead.
+            Log.app.error("Pinned shelves unavailable: \(error.localizedDescription, privacy: .public)")
+            return nil
         }
     }
 

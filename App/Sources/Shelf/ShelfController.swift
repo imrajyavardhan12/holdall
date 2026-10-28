@@ -13,6 +13,32 @@ final class ShelfController {
 
     /// Called once, after the shelf has closed.
     var onClose: ((ShelfController) -> Void)?
+    /// Called when something a pinned shelf saves changed: its items, label or place on screen.
+    var onChange: ((ShelfController) -> Void)?
+    /// Called when the user pins (`true`) or unpins the shelf from its menu.
+    var onPinChange: ((ShelfController, Bool) -> Void)?
+    /// Called with items that arrived after the shelf closed (a file promise), for whichever shelf now holds them.
+    var onLateItems: ((ShelfController, [ShelfItem]) -> Void)?
+    /// Asked before the shelf closes; `false` keeps it open (a pinned shelf that couldn't be saved as hidden).
+    var shouldClose: ((ShelfController) -> Bool)?
+    /// Called when the user forgets the pinned items that were out of reach (`unavailableItemCount`).
+    var onForgetUnavailable: ((ShelfController) -> Void)?
+    /// How many of a pinned shelf's items were out of reach when it showed; they stay pinned until forgotten.
+    var unavailableItemCount = 0
+    /// Whether the shelf is pinned (ADR 0010): closing it hides it, and moving its items away leaves it in place.
+    var isPinned = false
+    /// Whether it can be pinned: not while the pinned shelves are unavailable (they failed to load).
+    var canPin = true
+
+    /// The shelf's name and color.
+    var label: ShelfLabel {
+        get { shelfView.label }
+        set {
+            guard newValue != shelfView.label else { return }
+            shelfView.label = newValue
+            noteChange()
+        }
+    }
 
     private let panel: ShelfPanel
     private let shelfView: ShelfView
@@ -46,7 +72,7 @@ final class ShelfController {
     /// holds each link once.
     private var itemForLink: [String: UUID] = [:]
     private var pendingLinkKeys: Set<String> = []
-    private var isClosed = false
+    private(set) var isClosed = false
     private var pendingDeliveries = 0 {
         didSet { shelfView.isReceiving = pendingDeliveries > 0 }
     }
@@ -55,6 +81,7 @@ final class ShelfController {
         id: UUID = UUID(),
         items: [ShelfItem] = [],
         accessTokens: [SecurityScopedAccess] = [],
+        label: ShelfLabel = ShelfLabel(),
         appearance: ShelfAppearance,
         ingestor: DropIngestor,
         storage: ItemStorage,
@@ -74,6 +101,7 @@ final class ShelfController {
             frame: NSRect(origin: .zero, size: Self.size), appearance: appearance, itemList: itemList)
         panel.contentView = shelfView
         panel.hasShadow = !shelfView.backdropDrawsOwnShadow
+        shelfView.label = label
         shelfView.delegate = self
         itemList.delegate = self
         add(items)
@@ -110,6 +138,49 @@ final class ShelfController {
             frame.origin.x = min(max(frame.minX, visible.minX), visible.maxX - frame.width)
             frame.origin.y = min(max(frame.minY, visible.minY), visible.maxY - frame.height)
         }
+        present(frame)
+    }
+
+    /// Shows a pinned shelf where it was, docked again if it was. A place no display shows any more gives way
+    /// to one that does (`EdgeDock.rearranged`).
+    func show(at placement: PinnedShelf.Placement) {
+        var frame = NSRect(x: placement.x, y: placement.y, width: Self.size.width, height: Self.size.height)
+        switch EdgeDock.rearranged(frame, dockedTo: placement.dockedEdge, slidOut: false, screens: Self.screens) {
+        case .stay:
+            dockedEdge = placement.dockedEdge
+        case .moveOnScreen(let moved):
+            frame = moved
+            dockedEdge = nil
+        case .dock(let edge, let docked):
+            frame = docked
+            dockedEdge = edge
+        }
+        if dockedEdge != nil {
+            reveal.didDock(inUse: false)
+        }
+        present(frame)
+    }
+
+    /// Where the shelf is, as a pinned shelf saves it: its origin with the list closed, tucked in when docked.
+    var placement: PinnedShelf.Placement {
+        let current = animatingTo ?? panel.frame
+        var frame =
+            isExpanded
+            ? openedFrames.map { PanelGeometry.collapsed(current, to: Self.size, opened: $0, within: visibleFrame) }
+                ?? PanelGeometry.resized(current, to: Self.size, within: visibleFrame)
+            : current
+        if let dockedEdge, let screen = dockScreen(for: frame) {
+            frame = EdgeDock.dockedFrame(frame, at: dockedEdge, on: screen)
+        }
+        return PinnedShelf.Placement(x: frame.minX, y: frame.minY, dockedEdge: dockedEdge)
+    }
+
+    /// Brings an open shelf in front of the others.
+    func bringToFront() {
+        panel.orderFrontRegardless()
+    }
+
+    private func present(_ frame: NSRect) {
         panel.setFrame(frame, display: true)
         panel.alphaValue = 0
         panel.orderFrontRegardless()
@@ -122,6 +193,9 @@ final class ShelfController {
 
     func close() {
         guard !isClosed else { return }
+        // A name being typed is kept, and saved with the rest.
+        shelfView.finishRenaming()
+        guard shouldClose?(self) ?? true else { return }
         isClosed = true
         let panel = self.panel
         NSAnimationContext.runAnimationGroup { context in
@@ -140,8 +214,22 @@ final class ShelfController {
         }
         itemList.didDisappear()
         itemList.reset()
-        accessTokens.removeAll()
+        // Saved (archived, or kept pinned) while the items are still within reach: a file reachable only through
+        // these tokens can't be bookmarked once they are gone.
         onClose?(self)
+        accessTokens.removeAll()
+    }
+
+    /// Tells the coordinator something a pinned shelf saves changed. Not once closed: the shelf as it was then
+    /// would overwrite what has happened since (it may be showing again); late items go through `onLateItems`.
+    private func noteChange() {
+        guard !isClosed else { return }
+        onChange?(self)
+    }
+
+    /// Adds items that arrived for this shelf after an earlier showing of it closed.
+    func receive(_ items: [ShelfItem]) {
+        add(items)
     }
 
     // MARK: Item list
@@ -330,6 +418,7 @@ final class ShelfController {
             reveal.didDock(inUse: shelfView.isInUse)
             setPanelFrame(frame)
         }
+        noteChange()
         if dockedEdge != wasDocked {
             Log.shelf.notice(
                 "Shelf \(self.dockedEdge.map { "docked to the \($0.rawValue) edge" } ?? "undocked", privacy: .public)")
@@ -422,6 +511,7 @@ final class ShelfController {
             setPanelFrame(frame)
         }
         updateReveal()
+        noteChange()
     }
 
     /// Removes items from the shelf. Their files stay where they are.
@@ -435,11 +525,16 @@ final class ShelfController {
         if items.isEmpty {
             collapse()
         }
+        noteChange()
     }
 
     /// Adds items that aren't on the shelf yet. The same file, or a link to the same address, is pointed
     /// out instead of added twice (`Duplicates`).
     private func add(_ newItems: [ShelfItem]) {
+        if isClosed {
+            onLateItems?(self, newItems)
+            return
+        }
         let sorted = Duplicates.sort(newItems, onShelf: items, links: itemForLink)
         if !sorted.repeated.isEmpty {
             pointOut(sorted.repeated)
@@ -449,6 +544,7 @@ final class ShelfController {
         items.append(contentsOf: sorted.fresh)
         shelfView.setItems(items)
         loadThumbnails(for: sorted.fresh)
+        noteChange()
     }
 
     /// Shows that dropped items were already on the shelf: the list selects them, the pile says so.
@@ -479,10 +575,15 @@ extension ShelfController: ShelfViewDelegate {
         ingest(from: pasteboard)
     }
 
-    func shelfView(_ view: ShelfView, didEndDraggingItemsWith operation: NSDragOperation) {
-        // Items that were moved or trashed are gone from their old location; the shelf is done.
-        // Copies and links leave the originals in place, so the shelf stays for further use.
-        if operation.contains(.move) || operation.contains(.delete) {
+    func shelfView(_ view: ShelfView, didEndDraggingItemsWithIDs ids: Set<UUID>, operation: NSDragOperation) {
+        // Items that were moved or trashed are gone from their old location; the shelf is done, unless it is
+        // pinned, which stays for the next ones. Copies and links leave the originals in place, so the shelf stays
+        // for further use.
+        guard operation.contains(.move) || operation.contains(.delete) else { return }
+        if isPinned {
+            // Only what was dragged: items arriving meanwhile (a file promise) stay.
+            remove(ids)
+        } else {
             close()
         }
     }
@@ -536,6 +637,71 @@ extension ShelfController: ShelfViewDelegate {
     func shelfViewDidChangeInUse(_ view: ShelfView) {
         updateReveal()
     }
+
+    func shelfViewMenu(_ view: ShelfView) -> NSMenu? {
+        let menu = NSMenu()
+        menu.addItem(ActionMenuItem("Rename Shelf…") { [weak self] in self?.beginRenaming() })
+        let colors = NSMenu()
+        let none = ActionMenuItem("None") { [weak self] in self?.setColor(nil) }
+        none.state = label.color == nil ? .on : .off
+        colors.addItem(none)
+        colors.addItem(.separator())
+        for color in ShelfColor.allCases {
+            let item = ActionMenuItem(color.title) { [weak self] in self?.setColor(color) }
+            item.image = Self.swatch(for: color)
+            item.state = label.color == color ? .on : .off
+            colors.addItem(item)
+        }
+        let colorItem = NSMenuItem(title: "Color", action: nil, keyEquivalent: "")
+        colorItem.submenu = colors
+        menu.addItem(colorItem)
+        menu.addItem(.separator())
+        let pin = ActionMenuItem(isPinned ? "Unpin Shelf" : "Pin Shelf", enabled: isPinned || canPin) {
+            [weak self] in
+            guard let self else { return }
+            onPinChange?(self, !isPinned)
+        }
+        pin.toolTip = isPinned ? nil : "Keep this shelf, with its items, until you unpin it"
+        menu.addItem(pin)
+        if isPinned, unavailableItemCount > 0 {
+            let forget = ActionMenuItem("Forget \(unavailableItemCount) Unavailable Item(s)") { [weak self] in
+                guard let self else { return }
+                onForgetUnavailable?(self)
+            }
+            forget.toolTip = "Items whose files couldn't be reached (deleted, or on a drive that isn't connected)"
+            menu.addItem(forget)
+        }
+        menu.addItem(.separator())
+        menu.addItem(ActionMenuItem(isPinned ? "Hide Shelf" : "Close Shelf") { [weak self] in self?.close() })
+        return menu
+    }
+
+    private func beginRenaming() {
+        let began = shelfView.beginRenaming { [weak self] name in
+            guard let self else { return }
+            label = label.renamed(name)
+        }
+        if !began {
+            NSSound.beep()
+        }
+    }
+
+    private func setColor(_ color: ShelfColor?) {
+        var label = self.label
+        label.color = color
+        self.label = label
+    }
+
+    /// A dot of the color, for menus.
+    static func swatch(for color: ShelfColor) -> NSImage {
+        let image = NSImage(size: NSSize(width: 12, height: 12), flipped: false) { rect in
+            ShelfView.color(for: color).setFill()
+            NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)).fill()
+            return true
+        }
+        image.accessibilityDescription = color.title
+        return image
+    }
 }
 
 extension ShelfController: ItemListViewDelegate {
@@ -550,6 +716,7 @@ extension ShelfController: ItemListViewDelegate {
         let renamed = try storage.rename(item.url, to: name)
         items[index] = ShelfItem(id: item.id, url: renamed, origin: item.origin)
         shelfView.setItems(items)
+        noteChange()
     }
 
     func itemListView(_ view: ItemListView, didDragOutItemsWithIDs ids: Set<UUID>, operation: NSDragOperation) {
@@ -557,8 +724,8 @@ extension ShelfController: ItemListViewDelegate {
         Log.shelf.notice(
             "Dragged \(ids.count, privacy: .public) item(s) out of the list (moved or trashed); \(self.items.count, privacy: .public) left"
         )
-        // As with the pile: once everything has been moved away, the shelf has done its job.
-        if items.isEmpty {
+        // As with the pile: once everything has been moved away, the shelf has done its job, unless it is pinned.
+        if items.isEmpty, !isPinned {
             close()
         }
     }
@@ -632,5 +799,30 @@ extension DroppedContent {
         case .webLinks(let urls): "\(urls.count) web link(s)"
         case .text: "text"
         }
+    }
+}
+
+extension ShelfColor {
+    var title: String { rawValue.capitalized }
+}
+
+/// A menu item that runs a closure, for menus built by types that aren't Objective-C objects.
+@MainActor
+final class ActionMenuItem: NSMenuItem {
+    private let handler: () -> Void
+
+    init(_ title: String, enabled: Bool = true, handler: @escaping () -> Void) {
+        self.handler = handler
+        super.init(title: title, action: enabled ? #selector(runHandler) : nil, keyEquivalent: "")
+        target = self
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    @objc private func runHandler() {
+        handler()
     }
 }

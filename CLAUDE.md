@@ -31,10 +31,12 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
   Accessibility for the terminal) and `.build/qa/holdall-qa-dragsource`, then check the logs and the files on disk.
 - Docking without real input: `-HoldallDebugDock YES` moves a shelf through its move handlers and logs `Dock check`
   lines (where it ended up, docked or not).
-- Snapshot, drop and dock-check runs leave the installed copy running. `make run`, and drag and shake tests, need it
-  quit: it would open shelves for the same shakes. For tests, quit it normally (`make quit-installed`) so its shelves
-  are archived, and relaunch it afterwards (`open ~/Applications/Holdall.app`). Force-quit only debug instances, by
-  their own name: `pkill -9 -x HoldallDebug`.
+- Pinning: `-HoldallDebugPin YES` takes a shelf through pin, name, dock, hide, show, quit and unpin, and logs
+  `Pin check` lines (what the pinned shelves hold at each step).
+- Snapshot, drop, dock-check and pin-check runs leave the installed copy running. `make run`, and drag and shake
+  tests, need it quit: it would open shelves for the same shakes. For tests, quit it normally (`make quit-installed`)
+  so its shelves are archived, and relaunch it afterwards (`open ~/Applications/Holdall.app`). Force-quit only debug
+  instances, by their own name: `pkill -9 -x HoldallDebug`.
 
 ## Rules
 

@@ -1,14 +1,14 @@
 import AppKit
 import ShelfCore
 
-/// Edits a name label in place, the way Finder does: the base name is selected, Return or clicking
-/// elsewhere commits, Escape cancels. The label shows the display name again when editing ends.
+/// Edits a name label in place, the way Finder does: the name (or a file's base name) is selected, Return or
+/// clicking elsewhere commits, Escape cancels. The label shows its own text again when editing ends.
 @MainActor
 final class RenameEditor: NSObject, NSTextFieldDelegate {
     private weak var field: NSTextField?
     private let editableName: String
-    /// Whether the extension is left out of the edited text (link files), so all of it is the base name.
-    private let hidesExtension: Bool
+    /// The part of `editableName` selected when editing begins.
+    private let selection: NSRange
     private let displayName: String
     private let restoredTextColor: NSColor?
     private let onCommit: (String) -> Void
@@ -16,20 +16,37 @@ final class RenameEditor: NSObject, NSTextFieldDelegate {
     private var isFinished = false
 
     /// - Parameters:
-    ///   - onCommit: Called with the typed name when it changed. A hidden extension (links) is not shown
-    ///     while editing, so the typed name may lack it; `FileRename.resolvedName` adds it back.
+    ///   - text: What editing starts from, all of it selected.
+    ///   - displayName: What the label shows again once editing ends.
+    ///   - onCommit: Called with the typed text when it changed.
     ///   - onFinish: Called once editing has ended, committed or not.
     init(
-        field: NSTextField, fileName: String, displayName: String, onCommit: @escaping (String) -> Void,
-        onFinish: @escaping () -> Void
+        field: NSTextField, text: String, selection: NSRange? = nil, displayName: String,
+        onCommit: @escaping (String) -> Void, onFinish: @escaping () -> Void
     ) {
         self.field = field
-        editableName = FileRename.editableName(fileName: fileName, displayName: displayName)
-        hidesExtension = editableName != fileName
+        editableName = text
+        self.selection = selection ?? NSRange(location: 0, length: text.utf16.count)
         self.displayName = displayName
         self.restoredTextColor = field.textColor
         self.onCommit = onCommit
         self.onFinish = onFinish
+    }
+
+    /// Edits a file's name, its base name selected. A hidden extension (links) is not shown while editing, so the
+    /// typed name passed to `onCommit` may lack it; `FileRename.resolvedName` adds it back.
+    convenience init(
+        field: NSTextField, fileName: String, displayName: String, onCommit: @escaping (String) -> Void,
+        onFinish: @escaping () -> Void
+    ) {
+        let editable = FileRename.editableName(fileName: fileName, displayName: displayName)
+        // With the extension hidden, all of the edited text is the base name.
+        let selection =
+            editable != fileName
+            ? NSRange(location: 0, length: editable.utf16.count) : FileRename.baseNameRange(of: editable)
+        self.init(
+            field: field, text: editable, selection: selection, displayName: displayName, onCommit: onCommit,
+            onFinish: onFinish)
     }
 
     func begin() {
@@ -46,9 +63,7 @@ final class RenameEditor: NSObject, NSTextFieldDelegate {
             finish(commit: false)
             return
         }
-        field.currentEditor()?.selectedRange =
-            hidesExtension
-            ? NSRange(location: 0, length: editableName.utf16.count) : FileRename.baseNameRange(of: editableName)
+        field.currentEditor()?.selectedRange = selection
     }
 
     /// Ends editing, keeping what was typed.

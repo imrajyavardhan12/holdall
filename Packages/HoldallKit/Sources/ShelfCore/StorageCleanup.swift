@@ -1,6 +1,18 @@
 import Foundation
 
 extension ItemStorage {
+    /// Everything that keeps an item in storage: the files on open shelves and in each saved list of shelves
+    /// (recent, pinned). `nil` when a saved list is unknown because it failed to load: it may hold anything, so
+    /// nothing may be cleaned up.
+    public static func cleanupReferences(open: [URL], saved: [[URL]?]) -> [URL]? {
+        var references = open
+        for list in saved {
+            guard let list else { return nil }
+            references += list
+        }
+        return references
+    }
+
     /// Deletes item directories that nothing refers to any more: Holdall's copies of dropped text, pictures
     /// and links once no open or restorable shelf holds them (ADR 0004).
     ///

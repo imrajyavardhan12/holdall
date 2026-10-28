@@ -1,6 +1,7 @@
 #if DEBUG
     import AppKit
     import QuickLookUI
+    import ShelfCore
 
     /// QA hook, Debug builds only: opens a shelf filled with sample images, a folder and a text item, and
     /// renders it to PNG files in the app's temporary directory (resting, drop-highlight, item grid and
@@ -57,6 +58,11 @@
                 try? await Task.sleep(for: .seconds(2.5))
                 shelf.debugRender(to: directory.appendingPathComponent("shelf.png"), highlighted: false)
                 shelf.debugRender(to: directory.appendingPathComponent("shelf-drop.png"), highlighted: true)
+                // Named and tinted (the glass tint itself doesn't show in layer renders; the caption does).
+                shelf.label = ShelfLabel(name: "Invoices", color: .green)
+                try? await Task.sleep(for: .seconds(0.5))
+                shelf.debugRender(to: directory.appendingPathComponent("shelf-labeled.png"), highlighted: false)
+                shelf.label = ShelfLabel()
 
                 let list = shelf.debugItemList
                 shelf.expand()

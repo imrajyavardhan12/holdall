@@ -20,6 +20,10 @@ final class ShelfBackdrop {
     var isHighlighted = false {
         didSet { if isHighlighted != oldValue { render() } }
     }
+    /// The shelf's color, if it has one (`ShelfLabel`).
+    var tint: NSColor? {
+        didSet { if tint != oldValue { render() } }
+    }
 
     private let renderer: (ShelfBackdrop) -> Void
     private let installContent: (NSView) -> Void
@@ -66,6 +70,8 @@ final class ShelfBackdrop {
                 glass.style = backdrop.style == .clear ? .clear : .regular
                 if backdrop.isHighlighted {
                     glass.tintColor = highlightTint
+                } else if let tint = backdrop.tint {
+                    glass.tintColor = tint
                 } else if backdrop.style == .glass, backdrop.isDark {
                     // A light dim keeps content legible over bright windows in Dark Mode
                     // without losing the see-through look.
@@ -90,11 +96,17 @@ final class ShelfBackdrop {
         effect.layer?.cornerCurve = .continuous
         effect.layer?.masksToBounds = true
         effect.layer?.borderWidth = 2
+        // The blur has no tint of its own: a colored layer over it, under the content.
+        let tintLayer = CALayer()
+        tintLayer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        effect.layer?.addSublayer(tintLayer)
         return ShelfBackdrop(
             view: effect,
             drawsOwnShadow: false,
             renderer: { backdrop in
                 effect.material = backdrop.style == .clear ? .fullScreenUI : .popover
+                tintLayer.frame = effect.bounds
+                tintLayer.backgroundColor = backdrop.tint?.cgColor
                 effect.layer?.borderColor =
                     backdrop.isHighlighted ? highlightTint.withAlphaComponent(0.8).cgColor : NSColor.clear.cgColor
             },

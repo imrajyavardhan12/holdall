@@ -1,0 +1,440 @@
+import Foundation
+import Testing
+
+@testable import ShelfCore
+
+@Suite("PinnedShelfStore")
+struct PinnedShelfStoreTests {
+    let scratch: TemporaryDirectory
+    let storeURL: URL
+
+    init() throws {
+        scratch = try TemporaryDirectory()
+        storeURL = scratch.url.appendingPathComponent("PinnedShelves.json")
+    }
+
+    private func makeStore() -> PinnedShelfStore {
+        PinnedShelfStore(fileURL: storeURL, policy: .plain)
+    }
+
+    private func reloaded() throws -> PinnedShelfStore {
+        let store = makeStore()
+        try store.load()
+        return store
+    }
+
+    @Test func missingFileLoadsAsEmpty() throws {
+        #expect(try reloaded().shelves.isEmpty)
+    }
+
+    @Test func aPinnedShelfSurvivesAReloadWithEverythingAboutIt() throws {
+        let file = try scratch.makeFile(named: "invoice.pdf")
+        let store = makeStore()
+        let id = UUID()
+        let placement = PinnedShelf.Placement(x: -151, y: 371, dockedEdge: .left)
+        let saved = try store.save(
+            id: id, label: ShelfLabel(name: "Invoices", color: .green),
+            items: [ShelfItem(url: file, origin: .userFile)],
+            placement: placement, isOpen: true
+        ).shelf
+
+        let shelf = try #require(try reloaded().shelves.first)
+        #expect(shelf == saved)
+        #expect(shelf.id == id)
+        #expect(shelf.label == ShelfLabel(name: "Invoices", color: .green))
+        #expect(shelf.placement == placement)
+        #expect(shelf.isOpen)
+        #expect(shelf.items.map(\.displayName) == ["invoice.pdf"])
+    }
+
+    @Test func anEmptyShelfCanBePinned() throws {
+        // A pinned shelf is a place to drop things, even with nothing on it yet.
+        let store = makeStore()
+        try store.save(id: UUID(), label: ShelfLabel(name: "To Upload"), items: [], placement: nil, isOpen: true)
+        #expect(try reloaded().shelves.map(\.label.name) == ["To Upload"])
+    }
+
+    @Test func savingAgainUpdatesTheShelfInPlace() throws {
+        let a = try scratch.makeFile(named: "a.txt")
+        let b = try scratch.makeFile(named: "b.txt")
+        let store = makeStore()
+        let first = UUID()
+        let second = UUID()
+        try store.save(id: first, label: ShelfLabel(), items: [], placement: nil, isOpen: true)
+        try store.save(id: second, label: ShelfLabel(), items: [], placement: nil, isOpen: true)
+        try store.save(
+            id: first, label: ShelfLabel(name: "Renamed"),
+            items: [ShelfItem(url: a, origin: .userFile), ShelfItem(url: b, origin: .userFile)], placement: nil,
+            isOpen: true)
+
+        let shelves = try reloaded().shelves
+        #expect(shelves.map(\.id) == [first, second])
+        #expect(shelves.first?.label.name == "Renamed")
+        #expect(shelves.first?.items.count == 2)
+    }
+
+    @Test func hidingKeepsEverythingElse() throws {
+        let file = try scratch.makeFile(named: "kept.txt")
+        let store = makeStore()
+        let id = UUID()
+        try store.save(
+            id: id, label: ShelfLabel(name: "Kept"), items: [ShelfItem(url: file, origin: .userFile)], placement: nil,
+            isOpen: true)
+        try store.save(
+            id: id, label: ShelfLabel(name: "Kept"), items: [ShelfItem(url: file, origin: .userFile)], placement: nil,
+            isOpen: false)
+
+        let shelf = try #require(try reloaded().shelf(id: id))
+        #expect(!shelf.isOpen)
+        #expect(shelf.label.name == "Kept")
+        #expect(shelf.items.count == 1)
+    }
+
+    @Test func unpinningRemovesTheShelf() throws {
+        let store = makeStore()
+        let id = UUID()
+        try store.save(id: id, label: ShelfLabel(), items: [], placement: nil, isOpen: true)
+        try store.remove(id: id)
+        #expect(try reloaded().shelves.isEmpty)
+    }
+
+    @Test func pinnedFilesAreReportedEvenWhileHiddenAndOnceGone() throws {
+        let storage = ItemStorage(rootDirectory: scratch.url.appendingPathComponent("Items"))
+        let note = try storage.writeText("pinned note")
+        let store = makeStore()
+        let id = UUID()
+        try store.save(
+            id: id, label: ShelfLabel(), items: [ShelfItem(url: note, origin: .materialized)], placement: nil,
+            isOpen: false)
+
+        let store2 = try reloaded()
+        let path = ItemStorage.resolvedPath(of: note)
+        #expect(store2.referencedFiles.map(ItemStorage.resolvedPath(of:)) == [path])
+        try FileManager.default.removeItem(at: note)
+        #expect(store2.referencedFiles.map(ItemStorage.resolvedPath(of:)) == [path])
+    }
+
+    @Test func restoringBringsBackTheFilesThatAreStillThere() throws {
+        let kept = try scratch.makeFile(named: "kept.txt")
+        let gone = try scratch.makeFile(named: "gone.txt")
+        let store = makeStore()
+        let id = UUID()
+        let shelf = try store.save(
+            id: id, label: ShelfLabel(),
+            items: [ShelfItem(url: kept, origin: .userFile), ShelfItem(url: gone, origin: .userFile)], placement: nil,
+            isOpen: false
+        ).shelf
+        try FileManager.default.removeItem(at: gone)
+
+        let restored = store.restore(shelf)
+        #expect(restored.items.map(\.url.lastPathComponent) == ["kept.txt"])
+        #expect(restored.unavailableCount == 1)
+    }
+
+    @Test func savingAgainKeepsEachItemsBookmark() throws {
+        // A file reachable only through its bookmark (restored from a pinned shelf) may not be bookmarkable
+        // again once access ends; the bookmark made when it was pinned still finds it.
+        let file = try scratch.makeFile(named: "kept.txt")
+        let store = makeStore()
+        let id = UUID()
+        let item = ShelfItem(url: file, origin: .userFile)
+        let first = try store.save(id: id, label: ShelfLabel(), items: [item], placement: nil, isOpen: true).shelf
+        // Gone for now: a new bookmark can't be made, but the item is still the same one.
+        try FileManager.default.removeItem(at: file)
+        let second = try store.save(
+            id: id, label: ShelfLabel(name: "Renamed"), items: [item], placement: nil, isOpen: true
+        ).shelf
+        #expect(second.items == first.items)
+    }
+
+    @Test func aRenamedFileKeepsItsBookmarkAndTakesItsNewName() throws {
+        let file = try scratch.makeFile(named: "draft.txt")
+        let store = makeStore()
+        let id = UUID()
+        let item = ShelfItem(url: file, origin: .userFile)
+        let first = try store.save(id: id, label: ShelfLabel(), items: [item], placement: nil, isOpen: true).shelf
+        let renamed = scratch.url.appendingPathComponent("final.txt")
+        try FileManager.default.moveItem(at: file, to: renamed)
+
+        let second = try store.save(
+            id: id, label: ShelfLabel(), items: [ShelfItem(id: item.id, url: renamed, origin: .userFile)],
+            placement: nil, isOpen: true
+        ).shelf
+        #expect(second.items.map(\.bookmark) == first.items.map(\.bookmark))
+        #expect(second.items.map(\.displayName) == ["final.txt"])
+    }
+
+    @Test func aShownShelfKeepsItsItemsIdentity() throws {
+        let file = try scratch.makeFile(named: "a.txt")
+        let store = makeStore()
+        let item = ShelfItem(url: file, origin: .userFile)
+        let shelf = try store.save(id: UUID(), label: ShelfLabel(), items: [item], placement: nil, isOpen: false).shelf
+        #expect(try reloaded().restore(shelf).items.map(\.id) == [item.id])
+    }
+
+    @Test func itemsOnADriveThatIsntMountedStayPinned() throws {
+        let kept = try scratch.makeFile(named: "kept.txt")
+        let away = try scratch.makeFile(named: "away.txt")
+        let store = makeStore()
+        let id = UUID()
+        let shelf = try store.save(
+            id: id, label: ShelfLabel(),
+            items: [ShelfItem(url: kept, origin: .userFile), ShelfItem(url: away, origin: .userFile)], placement: nil,
+            isOpen: false
+        ).shelf
+        try FileManager.default.removeItem(at: away)
+        // Out of reach (its drive isn't mounted, or access was refused): kept.
+        let restored = store.restore(shelf)
+        #expect(restored.items.map(\.url.lastPathComponent) == ["kept.txt"])
+
+        try store.save(id: id, label: ShelfLabel(), items: restored.items, placement: nil, isOpen: true)
+        try Data("back".utf8).write(to: away)
+        let again = try #require(try reloaded().shelf(id: id))
+        #expect(store.restore(again).items.map(\.url.lastPathComponent).sorted() == ["away.txt", "kept.txt"])
+    }
+
+    @Test func unavailableItemsCanBeForgotten() throws {
+        let kept = try scratch.makeFile(named: "kept.txt")
+        let gone = try scratch.makeFile(named: "gone.txt")
+        let store = makeStore()
+        let id = UUID()
+        let shelf = try store.save(
+            id: id, label: ShelfLabel(),
+            items: [ShelfItem(url: kept, origin: .userFile), ShelfItem(url: gone, origin: .userFile)], placement: nil,
+            isOpen: false
+        ).shelf
+        try FileManager.default.removeItem(at: gone)
+        let restored = store.restore(shelf)
+        #expect(store.unavailableCount(id: id) == 1)
+
+        try store.forgetUnavailableItems(id: id)
+        try store.save(id: id, label: ShelfLabel(), items: restored.items, placement: nil, isOpen: true)
+        #expect(try reloaded().shelf(id: id)?.items.map(\.displayName) == ["kept.txt"])
+        #expect(store.unavailableCount(id: id) == 0)
+    }
+
+    @Test func anUnavailableItemKeepsItsPlace() throws {
+        let files = try ["a.txt", "b.txt", "c.txt"].map { try scratch.makeFile(named: $0) }
+        let store = makeStore()
+        let id = UUID()
+        let shelf = try store.save(
+            id: id, label: ShelfLabel(), items: files.map { ShelfItem(url: $0, origin: .userFile) }, placement: nil,
+            isOpen: false
+        ).shelf
+        try FileManager.default.removeItem(at: files[0])
+        let restored = store.restore(shelf)
+        try store.save(id: id, label: ShelfLabel(), items: restored.items, placement: nil, isOpen: true)
+        #expect(try reloaded().shelf(id: id)?.items.map(\.displayName) == ["a.txt", "b.txt", "c.txt"])
+    }
+
+    @Test func anUnavailableItemStaysBeforeTheItemsThatFollowedIt() throws {
+        let files = try ["a.txt", "u.txt", "b.txt"].map { try scratch.makeFile(named: $0) }
+        let store = makeStore()
+        let id = UUID()
+        let shelf = try store.save(
+            id: id, label: ShelfLabel(), items: files.map { ShelfItem(url: $0, origin: .userFile) }, placement: nil,
+            isOpen: false
+        ).shelf
+        try FileManager.default.removeItem(at: files[1])
+        let restored = store.restore(shelf)
+        // The user removed a.txt; u.txt still belongs before b.txt.
+        try store.save(
+            id: id, label: ShelfLabel(), items: Array(restored.items.dropFirst()), placement: nil, isOpen: true)
+        #expect(try reloaded().shelf(id: id)?.items.map(\.displayName) == ["u.txt", "b.txt"])
+    }
+
+    @Test func unpinningAndPinningAgainKeepsUnavailableItems() throws {
+        let kept = try scratch.makeFile(named: "kept.txt")
+        let away = try scratch.makeFile(named: "away.txt")
+        let store = makeStore()
+        let id = UUID()
+        let shelf = try store.save(
+            id: id, label: ShelfLabel(),
+            items: [ShelfItem(url: kept, origin: .userFile), ShelfItem(url: away, origin: .userFile)], placement: nil,
+            isOpen: false
+        ).shelf
+        try FileManager.default.removeItem(at: away)
+        let restored = store.restore(shelf)
+        try store.remove(id: id)
+        try store.save(id: id, label: ShelfLabel(), items: restored.items, placement: nil, isOpen: true)
+        #expect(try reloaded().shelf(id: id)?.items.map(\.displayName) == ["kept.txt", "away.txt"])
+        #expect(store.unavailableCount(id: id) == 1)
+    }
+
+    @Test func unpinningAndPinningAgainKeepsSavedBookmarks() throws {
+        // An item findable only through the bookmark saved when it was pinned (renamed since, the shelf still
+        // holding its old address) must survive an unpin and a pin again.
+        let file = try scratch.makeFile(named: "report.txt")
+        let store = makeStore()
+        let id = UUID()
+        let item = ShelfItem(url: file, origin: .userFile)
+        try store.save(id: id, label: ShelfLabel(), items: [item], placement: nil, isOpen: true)
+        try FileManager.default.moveItem(at: file, to: scratch.url.appendingPathComponent("renamed.txt"))
+        try store.remove(id: id)
+
+        let repinned = try store.save(id: id, label: ShelfLabel(), items: [item], placement: nil, isOpen: true)
+        #expect(repinned.unsaved.isEmpty)
+        #expect(repinned.shelf.items.count == 1)
+    }
+
+    @Test func anUnavailableItemBackOnTheShelfIsNoLongerCounted() throws {
+        let file = try scratch.makeFile(named: "file.txt")
+        let store = makeStore()
+        let id = UUID()
+        let shelf = try store.save(
+            id: id, label: ShelfLabel(), items: [ShelfItem(url: file, origin: .userFile)], placement: nil,
+            isOpen: false
+        ).shelf
+        try FileManager.default.removeItem(at: file)
+        _ = store.restore(shelf)
+        try Data("back".utf8).write(to: file)
+        // Dropped again as a new item, then removed by the user: it doesn't come back.
+        try store.save(
+            id: id, label: ShelfLabel(), items: [ShelfItem(url: file, origin: .userFile)], placement: nil, isOpen: true)
+        #expect(store.unavailableCount(id: id) == 0)
+        try store.save(id: id, label: ShelfLabel(), items: [], placement: nil, isOpen: true)
+        #expect(try reloaded().shelf(id: id)?.items.isEmpty == true)
+    }
+
+    @Test func itemsArrivingAfterAShelfIsHiddenJoinIt() throws {
+        let first = try scratch.makeFile(named: "first.txt")
+        let late = try scratch.makeFile(named: "late.txt")
+        let store = makeStore()
+        let id = UUID()
+        try store.save(
+            id: id, label: ShelfLabel(name: "Kept"), items: [ShelfItem(url: first, origin: .userFile)],
+            placement: nil, isOpen: false)
+        let unsaved = try store.add([ShelfItem(url: late, origin: .userFile)], toShelf: id)
+        #expect(unsaved.isEmpty)
+        let shelf = try #require(try reloaded().shelf(id: id))
+        #expect(shelf.items.map(\.displayName) == ["first.txt", "late.txt"])
+        #expect(shelf.label.name == "Kept")
+        #expect(!shelf.isOpen)
+    }
+
+    @Test func itemsArrivingForAnUnpinnedShelfDontPinItAgain() throws {
+        let late = try scratch.makeFile(named: "late.txt")
+        let store = makeStore()
+        let item = ShelfItem(url: late, origin: .userFile)
+        #expect(try store.add([item], toShelf: UUID()) == [item])
+        #expect(try reloaded().shelves.isEmpty)
+    }
+
+    @Test func anItemBackInReachIsNotKeptTwice() throws {
+        let file = try scratch.makeFile(named: "file.txt")
+        let store = makeStore()
+        let id = UUID()
+        let shelf = try store.save(
+            id: id, label: ShelfLabel(), items: [ShelfItem(url: file, origin: .userFile)], placement: nil,
+            isOpen: false
+        ).shelf
+        try FileManager.default.removeItem(at: file)
+        _ = store.restore(shelf)
+        try Data("back".utf8).write(to: file)
+        // Its drive came back and the same file was dropped again, as a new item.
+        try store.save(
+            id: id, label: ShelfLabel(), items: [ShelfItem(url: file, origin: .userFile)], placement: nil, isOpen: true)
+        #expect(try reloaded().shelf(id: id)?.items.count == 1)
+    }
+
+    @Test func aFailedWriteChangesNothing() throws {
+        // Its folder can't be made: a file is in the way.
+        let blocker = try scratch.makeFile(named: "blocker")
+        let store = PinnedShelfStore(fileURL: blocker.appendingPathComponent("PinnedShelves.json"), policy: .plain)
+        #expect(throws: (any Error).self) {
+            try store.save(id: UUID(), label: ShelfLabel(), items: [], placement: nil, isOpen: true)
+        }
+        #expect(store.shelves.isEmpty)
+    }
+
+    @Test func reportsItemsThatCouldNotBeSaved() throws {
+        let store = makeStore()
+        let missing = ShelfItem(url: scratch.url.appendingPathComponent("never-existed.txt"), origin: .userFile)
+        let result = try store.save(id: UUID(), label: ShelfLabel(), items: [missing], placement: nil, isOpen: true)
+        #expect(result.unsaved == [missing])
+    }
+
+    @Test func aFileFromANewerVersionIsNotRead() throws {
+        try Data(#"{"version": 2, "shelves": []}"#.utf8).write(to: storeURL)
+        #expect(throws: PinnedShelfStore.StoreError.unsupportedVersion(2)) { try makeStore().load() }
+    }
+
+    @Test func aColorOrEdgeFromANewerVersionIsDroppedNotFatal() throws {
+        let json = """
+            {"version": 1, "shelves": [{"id": "\(UUID().uuidString)", "isOpen": true, "items": [],
+            "label": {"name": "Later", "color": "teal"}, "placement": {"x": 10, "y": 20, "dockedEdge": "top"}}]}
+            """
+        try Data(json.utf8).write(to: storeURL)
+        let shelf = try #require(try reloaded().shelves.first)
+        #expect(shelf.label == ShelfLabel(name: "Later"))
+        #expect(shelf.placement == PinnedShelf.Placement(x: 10, y: 20, dockedEdge: nil))
+    }
+}
+
+@Suite("ShelfLabel")
+struct ShelfLabelTests {
+    @Test func namesAreTidied() {
+        #expect(ShelfLabel(name: "  Invoices \n").name == "Invoices")
+        #expect(ShelfLabel(name: "Two\nLines").name == "Two Lines")
+        #expect(ShelfLabel(name: "   ").name == nil)
+        #expect(ShelfLabel(name: "").name == nil)
+        #expect(ShelfLabel(name: nil).name == nil)
+    }
+
+    @Test func longNamesAreCut() {
+        let long = String(repeating: "é", count: 100)
+        #expect(ShelfLabel(name: long).name?.count == ShelfLabel.maximumNameLength)
+    }
+
+    @Test func anEmptyLabelIsEmpty() {
+        #expect(ShelfLabel().isEmpty)
+        #expect(!ShelfLabel(name: "A").isEmpty)
+        #expect(!ShelfLabel(color: .blue).isEmpty)
+    }
+
+    @Test func aShelfIsTitledByItsNameOrWhatIsOnIt() {
+        #expect(ShelfLabel(name: "Trip").title(forItemsNamed: ["a.jpg"]) == "Trip")
+        #expect(ShelfLabel().title(forItemsNamed: []) == "Empty Shelf")
+        #expect(ShelfLabel().title(forItemsNamed: ["Report.pdf"]) == "Report.pdf")
+        #expect(ShelfLabel().title(forItemsNamed: ["Report.pdf", "b", "c"]) == "Report.pdf and 2 more")
+    }
+
+    @Test func aLabelSurvivesEncoding() throws {
+        let label = ShelfLabel(name: "Photos", color: .purple)
+        let decoded = try JSONDecoder().decode(ShelfLabel.self, from: JSONEncoder().encode(label))
+        #expect(decoded == label)
+    }
+}
+
+@Suite("Recent shelves with labels")
+struct RecentShelfLabelTests {
+    @Test func aClosedShelfKeepsItsLabel() throws {
+        let scratch = try TemporaryDirectory()
+        let file = try scratch.makeFile(named: "a.txt")
+        let url = scratch.url.appendingPathComponent("RecentShelves.json")
+        let archive = RecentShelfArchive(fileURL: url, policy: .plain)
+        try archive.archive(
+            items: [ShelfItem(url: file, origin: .userFile)], label: ShelfLabel(name: "Trip", color: .orange))
+
+        let reloaded = RecentShelfArchive(fileURL: url, policy: .plain)
+        try reloaded.load()
+        #expect(reloaded.shelves.first?.label == ShelfLabel(name: "Trip", color: .orange))
+    }
+}
+
+@Suite("Cleanup references")
+struct CleanupReferencesTests {
+    let open = [URL(fileURLWithPath: "/a")]
+    let recent = [URL(fileURLWithPath: "/b")]
+    let pinned = [URL(fileURLWithPath: "/c")]
+
+    @Test func everyKindOfShelfCounts() {
+        #expect(ItemStorage.cleanupReferences(open: open, saved: [recent, pinned]) == open + recent + pinned)
+    }
+
+    @Test func nothingIsCleanedUpWhileAListOfShelvesIsUnknown() {
+        // A list that failed to load may hold anything.
+        #expect(ItemStorage.cleanupReferences(open: open, saved: [recent, nil]) == nil)
+        #expect(ItemStorage.cleanupReferences(open: open, saved: [nil, pinned]) == nil)
+    }
+}

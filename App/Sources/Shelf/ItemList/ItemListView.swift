@@ -144,6 +144,7 @@ final class ItemListView: NSView {
     /// Ends a rename in progress, keeping what was typed.
     func finishRename() {
         renameEditor?.commit()
+        shelfNameEditor?.commit()
     }
 
     /// Gives the grid or table keyboard focus.
@@ -154,7 +155,7 @@ final class ItemListView: NSView {
     /// Returns to the shelf's top level and ends any rename, Quick Look or pending work. Keeps the
     /// previews and sizes of shelf items, drops those of folder contents.
     func reset() {
-        renameEditor?.commit()
+        finishRename()
         endQuickLook()
         for task in imageLoads.values { task.cancel() }
         for task in factsLoads.values { task.cancel() }
@@ -318,7 +319,7 @@ final class ItemListView: NSView {
         let previous: ItemBrowser = mode == .grid ? table : grid
         let selection = keepingSelection ? previous.selectedIndexes : []
         let hadFocus = window?.firstResponder === previous.keyView
-        renameEditor?.commit()
+        finishRename()
         previous.removeFromSuperview()
         previous.host = nil
 
@@ -433,7 +434,7 @@ final class ItemListView: NSView {
     // MARK: Folders
 
     private func enter(_ folder: URL) {
-        renameEditor?.commit()
+        finishRename()
         // A preview of what was listed would outlive it: the folder's entries arrive later.
         endQuickLook()
         navigation.enter(folder)
@@ -442,7 +443,7 @@ final class ItemListView: NSView {
 
     @objc private func goBack() {
         guard !navigation.isAtTop else { return }
-        renameEditor?.commit()
+        finishRename()
         endQuickLook()
         guard let leaving = navigation.goBack() else { return }
         if !navigation.isAtTop {
@@ -520,14 +521,44 @@ final class ItemListView: NSView {
 
     private func renderChrome() {
         backButton.isHidden = navigation.isAtTop
+        guard shelfNameEditor == nil else { return renderBody() }
         if let folder = navigation.current {
             titleField.stringValue = FileManager.default.displayName(atPath: folder.path)
             titleField.toolTip = folder.path
         } else {
-            titleField.stringValue = "Shelf"
+            titleField.stringValue = shelfTitle
             titleField.toolTip = nil
         }
+        renderBody()
+    }
 
+    private var shelfTitle: String { shelfName ?? "Shelf" }
+
+    /// The shelf's name, shown at the top of the list in place of "Shelf".
+    var shelfName: String? {
+        didSet { if shelfName != oldValue { renderChrome() } }
+    }
+
+    private var shelfNameEditor: RenameEditor?
+
+    /// Edits the shelf's name in the header. Only at the top of the list, where the header shows it.
+    /// - Returns: Whether editing began.
+    @discardableResult
+    func beginRenamingShelf(onCommit: @escaping (String) -> Void) -> Bool {
+        guard navigation.isAtTop, shelfNameEditor == nil else { return false }
+        finishRename()
+        let editor = RenameEditor(
+            field: titleField, text: shelfName ?? "", displayName: shelfTitle, onCommit: onCommit,
+            onFinish: { [weak self] in
+                self?.shelfNameEditor = nil
+                self?.renderChrome()
+            })
+        shelfNameEditor = editor
+        editor.begin()
+        return shelfNameEditor != nil
+    }
+
+    private func renderBody() {
         if navigation.isLoading {
             emptyField.stringValue = "Loading…"
         } else if entries.isEmpty {
@@ -629,7 +660,7 @@ final class ItemListView: NSView {
 
     @objc func removeSelection(_ sender: Any?) {
         // A rename in progress holds back list updates (`setShelfItems`): finish it so the removal shows.
-        renameEditor?.commit()
+        finishRename()
         let ids = Set(selectedEntries.compactMap(\.item?.id))
         guard !ids.isEmpty, navigation.isAtTop else {
             NSSound.beep()
@@ -649,7 +680,7 @@ final class ItemListView: NSView {
             }
             return
         }
-        renameEditor?.commit()
+        finishRename()
         let editor = RenameEditor(
             field: field, fileName: item.url.lastPathComponent, displayName: entries[index].displayName,
             onCommit: { [weak self] name in self?.rename(item, to: name) },
@@ -836,7 +867,7 @@ extension ItemListView: ItemBrowserHost {
         if draggedEntries.contains(where: { $0.id == renamingEntryID }) {
             renameEditor?.cancel()
         } else {
-            renameEditor?.commit()
+            finishRename()
         }
     }
 
@@ -976,9 +1007,10 @@ private final class ModeToggle: NSView {
     }
 }
 
-/// A label that lets clicks through, so the shelf can be moved by dragging the header or footer.
+/// A label that lets clicks through, so the shelf can be moved by dragging the header or footer, except while it is
+/// being edited.
 private final class PassthroughLabel: NSTextField {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func hitTest(_ point: NSPoint) -> NSView? { isEditable ? super.hitTest(point) : nil }
 }
 
 extension NSLayoutConstraint {
