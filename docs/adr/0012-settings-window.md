@@ -40,7 +40,7 @@ docking couldn't be turned off.
   them alone, since this version doesn't show them. A saved value that can't be read (damaged data, data from a
   later version, or not data at all) leaves the defaults in use, and the window says so. It is never written over:
   the first change copies it to `keyboardShortcuts.unreadable` first, replacing anything copied there before
-  (`ShortcutStore`, tested).
+  (`SettingStore`, tested; ADR 0013 made it generic).
 - **Docking can be turned off** (Shelves pane, on by default). Turned off, a docked shelf slides out against its
   edge and stays there undocked, and no shelf docks until it is turned on again. A pinned shelf saved docked
   shows slid out, undocked, while it is off.

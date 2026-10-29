@@ -68,7 +68,7 @@ final class ShelfCoordinator {
         }
     }
 
-    /// Opens an empty shelf centered on `point`, or near the pointer when `point` is `nil`.
+    /// Opens an empty shelf centered on `point`, or where Settings says new shelves open when `point` is `nil`.
     @discardableResult
     func openShelf(at point: CGPoint? = nil) -> ShelfController {
         let shelf = makeShelf()
@@ -76,8 +76,8 @@ final class ShelfCoordinator {
         return shelf
     }
 
-    /// Opens a shelf near the pointer holding what the clipboard holds. Returns `false`, opening nothing, when the
-    /// clipboard holds nothing a shelf takes.
+    /// Opens a shelf where Settings says new shelves open, holding what the clipboard holds. Returns `false`, opening
+    /// nothing, when the clipboard holds nothing a shelf takes.
     @discardableResult
     func openShelfFromClipboard() -> Bool {
         // Read first: a shelf is made only when there is something to put on it.
@@ -200,9 +200,25 @@ final class ShelfCoordinator {
             storage: storage, preferences: preferences, thumbnails: thumbnails)
     }
 
+    /// Shows a new shelf centered on `point`, or where Settings says new shelves open (ADR 0013).
     private func present(_ shelf: ShelfController, at point: CGPoint?) {
+        // Placed before it counts as open, so it doesn't step aside from itself.
+        let frame = frame(forNewShelfAt: point)
         register(shelf)
-        shelf.show(centeredAt: point ?? NSEvent.mouseLocation)
+        shelf.show(in: frame)
+    }
+
+    private func frame(forNewShelfAt point: CGPoint?) -> NSRect {
+        let screens = ShelfController.screens
+        if point == nil, preferences.newShelfLocation == .lastPlace, let place = preferences.lastShelfPlace,
+            let frame = NewShelfPlacement.atLastPlace(
+                place.origin, size: ShelfController.size, screens: screens,
+                occupied: shelves.map { CGPoint(x: $0.placement.x, y: $0.placement.y) })
+        {
+            return frame
+        }
+        return NewShelfPlacement.centered(
+            on: point ?? NSEvent.mouseLocation, size: ShelfController.size, screens: screens)
     }
 
     private func register(_ shelf: ShelfController) {
@@ -225,6 +241,10 @@ final class ShelfCoordinator {
         }
         shelf.onPinChange = { [weak self] shelf, pin in
             self?.setPinned(shelf, pin)
+        }
+        shelf.onMoved = { [weak self] moved in
+            let placement = moved.placement
+            self?.preferences.lastShelfPlace = LastShelfPlace(origin: CGPoint(x: placement.x, y: placement.y))
         }
         shelves.append(shelf)
     }

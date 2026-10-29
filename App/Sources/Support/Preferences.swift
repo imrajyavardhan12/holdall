@@ -1,6 +1,7 @@
 import Activation
 import AppKit
 import Combine
+import ShelfCore
 
 /// Modifier key that opens a shelf when held during a drag.
 enum TriggerModifier: String, CaseIterable {
@@ -72,6 +73,8 @@ final class Preferences: ObservableObject {
         static let collapsesItemListOnOutsideClick = "collapsesItemListOnOutsideClick"
         static let usesKeyboardShortcuts = "usesKeyboardShortcuts"
         static let docksShelves = "docksShelves"
+        static let newShelfLocation = "newShelfLocation"
+        static let lastShelfPlace = "lastShelfPlace"
     }
 
     /// Stored value for a disabled shake gesture.
@@ -83,16 +86,23 @@ final class Preferences: ObservableObject {
     var onChange: (() -> Void)?
 
     /// Read once: they are written only through `shortcutBindings`.
-    private let shortcuts: ShortcutStore
+    private let shortcuts: SettingStore<ShortcutBindings>
+    private let ignored: SettingStore<IgnoredApps>
 
     /// Whether saved shortcuts couldn't be read (damaged, or from a later version), so the defaults are in use.
     var shortcutsWereUnreadable: Bool { shortcuts.wasUnreadable }
+    /// Whether the saved ignored apps couldn't be read, so none are ignored.
+    var ignoredAppsWereUnreadable: Bool { ignored.wasUnreadable }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        shortcuts = ShortcutStore(values: defaults)
+        shortcuts = SettingStore(values: defaults, key: ShortcutBindings.defaultsKey)
+        ignored = SettingStore(values: defaults, key: IgnoredApps.defaultsKey)
         if let error = shortcuts.readError {
             Log.app.error("Saved keyboard shortcuts unreadable: \(String(describing: error), privacy: .public)")
+        }
+        if let error = ignored.readError {
+            Log.app.error("Saved ignored apps unreadable: \(String(describing: error), privacy: .public)")
         }
     }
 
@@ -159,9 +169,9 @@ final class Preferences: ObservableObject {
     }
 
     /// The global shortcut each action has (ADR 0012). Saved shortcuts that couldn't be read are set aside, never
-    /// written over (`ShortcutStore`).
+    /// written over (`SettingStore`).
     var shortcutBindings: ShortcutBindings {
-        get { shortcuts.bindings }
+        get { shortcuts.value }
         set {
             objectWillChange.send()
             do {
@@ -172,6 +182,34 @@ final class Preferences: ObservableObject {
             }
             onChange?()
         }
+    }
+
+    /// Apps that never open a shelf by a drag (ADR 0013). Saved ones that couldn't be read are set aside, never
+    /// written over (`SettingStore`).
+    var ignoredApps: IgnoredApps {
+        get { ignored.value }
+        set {
+            objectWillChange.send()
+            do {
+                try ignored.save(newValue)
+            } catch {
+                Log.app.error("Ignored apps not saved: \(error.localizedDescription, privacy: .public)")
+                return
+            }
+            onChange?()
+        }
+    }
+
+    /// Where a shelf opens that no drag opened (ADR 0013). Under the pointer by default.
+    var newShelfLocation: NewShelfLocation {
+        get { defaults.string(forKey: Key.newShelfLocation).flatMap(NewShelfLocation.init) ?? .pointer }
+        set { set(newValue.rawValue, forKey: Key.newShelfLocation) }
+    }
+
+    /// Where the user last left a shelf. Not a setting, so changing it doesn't notify anyone.
+    var lastShelfPlace: LastShelfPlace? {
+        get { defaults.data(forKey: Key.lastShelfPlace).flatMap(LastShelfPlace.init(data:)) }
+        set { defaults.set(try? newValue?.encoded(), forKey: Key.lastShelfPlace) }
     }
 
     var triggerModifier: TriggerModifier {

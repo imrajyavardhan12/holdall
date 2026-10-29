@@ -189,6 +189,14 @@
     extension SettingsWindowController {
         /// Renders each pane, light and dark, to PNG files in `directory`. The toolbar isn't part of the render.
         func debugRender(to directory: URL) async {
+            // Two ignored apps, so the list shows; put back afterwards.
+            let preferences = model.preferences
+            let ignored = preferences.ignoredApps
+            var sample = ignored
+            sample.add(IgnoredApps.App(bundleID: "com.apple.finder", name: "Finder"))
+            sample.add(IgnoredApps.App(bundleID: "com.apple.Safari", name: "Safari"))
+            preferences.ignoredApps = sample
+            defer { preferences.ignoredApps = ignored }
             show()
             for pane in Pane.allCases {
                 self.pane = pane

@@ -180,8 +180,8 @@ struct KeyboardShortcutKeyTests {
     }
 }
 
-@Suite("ShortcutStore")
-struct ShortcutStoreTests {
+@Suite("SettingStore")
+struct SettingStoreTests {
     /// `UserDefaults` in memory.
     final class Values: KeyValueStore {
         var values: [String: Any] = [:]
@@ -192,8 +192,8 @@ struct ShortcutStoreTests {
     let j = KeyboardShortcut(keyCode: 0x26, modifiers: [.control, .option, .command])
 
     @Test func nothingSavedGivesTheDefaults() {
-        let store = ShortcutStore(values: Values())
-        #expect(store.bindings == ShortcutBindings())
+        let store = SettingStore<ShortcutBindings>(values: Values(), key: ShortcutBindings.defaultsKey)
+        #expect(store.value == ShortcutBindings())
         #expect(!store.wasUnreadable)
     }
 
@@ -201,11 +201,11 @@ struct ShortcutStoreTests {
         let values = Values()
         var bindings = ShortcutBindings()
         bindings[.newShelf] = j
-        try ShortcutStore(values: values).save(bindings)
-        let again = ShortcutStore(values: values)
-        #expect(again.bindings == bindings)
+        try SettingStore<ShortcutBindings>(values: values, key: ShortcutBindings.defaultsKey).save(bindings)
+        let again = SettingStore<ShortcutBindings>(values: values, key: ShortcutBindings.defaultsKey)
+        #expect(again.value == bindings)
         #expect(!again.wasUnreadable)
-        #expect(values.values[ShortcutStore.unreadableKey] == nil)
+        #expect(values.values[ShortcutBindings.defaultsKey + ".unreadable"] == nil)
     }
 
     /// What may be saved under the key that this version can't read.
@@ -227,25 +227,27 @@ struct ShortcutStoreTests {
         // Data of a later version, damaged data, or a value that isn't data at all.
         let saved = unreadable.value
         let values = Values()
-        values.values[ShortcutStore.key] = saved
-        let store = ShortcutStore(values: values)
+        values.values[ShortcutBindings.defaultsKey] = saved
+        let store = SettingStore<ShortcutBindings>(values: values, key: ShortcutBindings.defaultsKey)
         #expect(store.wasUnreadable)
-        #expect(store.bindings == ShortcutBindings())
+        #expect(store.value == ShortcutBindings())
         var bindings = ShortcutBindings()
         bindings[.newShelf] = j
         try store.save(bindings)
         #expect(!store.wasUnreadable)
-        #expect(String(describing: values.values[ShortcutStore.unreadableKey] ?? "none") == String(describing: saved))
-        #expect(ShortcutStore(values: values).bindings == bindings)
+        #expect(
+            String(describing: values.values[ShortcutBindings.defaultsKey + ".unreadable"] ?? "none")
+                == String(describing: saved))
+        #expect(SettingStore<ShortcutBindings>(values: values, key: ShortcutBindings.defaultsKey).value == bindings)
     }
 
     @Test func aLaterUnreadableValueReplacesAnEarlierOne() throws {
         // Switching versions back and forth: each value this version can't read is set aside before it writes.
         let values = Values()
-        values.values[ShortcutStore.key] = Data("first".utf8)
-        try ShortcutStore(values: values).save(ShortcutBindings())
-        values.values[ShortcutStore.key] = Data("second".utf8)
-        try ShortcutStore(values: values).save(ShortcutBindings())
-        #expect(values.values[ShortcutStore.unreadableKey] as? Data == Data("second".utf8))
+        values.values[ShortcutBindings.defaultsKey] = Data("first".utf8)
+        try SettingStore<ShortcutBindings>(values: values, key: ShortcutBindings.defaultsKey).save(ShortcutBindings())
+        values.values[ShortcutBindings.defaultsKey] = Data("second".utf8)
+        try SettingStore<ShortcutBindings>(values: values, key: ShortcutBindings.defaultsKey).save(ShortcutBindings())
+        #expect(values.values[ShortcutBindings.defaultsKey + ".unreadable"] as? Data == Data("second".utf8))
     }
 }

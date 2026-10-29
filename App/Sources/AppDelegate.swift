@@ -29,9 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Leftovers from earlier sessions: shelves that fell out of the archive, items removed from shelves.
         coordinator.scheduleStorageCleanup(after: .seconds(10))
 
-        activationMonitor.onTrigger = { [weak coordinator] trigger in
-            Log.activation.notice("Opening shelf (\(String(describing: trigger.reason), privacy: .public))")
-            coordinator?.openShelf(at: trigger.location)
+        activationMonitor.onTrigger = { [weak self] trigger in
+            self?.openShelf(for: trigger.reason, at: trigger.location)
         }
         activationMonitor.start()
 
@@ -41,9 +40,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DebugDragTest.performIfRequested(coordinator: coordinator)
             DebugDock.performIfRequested(coordinator: coordinator)
             DebugPin.performIfRequested(coordinator: coordinator)
+            DebugPlacement.performIfRequested(coordinator: coordinator, preferences: preferences) {
+                [weak self] reason, location in
+                self?.openShelf(for: reason, at: location)
+            }
             DebugSettings.performIfRequested(
                 settings: settings, coordinator: coordinator, preferences: preferences, hotKeys: hotKeys)
         #endif
+    }
+
+    /// Opens a shelf under the pointer for a drag, unless the drag comes from an ignored app (ADR 0013): the app in
+    /// front, since pressing in an app to start a drag brings it there.
+    private func openShelf(for reason: DragActivationMonitor.Reason, at location: CGPoint) {
+        let source = NSWorkspace.shared.frontmostApplication
+        let why = String(describing: reason)
+        if preferences.ignoredApps.contains(bundleID: source?.bundleIdentifier) {
+            let app = source?.bundleIdentifier ?? "?"
+            Log.activation.notice(
+                "Not opening a shelf (\(why, privacy: .public)): dragging from ignored \(app, privacy: .public)")
+            return
+        }
+        Log.activation.notice("Opening shelf (\(why, privacy: .public))")
+        coordinator?.openShelf(at: location)
     }
 
     private var settings: SettingsWindowController {

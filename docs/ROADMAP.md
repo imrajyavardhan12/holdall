@@ -32,7 +32,7 @@ Each milestone ships something usable on its own.
 - [x] Pin, rename and color shelves; recent and pinned shelves in the menu (ADR 0010)
 - [x] Dock shelves to the left/right screen edge, with snapping and fling-to-dock (ADR 0009)
 - [x] Global keyboard shortcuts (new shelf, new shelf from clipboard, reopen last, close all) (ADR 0011)
-- [ ] Default shelf location; ignored-apps list for the shake gesture
+- [x] Default shelf location; ignored-apps list for the shake gesture (ADR 0013)
 - [ ] Drop target over the MacBook notch
 - [x] Clean up materialized item files that no shelf or archive references any more
 - [x] Settings window replacing the menu-based settings, with recordable shortcuts and a docking switch (ADR 0012)

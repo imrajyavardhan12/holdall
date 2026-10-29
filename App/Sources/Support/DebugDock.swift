@@ -106,7 +106,7 @@
         /// Moves the shelf by `offset` over `seconds`, in 60 steps a second, as the pointer's own movement would
         /// (past the edge of the screen too), then lets go: at once if `flung`, otherwise after 0.2 s still.
         @MainActor
-        private static func move(
+        static func move(
             _ shelf: ShelfController, _ view: ShelfView, by offset: CGVector, seconds: Double, flung: Bool = false,
             freely: Bool = false
         ) {

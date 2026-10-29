@@ -23,6 +23,8 @@ final class ShelfController {
     var shouldClose: ((ShelfController) -> Bool)?
     /// Called when the user forgets the pinned items that were out of reach (`unavailableItemCount`).
     var onForgetUnavailable: ((ShelfController) -> Void)?
+    /// Called when the user has moved the shelf and left it somewhere, undocked.
+    var onMoved: ((ShelfController) -> Void)?
     /// How many of a pinned shelf's items were out of reach when it showed; they stay pinned until forgotten.
     var unavailableItemCount = 0
     /// Whether the shelf is pinned (ADR 0010): closing it hides it, and moving its items away leaves it in place.
@@ -133,19 +135,8 @@ final class ShelfController {
         set { shelfView.appearanceStyle = newValue }
     }
 
-    /// Shows the shelf centered on `point` (global screen coordinates), kept fully on screen.
-    func show(centeredAt point: CGPoint) {
-        let screen = NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.main
-        var frame = NSRect(
-            x: point.x - Self.size.width / 2,
-            y: point.y - Self.size.height / 2,
-            width: Self.size.width,
-            height: Self.size.height
-        )
-        if let visible = screen?.visibleFrame {
-            frame.origin.x = min(max(frame.minX, visible.minX), visible.maxX - frame.width)
-            frame.origin.y = min(max(frame.minY, visible.minY), visible.maxY - frame.height)
-        }
+    /// Shows the shelf in `frame` (global screen coordinates), as `NewShelfPlacement` placed it.
+    func show(in frame: NSRect) {
         present(frame)
     }
 
@@ -411,7 +402,7 @@ final class ShelfController {
 
     // MARK: Docking
 
-    private static var screens: [EdgeDock.Screen] {
+    static var screens: [EdgeDock.Screen] {
         NSScreen.screens.map { EdgeDock.Screen(frame: $0.frame, visibleFrame: $0.visibleFrame) }
     }
 
@@ -659,6 +650,9 @@ extension ShelfController: ShelfViewDelegate {
                 : EdgeDock.placement(
                     forReleased: panel.frame, velocityX: move.velocity.velocity(at: time).dx, screens: screens,
                     dockedTo: dockedEdge, allowsDocking: allowsDocking))
+        if dockedEdge == nil {
+            onMoved?(self)
+        }
     }
 
     /// Docking is off while the item list is open, and while the setting is.

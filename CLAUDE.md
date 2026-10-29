@@ -33,7 +33,10 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
   lines (where it ended up, docked or not).
 - Settings: the snapshot run also renders each settings pane, light and dark (`settings-*.png`).
   `-HoldallDebugSettings YES` records shortcuts by sending the window key events, and logs `Settings check` lines
-  (what was refused, saved and registered). It restores the settings it changed.
+  (what was refused, saved and registered). It restores the settings it changed. With `layout` instead of `YES` it
+  only logs where each recorder is, for real clicks from `holdall-qa-input`.
+- New shelf location and ignored apps: `-HoldallDebugPlacement YES` opens shelves through the coordinator and the
+  drag trigger handler, ignores the app in front, and logs `Placement check` lines.
 - Pinning: `-HoldallDebugPin YES` takes a shelf through pin, name, dock, hide, show, quit and unpin, and logs
   `Pin check` lines (what the pinned shelves hold at each step).
 - Snapshot, drop, dock-check and pin-check runs leave the installed copy running. `make run`, and drag and shake

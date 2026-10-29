@@ -1,7 +1,10 @@
 import Foundation
 
 /// The global shortcut each action has: its default, unless the user chose another or none (ADR 0012).
-public struct ShortcutBindings: Equatable, Sendable {
+public struct ShortcutBindings: VersionedSetting, Equatable {
+    /// Where `UserDefaults` keeps them.
+    public static let defaultsKey = "keyboardShortcuts"
+
     /// What the user chose for an action, where it differs from the default.
     private enum Choice: Equatable, Sendable {
         case shortcut(KeyboardShortcut)
