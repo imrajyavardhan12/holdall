@@ -819,7 +819,7 @@ extension ShelfController {
 
 extension DroppedContent {
     /// Short, privacy-safe description for logs (no paths, URLs, or text).
-    fileprivate var kind: String {
+    var kind: String {
         switch self {
         case .files(let urls): "\(urls.count) file(s)"
         case .promises(let receivers, let fallback): "\(receivers.count) promise(s), fallback: \(fallback != nil)"

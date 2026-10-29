@@ -676,11 +676,7 @@ extension ShelfView {
         if let source = sender.draggingSource as? NSView, source === self || source.isDescendant(of: self) {
             return []
         }
-        let mask = sender.draggingSourceOperationMask
-        if mask.contains(.copy) { return .copy }
-        if mask.contains(.generic) { return .generic }
-        if mask.contains(.link) { return .link }
-        return []
+        return DroppedContent.dropOperation(allowedBySource: sender.draggingSourceOperationMask)
     }
 }
 

@@ -29,6 +29,15 @@ public enum DroppedContent {
         + DropPlan.imagePreference.map { NSPasteboard.PasteboardType($0.identifier) }
         + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
 
+    /// The operation a drop onto Holdall (a shelf, the notch) asks for, given what the drag's source allows: a copy
+    /// when it can, never a move, so a drop never takes a file away from where it was.
+    public static func dropOperation(allowedBySource mask: NSDragOperation) -> NSDragOperation {
+        if mask.contains(.copy) { return .copy }
+        if mask.contains(.generic) { return .generic }
+        if mask.contains(.link) { return .link }
+        return []
+    }
+
     /// Decodes the pasteboard, or returns `nil` when it holds nothing a shelf can keep.
     public static func read(from pasteboard: NSPasteboard) -> DroppedContent? {
         let receivers =

@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let preferences = Preferences()
     private let activationMonitor = DragActivationMonitor()
     private let hotKeys = HotKeyCenter()
+    private let notchTarget = NotchDropTarget()
     private var coordinator: ShelfCoordinator?
     private var statusItemController: StatusItemController?
     private lazy var settingsModel = SettingsModel(preferences: preferences)
@@ -21,6 +22,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             coordinator: coordinator, preferences: preferences, hotKeys: hotKeys,
             openSettings: { [weak self] in self?.showSettings() })
         hotKeys.onPress = { [weak self] action in self?.perform(action) }
+        notchTarget.onDrop = { [weak coordinator] content, center in
+            coordinator?.openShelf(holding: content, at: center)
+        }
+        // The notch's drop zone opens as a drag nears it, before the drag reaches the menu bar (ADR 0015).
+        activationMonitor.onContentDragMove = { [weak self] point in self?.notchTarget.dragMoved(to: point) }
+        activationMonitor.onContentDragEnd = { [weak self] in self?.notchTarget.dragEnded() }
         // Settings first: pinned shelves show as they say (docked or not, their background).
         preferences.onChange = { [weak self] in self?.applyPreferences() }
         applyPreferences()
@@ -40,6 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DebugDragTest.performIfRequested(coordinator: coordinator)
             DebugDock.performIfRequested(coordinator: coordinator)
             DebugPin.performIfRequested(coordinator: coordinator)
+            DebugNotch.performIfRequested(target: notchTarget)
             DebugPlacement.performIfRequested(coordinator: coordinator, preferences: preferences) {
                 [weak self] reason, location in
                 self?.openShelf(for: reason, at: location)
@@ -61,7 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         Log.activation.notice("Opening shelf (\(why, privacy: .public))")
-        coordinator?.openShelf(at: location)
+        coordinator?.openShelf(at: location, forDrag: true)
     }
 
     private var settings: SettingsWindowController {
@@ -95,6 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         activationMonitor.triggerModifiers = preferences.triggerModifier.flags
         coordinator?.appearance = preferences.shelfAppearance
         coordinator?.docksShelves = preferences.docksShelves
+        notchTarget.isEnabled = preferences.dropsOntoNotch
         coordinator?.fetchesLinkPreviews = preferences.fetchesLinkPreviews
     }
 

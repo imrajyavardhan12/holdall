@@ -57,6 +57,8 @@ let window = NSWindow(
     contentRect: NSRect(x: x - 50, y: y - 50, width: 100, height: 100), styleMask: [.borderless],
     backing: .buffered, defer: false)
 window.level = .floating
+// On whichever Space is showing, over a full-screen app too, as Holdall's own panels are.
+window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 let view = SourceView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
 view.items = items
 window.contentView = view

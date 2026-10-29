@@ -196,11 +196,12 @@ struct GeneralSettingsView: View {
                         Text(modifier.title).tag(modifier)
                     }
                 }
+                Toggle("Drop onto the notch", isOn: $preferences.dropsOntoNotch)
             } header: {
                 Text("Opening a Shelf")
             } footer: {
                 Text(
-                    "While dragging something, shake the pointer from side to side, or hold the key, to open a shelf under it."
+                    "While dragging something, shake the pointer from side to side, or hold the key, to open a shelf under it. On a Mac with a notch, you can also drag it up into the notch and let go."
                 )
                 .settingsFootnote()
             }

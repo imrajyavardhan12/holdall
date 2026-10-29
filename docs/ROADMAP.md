@@ -33,7 +33,7 @@ Each milestone ships something usable on its own.
 - [x] Dock shelves to the left/right screen edge, with snapping and fling-to-dock (ADR 0009)
 - [x] Global keyboard shortcuts (new shelf, new shelf from clipboard, reopen last, close all) (ADR 0011)
 - [x] Default shelf location; ignored-apps list for the shake gesture (ADR 0013)
-- [ ] Drop target over the MacBook notch
+- [x] Drop target over the MacBook notch (ADR 0015)
 - [x] Clean up materialized item files that no shelf or archive references any more
 - [x] Settings window replacing the menu-based settings, with recordable shortcuts and a docking switch (ADR 0012)
 

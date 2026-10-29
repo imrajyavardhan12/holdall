@@ -74,6 +74,7 @@ final class Preferences: ObservableObject {
         static let usesKeyboardShortcuts = "usesKeyboardShortcuts"
         static let docksShelves = "docksShelves"
         static let newShelfLocation = "newShelfLocation"
+        static let dropsOntoNotch = "dropsOntoNotch"
         static let lastShelfPlace = "lastShelfPlace"
     }
 
@@ -198,6 +199,12 @@ final class Preferences: ObservableObject {
             }
             onChange?()
         }
+    }
+
+    /// Whether a drop onto the notch opens a shelf (ADR 0015). On by default; does nothing on a Mac without one.
+    var dropsOntoNotch: Bool {
+        get { defaults.object(forKey: Key.dropsOntoNotch) as? Bool ?? true }
+        set { set(newValue, forKey: Key.dropsOntoNotch) }
     }
 
     /// Where a shelf opens that no drag opened (ADR 0013). Under the pointer by default.

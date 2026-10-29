@@ -30,6 +30,11 @@ public final class DragActivationMonitor {
 
     /// Called at most once per drag, on the main thread.
     public var onTrigger: ((Trigger) -> Void)?
+    /// Called with each pointer position (global screen coordinates) of a drag that carries content, after a trigger
+    /// too, on the main thread. The notch drop zone opens as a drag nears it (ADR 0015).
+    public var onContentDragMove: ((CGPoint) -> Void)?
+    /// Called once when a drag that carried content ends.
+    public var onContentDragEnd: (() -> Void)?
 
     /// `nil` disables the shake gesture.
     public var shakeSensitivity: Sensitivity? {
@@ -100,12 +105,14 @@ public final class DragActivationMonitor {
             gesture = Gesture(baselineChangeCount: dragPasteboard.changeCount)
 
         case .leftMouseDragged:
-            guard var current = gesture, !current.hasTriggered else { return }
+            guard var current = gesture else { return }
             if !current.carriesContent {
                 guard dragPasteboard.changeCount != current.baselineChangeCount else { return }
                 current.carriesContent = true
                 gesture = current
             }
+            onContentDragMove?(location)
+            guard !current.hasTriggered else { return }
 
             if let reason = triggerReason(location: location, timestamp: timestamp, modifiers: modifiers) {
                 current.hasTriggered = true
@@ -134,6 +141,9 @@ public final class DragActivationMonitor {
     }
 
     private func endGesture() {
+        if gesture?.carriesContent == true {
+            onContentDragEnd?()
+        }
         gesture = nil
         detector.reset()
     }

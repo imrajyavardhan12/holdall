@@ -37,6 +37,8 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
   `-HoldallDebugSettings YES` records shortcuts by sending the window key events, and logs `Settings check` lines
   (what was refused, saved and registered). It restores the settings it changed. With `layout` instead of `YES` it
   only logs where each recorder is, for real clicks from `holdall-qa-input`.
+- Notch: `-HoldallDebugNotch YES` logs each notch drop target and renders the open zone (`notch-drop-zone.png`); `open`
+  keeps the zones open. End to end: drag from `.build/qa/holdall-qa-dragsource` into the notch.
 - New shelf location and ignored apps: `-HoldallDebugPlacement YES` opens shelves through the coordinator and the
   drag trigger handler, ignores the app in front, and logs `Placement check` lines.
 - Pinning: `-HoldallDebugPin YES` takes a shelf through pin, name, dock, hide, show, quit and unpin, and logs

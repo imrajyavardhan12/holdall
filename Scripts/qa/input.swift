@@ -14,6 +14,9 @@
 //   holdall-qa-input click X Y [cmd]
 //   holdall-qa-input doubleclick X Y
 //   holdall-qa-input rightclick X Y
+//   holdall-qa-input dragvia X1 Y1 XV YV X2 Y2 [SECONDS]
+//       Press, drag to XV YV, hover there SECONDS (default 1; 0 passes straight on), drag on to X2 Y2, release. Ending where the drag began drops nothing,
+//       so a destination can be checked by hovering alone.
 //   holdall-qa-input shake X1 Y1 X2 Y2
 //       Press, drag to X2 Y2, shake from side to side there (as a hand opening a shelf would), hover, release.
 //   holdall-qa-input key CODE [ctrl|opt|shift|cmd...]
@@ -155,6 +158,36 @@ case "rightclick" where args.count >= 3:
     mouse(.rightMouseDown, point, button: .right)
     pause(0.08)
     mouse(.rightMouseUp, point, button: .right)
+case "dragvia" where args.count >= 7:
+    let from = screenPoint(args[1], args[2])
+    let via = screenPoint(args[3], args[4])
+    let to = screenPoint(args[5], args[6])
+    let hover = args.count > 7 ? Double(args[7]) ?? 1 : 1
+    mouse(.mouseMoved, from)
+    pause(0.3)
+    mouse(.leftMouseDown, from)
+    pause(0.25)
+    for step in 1...6 {
+        mouse(.leftMouseDragged, CGPoint(x: from.x + Double(step) * 2, y: from.y + Double(step) * 2))
+        pause(0.03)
+    }
+    for (start, end) in [(from, via), (via, to)] {
+        let steps = 30
+        for step in 1...steps {
+            let t = Double(step) / Double(steps)
+            mouse(
+                .leftMouseDragged, CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t))
+            pause(0.02)
+        }
+        if end == via {
+            for wiggle in 0..<Int(hover / 0.05) {
+                mouse(.leftMouseDragged, CGPoint(x: via.x + Double(wiggle % 2), y: via.y))
+                pause(0.05)
+            }
+        }
+    }
+    mouse(.leftMouseUp, to)
+    pause(0.1)
 case "shake" where args.count >= 5:
     let from = screenPoint(args[1], args[2])
     let to = screenPoint(args[3], args[4])

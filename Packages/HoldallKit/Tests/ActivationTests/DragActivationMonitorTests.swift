@@ -52,6 +52,42 @@ struct DragActivationMonitorTests {
         #expect(log.triggers.first?.location.y == 300)
     }
 
+    @Test func aContentDragReportsWhereItIsAndWhenItEnds() {
+        // The notch drop zone opens as a drag nears it (ADR 0015), so it needs each position, after a shelf opened
+        // too: a shake may come first.
+        let (monitor, log) = makeMonitor()
+        var moves: [CGPoint] = []
+        var ends = 0
+        monitor.onContentDragMove = { moves.append($0) }
+        monitor.onContentDragEnd = { ends += 1 }
+        monitor.handle(type: .leftMouseDown, location: .zero, timestamp: 10, modifiers: [])
+        // Before the source writes its content, a drag is no content drag yet.
+        monitor.handle(type: .leftMouseDragged, location: CGPoint(x: 1, y: 1), timestamp: 10.1, modifiers: [])
+        beginContentDrag()
+        shake(monitor)
+        monitor.handle(type: .leftMouseDragged, location: CGPoint(x: 700, y: 900), timestamp: 30, modifiers: [])
+        #expect(log.triggers.count == 1)
+        #expect(moves.count == 33)
+        #expect(moves.first != CGPoint(x: 1, y: 1))
+        #expect(moves.last == CGPoint(x: 700, y: 900))
+        monitor.handle(type: .leftMouseUp, location: .zero, timestamp: 31, modifiers: [])
+        #expect(ends == 1)
+        // A new press ends nothing more.
+        monitor.handle(type: .leftMouseDown, location: .zero, timestamp: 32, modifiers: [])
+        #expect(ends == 1)
+    }
+
+    @Test func aPlainDragReportsNothing() {
+        let (monitor, _) = makeMonitor()
+        var reported = 0
+        monitor.onContentDragMove = { _ in reported += 1 }
+        monitor.onContentDragEnd = { reported += 1 }
+        monitor.handle(type: .leftMouseDown, location: .zero, timestamp: 10, modifiers: [])
+        shake(monitor)
+        monitor.handle(type: .leftMouseUp, location: .zero, timestamp: 11, modifiers: [])
+        #expect(reported == 0)
+    }
+
     @Test func shakeWithoutDragContentIsIgnored() {
         let (monitor, log) = makeMonitor()
         monitor.handle(type: .leftMouseDown, location: .zero, timestamp: 10, modifiers: [])

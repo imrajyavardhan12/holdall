@@ -75,10 +75,11 @@ final class ShelfCoordinator {
     }
 
     /// Opens an empty shelf centered on `point`, or where Settings says new shelves open when `point` is `nil`.
+    /// `forDrag`: a drag opened it at the pointer, which it must stay under, so the drop lands on it.
     @discardableResult
-    func openShelf(at point: CGPoint? = nil) -> ShelfController {
+    func openShelf(at point: CGPoint? = nil, forDrag: Bool = false) -> ShelfController {
         let shelf = makeShelf()
-        present(shelf, at: point)
+        present(shelf, at: point, forDrag: forDrag)
         return shelf
     }
 
@@ -91,10 +92,17 @@ final class ShelfCoordinator {
             Log.shelf.notice("Clipboard holds nothing a shelf takes")
             return false
         }
-        let shelf = makeShelf()
-        present(shelf, at: nil)
-        shelf.ingest(content)
+        openShelf(holding: content, at: nil)
         return true
+    }
+
+    /// Opens a shelf centered on `point` (or where Settings says, when `nil`) holding content read already.
+    @discardableResult
+    func openShelf(holding content: DroppedContent, at point: CGPoint?) -> ShelfController {
+        let shelf = makeShelf()
+        present(shelf, at: point)
+        shelf.ingest(content)
+        return shelf
     }
 
     /// Reopens the most recently closed shelf. Returns `false` when nothing could be restored.
@@ -206,25 +214,28 @@ final class ShelfCoordinator {
             storage: storage, preferences: preferences, thumbnails: thumbnails)
     }
 
-    /// Shows a new shelf centered on `point`, or where Settings says new shelves open (ADR 0013).
-    private func present(_ shelf: ShelfController, at point: CGPoint?) {
+    /// Shows a new shelf centered on `point`, or where Settings says new shelves open (ADR 0013). A shelf there
+    /// already makes it step aside: freely, or, for a drag, only while it stays under the pointer.
+    private func present(_ shelf: ShelfController, at point: CGPoint?, forDrag: Bool = false) {
         // Placed before it counts as open, so it doesn't step aside from itself.
-        let frame = frame(forNewShelfAt: point)
+        let frame = frame(forNewShelfAt: point, forDrag: forDrag)
         register(shelf)
         shelf.show(in: frame)
     }
 
-    private func frame(forNewShelfAt point: CGPoint?) -> NSRect {
+    private func frame(forNewShelfAt point: CGPoint?, forDrag: Bool) -> NSRect {
         let screens = ShelfController.screens
+        let occupied = shelves.map { CGPoint(x: $0.placement.x, y: $0.placement.y) }
         if point == nil, preferences.newShelfLocation == .lastPlace, let place = preferences.lastShelfPlace,
             let frame = NewShelfPlacement.atLastPlace(
-                place.origin, size: ShelfController.size, screens: screens,
-                occupied: shelves.map { CGPoint(x: $0.placement.x, y: $0.placement.y) })
+                place.origin, size: ShelfController.size, screens: screens, occupied: occupied)
         {
             return frame
         }
-        return NewShelfPlacement.centered(
-            on: point ?? NSEvent.mouseLocation, size: ShelfController.size, screens: screens)
+        let point = point ?? NSEvent.mouseLocation
+        return forDrag
+            ? NewShelfPlacement.underPointer(point, size: ShelfController.size, screens: screens, occupied: occupied)
+            : NewShelfPlacement.centered(on: point, size: ShelfController.size, screens: screens, occupied: occupied)
     }
 
     private func register(_ shelf: ShelfController) {
