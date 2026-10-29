@@ -8,6 +8,9 @@
     ///
     ///     open HoldallDebug.app --args -HoldallDebugSettings YES
     ///
+    /// With `layout` instead of `YES`, it only opens the Shortcuts pane and logs where each recorder is on screen, for
+    /// real clicks and key presses from `holdall-qa-input`.
+    ///
     /// The installed copy holds the default shortcuts, so beside it those show as taken (ADR 0008).
     enum DebugSettings {
         static let argumentKey = "HoldallDebugSettings"
@@ -17,6 +20,10 @@
             settings: @autoclosure () -> SettingsWindowController, coordinator: ShelfCoordinator,
             preferences: Preferences, hotKeys: HotKeyCenter
         ) {
+            if UserDefaults.standard.string(forKey: argumentKey) == "layout" {
+                logLayout(of: settings())
+                return
+            }
             guard UserDefaults.standard.bool(forKey: argumentKey) else { return }
             let settings = settings()
             let model = settings.model
@@ -122,6 +129,22 @@
                 Log.app.notice(
                     "Settings check closed while recording: recording=\(ShortcutRecorderButton.recording != nil, privacy: .public) (false)"
                 )
+            }
+        }
+
+        /// Logs each recorder's centre in AppKit screen coordinates once the pane has settled.
+        @MainActor
+        private static func logLayout(of settings: SettingsWindowController) {
+            settings.show(.shortcuts)
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1))
+                guard let window = settings.window else { return }
+                let places = ShortcutAction.allCases.compactMap { action -> String? in
+                    guard let button = recorder(for: action, in: window) else { return nil }
+                    let frame = window.convertToScreen(button.convert(button.bounds, to: nil))
+                    return "\(action.rawValue)=\(Int(frame.midX)),\(Int(frame.midY))"
+                }
+                Log.app.notice("Settings layout: \(places.joined(separator: " "), privacy: .public)")
             }
         }
 

@@ -14,8 +14,10 @@
 //   holdall-qa-input click X Y [cmd]
 //   holdall-qa-input doubleclick X Y
 //   holdall-qa-input rightclick X Y
-//   holdall-qa-input key CODE
-//       A virtual key code: 49 Space, 53 Escape, 125 Down, 126 Up.
+//   holdall-qa-input shake X1 Y1 X2 Y2
+//       Press, drag to X2 Y2, shake from side to side there (as a hand opening a shelf would), hover, release.
+//   holdall-qa-input key CODE [ctrl|opt|shift|cmd...]
+//       A virtual key code (49 Space, 53 Escape, 125 Down, 126 Up), pressed with the modifiers held.
 //   holdall-qa-input windows [OWNER...]
 //       On-screen windows of the given apps (default the Debug build, "Holdall Debug", and Finder), front to back,
 //       in window-server coordinates (origin top left).
@@ -58,7 +60,9 @@ func modifier(_ name: String) -> (code: CGKeyCode, flag: CGEventFlags) {
     switch name {
     case "cmd": (55, .maskCommand)
     case "opt": (58, .maskAlternate)
-    default: fail("unknown modifier \(name); use cmd or opt")
+    case "ctrl": (59, .maskControl)
+    case "shift": (56, .maskShift)
+    default: fail("unknown modifier \(name); use cmd, opt, ctrl or shift")
     }
 }
 
@@ -151,11 +155,55 @@ case "rightclick" where args.count >= 3:
     mouse(.rightMouseDown, point, button: .right)
     pause(0.08)
     mouse(.rightMouseUp, point, button: .right)
+case "shake" where args.count >= 5:
+    let from = screenPoint(args[1], args[2])
+    let to = screenPoint(args[3], args[4])
+    mouse(.mouseMoved, from)
+    pause(0.3)
+    mouse(.leftMouseDown, from)
+    pause(0.25)
+    for step in 1...6 {
+        mouse(.leftMouseDragged, CGPoint(x: from.x + Double(step) * 2, y: from.y + Double(step) * 2))
+        pause(0.03)
+    }
+    let steps = 30
+    for step in 1...steps {
+        let t = Double(step) / Double(steps)
+        mouse(.leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t))
+        pause(0.02)
+    }
+    // Eight swings of 60 points, 0.08 s each: well past the least sensitive setting.
+    for swing in 0..<8 {
+        let side = swing.isMultiple(of: 2) ? 30.0 : -30.0
+        for step in 1...4 {
+            mouse(.leftMouseDragged, CGPoint(x: to.x + side * Double(step) / 4, y: to.y))
+            pause(0.02)
+        }
+    }
+    for wiggle in 0..<25 {
+        mouse(.leftMouseDragged, CGPoint(x: to.x + Double(wiggle % 2), y: to.y))
+        pause(0.05)
+    }
+    mouse(.leftMouseUp, to)
+    pause(0.1)
 case "key" where args.count >= 2:
     guard let code = CGKeyCode(args[1]) else { fail("key code must be a number") }
-    key(code, down: true)
+    let held = args.dropFirst(2).map(modifier)
+    let flags = held.reduce(CGEventFlags()) { $0.union($1.flag) }
+    var down: CGEventFlags = []
+    for modifier in held {
+        down.formUnion(modifier.flag)
+        key(modifier.code, down: true, flags: down)
+        pause(0.03)
+    }
+    key(code, down: true, flags: flags)
     pause(0.05)
-    key(code, down: false)
+    key(code, down: false, flags: flags)
+    for modifier in held.reversed() {
+        down.subtract(modifier.flag)
+        key(modifier.code, down: false, flags: down)
+        pause(0.03)
+    }
 case "windows":
     let owners = args.count > 1 ? Array(args.dropFirst()) : ["Holdall Debug", "Finder"]
     let windows =
