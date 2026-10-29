@@ -9,20 +9,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let hotKeys = HotKeyCenter()
     private var coordinator: ShelfCoordinator?
     private var statusItemController: StatusItemController?
+    private lazy var settingsModel = SettingsModel(preferences: preferences)
+    /// Made when first opened, then kept: there is one settings window.
+    private var settingsWindow: SettingsWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let coordinator = ShelfCoordinator(
             storage: makeItemStorage(), archive: loadArchive(), pinned: loadPinnedShelves(), preferences: preferences)
         self.coordinator = coordinator
         statusItemController = StatusItemController(
-            coordinator: coordinator, preferences: preferences, hotKeys: hotKeys)
+            coordinator: coordinator, preferences: preferences, hotKeys: hotKeys,
+            openSettings: { [weak self] in self?.showSettings() })
         hotKeys.onPress = { [weak self] action in self?.perform(action) }
+        // Settings first: pinned shelves show as they say (docked or not, their background).
+        preferences.onChange = { [weak self] in self?.applyPreferences() }
+        applyPreferences()
+
         coordinator.reopenPinnedShelves()
         // Leftovers from earlier sessions: shelves that fell out of the archive, items removed from shelves.
         coordinator.scheduleStorageCleanup(after: .seconds(10))
-
-        preferences.onChange = { [weak self] in self?.applyPreferences() }
-        applyPreferences()
 
         activationMonitor.onTrigger = { [weak coordinator] trigger in
             Log.activation.notice("Opening shelf (\(String(describing: trigger.reason), privacy: .public))")
@@ -32,11 +37,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         #if DEBUG
             DebugDrop.performIfRequested(coordinator: coordinator)
-            DebugSnapshot.performIfRequested(coordinator: coordinator)
+            DebugSnapshot.performIfRequested(coordinator: coordinator, settings: self.settings)
             DebugDragTest.performIfRequested(coordinator: coordinator)
             DebugDock.performIfRequested(coordinator: coordinator)
             DebugPin.performIfRequested(coordinator: coordinator)
+            DebugSettings.performIfRequested(
+                settings: settings, coordinator: coordinator, preferences: preferences, hotKeys: hotKeys)
         #endif
+    }
+
+    private var settings: SettingsWindowController {
+        if let settingsWindow { return settingsWindow }
+        let settings = SettingsWindowController(model: settingsModel)
+        // Opening Settings tries again for shortcuts another app held, so it shows how things are now.
+        settings.willShow = { [weak self] in self?.applyKeyboardShortcuts() }
+        settingsWindow = settings
+        return settings
+    }
+
+    private func showSettings() {
+        settings.show()
     }
 
     /// Launching the app again (from Finder or Spotlight) while it runs opens a new shelf.
@@ -56,23 +76,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         activationMonitor.shakeSensitivity = preferences.shakeSensitivity
         activationMonitor.triggerModifiers = preferences.triggerModifier.flags
         coordinator?.appearance = preferences.shelfAppearance
+        coordinator?.docksShelves = preferences.docksShelves
         coordinator?.fetchesLinkPreviews = preferences.fetchesLinkPreviews
     }
 
-    /// Registers the global shortcuts, or lets them go (ADR 0011). One another app holds already is left out, and
-    /// the menu says so.
+    /// Registers the global shortcuts, or lets them go (ADR 0011, 0012). One another app holds already is left out,
+    /// and the menu and Settings say so.
     private func applyKeyboardShortcuts() {
+        defer { settingsModel.takenShortcuts = hotKeys.refused }
         guard preferences.usesKeyboardShortcuts else {
             hotKeys.unregisterAll()
             return
         }
-        let shortcuts = Dictionary(uniqueKeysWithValues: ShortcutAction.allCases.map { ($0, $0.defaultShortcut) })
+        let shortcuts = preferences.shortcutBindings.active
         // Keeps the ones held already and retries those another app held (`HotKeyCenter.register`).
         let before = (hotKeys.registered, hotKeys.refused)
         let refused = hotKeys.register(shortcuts)
         guard hotKeys.registered != before.0 || refused != before.1 else { return }
+        let held = hotKeys.registered.sorted { $0.key.rawValue < $1.key.rawValue }
+            .map { "\($0.key.rawValue)=\($0.value.displayString)" }.joined(separator: " ")
         Log.activation.notice(
-            "Keyboard shortcuts registered: \(self.hotKeys.registered.count, privacy: .public) of \(shortcuts.count, privacy: .public)"
+            "Keyboard shortcuts registered: \(self.hotKeys.registered.count, privacy: .public) of \(shortcuts.count, privacy: .public) \(held, privacy: .public)"
         )
         if !refused.isEmpty {
             let names = refused.map(\.rawValue).sorted().joined(separator: ", ")
@@ -81,6 +105,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func perform(_ action: ShortcutAction) {
+        // While a shortcut is being recorded, one of Holdall's own is the keys pressed, not a command.
+        if let recorder = ShortcutRecorderButton.recording, let shortcut = hotKeys.registered[action] {
+            recorder.finishRecording(shortcut)
+            return
+        }
         guard let coordinator else { return }
         Log.activation.notice("Keyboard shortcut: \(action.rawValue, privacy: .public)")
         switch action {

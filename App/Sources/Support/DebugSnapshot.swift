@@ -5,7 +5,8 @@
 
     /// QA hook, Debug builds only: opens a shelf filled with sample images, a folder and a text item, and
     /// renders it to PNG files in the app's temporary directory (resting, drop-highlight, item grid and
-    /// item list), so UI changes can be reviewed without screen recording. It checks that both views can reach an
+    /// item list) and the settings window's panes, light and dark, so UI changes can be reviewed without screen
+    /// recording. It checks that both views can reach an
     /// entry out of view, then renames and removes an item through the shelf's own code paths and logs the outcome.
     ///
     ///     open HoldallDebug.app --args -HoldallDebugSnapshot YES
@@ -16,11 +17,15 @@
         static let argumentKey = "HoldallDebugSnapshot"
 
         @MainActor
-        static func performIfRequested(coordinator: ShelfCoordinator) {
+        static func performIfRequested(
+            coordinator: ShelfCoordinator, settings: @autoclosure () -> SettingsWindowController
+        ) {
             guard UserDefaults.standard.bool(forKey: argumentKey) else { return }
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
                 "Snapshots", isDirectory: true)
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let settings = settings()
+            Task { @MainActor in await settings.debugRender(to: directory) }
 
             let samples = (0..<4).compactMap { index in sampleImage(index: index, directory: directory) }
             let pasteboard = NSPasteboard(name: .init("Holdall.DebugSnapshot"))

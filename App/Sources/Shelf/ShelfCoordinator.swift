@@ -32,6 +32,11 @@ final class ShelfCoordinator {
         didSet { shelves.forEach { $0.appearance = appearance } }
     }
 
+    /// Whether shelves dock at the screen edges. Turned off, docked shelves slide out and stay out.
+    var docksShelves = true {
+        didSet { shelves.forEach { $0.docksAtEdges = docksShelves } }
+    }
+
     /// Whether dropped links fetch their page title and preview image.
     var fetchesLinkPreviews: Bool {
         get { ingestor.fetchesLinkPreviews }
@@ -189,7 +194,9 @@ final class ShelfCoordinator {
         label: ShelfLabel = ShelfLabel()
     ) -> ShelfController {
         ShelfController(
-            id: id, items: items, accessTokens: accessTokens, label: label, appearance: appearance, ingestor: ingestor,
+            id: id, items: items, accessTokens: accessTokens, label: label, appearance: appearance,
+            docksAtEdges: docksShelves,
+            ingestor: ingestor,
             storage: storage, preferences: preferences, thumbnails: thumbnails)
     }
 

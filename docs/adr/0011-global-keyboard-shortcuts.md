@@ -14,10 +14,9 @@ away. Watching every key press for them would need Input Monitoring or Accessibi
 - Shortcuts are registered with the Carbon hot key API (`RegisterEventHotKey`, `HotKeyCenter`). The system delivers
   only the registered combinations, so nothing else typed is seen, and it asks no permission. Each is registered
   exclusively; one another app holds already is refused, and the menu says so in that item's tooltip.
-- Four actions, on by default, with fixed shortcuts: ⌃⌥⌘N new shelf, ⌃⌥⌘V new shelf from the clipboard, ⌃⌥⌘R
-  restore the last shelf, ⌃⌥⌘W close all shelves. Three modifiers keep clear of the shortcuts apps and the system
-  use. The menu shows each beside its item, and Keyboard Shortcuts turns them all off. Choosing other shortcuts
-  comes with the settings window.
+- Four actions, on by default: ⌃⌥⌘N new shelf, ⌃⌥⌘V new shelf from the clipboard, ⌃⌥⌘R restore the last shelf,
+  ⌃⌥⌘W close all shelves. Three modifiers keep clear of the shortcuts apps and the system use. The menu shows each
+  beside its item. The settings window turns them all off, and records other shortcuts or none (ADR 0012).
 - A shortcut must include ⌘ or ⌃ (`KeyboardShortcut.isRegistrable`): since macOS 15, ⌥ alone or with ⇧ isn't
   delivered, and ⇧ alone would take ordinary typing.
 - A shelf from the clipboard is filled before it shows: when the clipboard holds nothing a shelf takes, nothing opens

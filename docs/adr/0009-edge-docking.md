@@ -41,6 +41,7 @@ is the natural way to put it there.
 - Moving a shelf needs no permission: the shelf's own view receives the drag (ADR 0003).
 - Docking is per shelf and isn't remembered: a restored shelf opens undocked.
 - Known gaps: shelves docked at the same place overlap (no distribution along the edge); the top and bottom edges
-  don't dock; there is no setting to turn docking off, only Command on release.
+  don't dock. Docking can be turned off in Settings (ADR 0012); otherwise Command on release keeps a shelf
+  undocked.
 - `-HoldallDebugDock YES` (Debug builds) moves a shelf through the same handlers with made-up pointer movement and
   logs each outcome, for checks without Accessibility for the terminal.

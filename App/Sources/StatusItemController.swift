@@ -10,11 +10,16 @@ final class StatusItemController: NSObject {
     private let coordinator: ShelfCoordinator
     private let preferences: Preferences
     private let hotKeys: HotKeyCenter
+    private let openSettings: () -> Void
 
-    init(coordinator: ShelfCoordinator, preferences: Preferences, hotKeys: HotKeyCenter) {
+    init(
+        coordinator: ShelfCoordinator, preferences: Preferences, hotKeys: HotKeyCenter,
+        openSettings: @escaping () -> Void
+    ) {
         self.coordinator = coordinator
         self.preferences = preferences
         self.hotKeys = hotKeys
+        self.openSettings = openSettings
         super.init()
 
         if let button = statusItem.button {
@@ -45,25 +50,7 @@ final class StatusItemController: NSObject {
                 item("Close All Shelves", action: #selector(closeAllShelves), enabled: coordinator.hasOpenShelves)))
         menu.addItem(.separator())
 
-        menu.addItem(submenu("Shake to Open", items: shakeItems()))
-        menu.addItem(submenu("Open While Holding", items: modifierItems()))
-        menu.addItem(submenu("Shelf Background", items: appearanceItems()))
-        let previews = item("Show Link Previews", action: #selector(toggleLinkPreviews))
-        previews.state = preferences.fetchesLinkPreviews ? .on : .off
-        previews.toolTip = "Fetch the title and preview image of dropped links"
-        menu.addItem(previews)
-        let outsideClick = item("Close Item List When Clicking Outside", action: #selector(toggleOutsideClickCollapse))
-        outsideClick.state = preferences.collapsesItemListOnOutsideClick ? .on : .off
-        menu.addItem(outsideClick)
-        let shortcuts = item("Keyboard Shortcuts", action: #selector(toggleKeyboardShortcuts))
-        shortcuts.state = preferences.usesKeyboardShortcuts ? .on : .off
-        shortcuts.toolTip =
-            "Work from anywhere: "
-            + ShortcutAction.allCases.map { "\($0.defaultShortcut.displayString) \($0.title)" }.joined(separator: ", ")
-        menu.addItem(shortcuts)
-        let login = item("Launch at Login", action: #selector(toggleLaunchAtLogin))
-        login.state = LaunchAtLogin.isEnabled ? .on : .off
-        menu.addItem(login)
+        menu.addItem(item("Settings…", action: #selector(showSettings), keyEquivalent: ","))
         menu.addItem(.separator())
 
         menu.addItem(item("About Holdall", action: #selector(showAbout)))
@@ -118,40 +105,10 @@ final class StatusItemController: NSObject {
             entry.keyEquivalent = shortcut.keyEquivalent
             entry.keyEquivalentModifierMask = shortcut.modifiers.eventFlags
         } else if hotKeys.refused.contains(action) {
-            entry.toolTip = "\(action.defaultShortcut.displayString) is used by another app"
+            let taken = preferences.shortcutBindings[action]?.displayString ?? "Its shortcut"
+            entry.toolTip = "\(taken) is used by another app"
         }
         return entry
-    }
-
-    private func shakeItems() -> [NSMenuItem] {
-        let current = preferences.shakeSensitivity
-        let off = item("Off", action: #selector(selectShakeSensitivity(_:)))
-        off.state = current == nil ? .on : .off
-        let levels = DragActivationMonitor.Sensitivity.allCases.map { sensitivity in
-            let entry = item(sensitivity.title, action: #selector(selectShakeSensitivity(_:)))
-            entry.representedObject = sensitivity.rawValue
-            entry.state = current == sensitivity ? .on : .off
-            return entry
-        }
-        return [off, .separator()] + levels
-    }
-
-    private func modifierItems() -> [NSMenuItem] {
-        TriggerModifier.allCases.map { modifier in
-            let entry = item(modifier.title, action: #selector(selectTriggerModifier(_:)))
-            entry.representedObject = modifier.rawValue
-            entry.state = preferences.triggerModifier == modifier ? .on : .off
-            return entry
-        }
-    }
-
-    private func appearanceItems() -> [NSMenuItem] {
-        ShelfAppearance.allCases.map { appearance in
-            let entry = item(appearance.title, action: #selector(selectAppearance(_:)))
-            entry.representedObject = appearance.rawValue
-            entry.state = preferences.shelfAppearance == appearance ? .on : .off
-            return entry
-        }
     }
 
     private func item(_ title: String, action: Selector, enabled: Bool = true, keyEquivalent: String = "") -> NSMenuItem
@@ -181,8 +138,8 @@ final class StatusItemController: NSObject {
         }
     }
 
-    @objc private func toggleKeyboardShortcuts() {
-        preferences.usesKeyboardShortcuts.toggle()
+    @objc private func showSettings() {
+        openSettings()
     }
 
     @objc private func restoreShelf() {
@@ -207,39 +164,6 @@ final class StatusItemController: NSObject {
         coordinator.closeAll()
     }
 
-    @objc private func selectShakeSensitivity(_ sender: NSMenuItem) {
-        preferences.shakeSensitivity = (sender.representedObject as? String)
-            .flatMap(DragActivationMonitor.Sensitivity.init(rawValue:))
-    }
-
-    @objc private func selectTriggerModifier(_ sender: NSMenuItem) {
-        preferences.triggerModifier = (sender.representedObject as? String).flatMap(TriggerModifier.init) ?? .none
-    }
-
-    @objc private func selectAppearance(_ sender: NSMenuItem) {
-        preferences.shelfAppearance = ShelfAppearance(storedValue: sender.representedObject as? String)
-    }
-
-    @objc private func toggleLinkPreviews() {
-        preferences.fetchesLinkPreviews.toggle()
-    }
-
-    @objc private func toggleOutsideClickCollapse() {
-        preferences.collapsesItemListOnOutsideClick.toggle()
-    }
-
-    @objc private func toggleLaunchAtLogin() {
-        do {
-            try LaunchAtLogin.setEnabled(!LaunchAtLogin.isEnabled)
-            if LaunchAtLogin.requiresApproval {
-                LaunchAtLogin.openSystemSettings()
-            }
-        } catch {
-            Log.app.error("Launch at login change failed: \(error.localizedDescription, privacy: .public)")
-            NSAlert(error: error).runModal()
-        }
-    }
-
     @objc private func showAbout() {
         NSApp.activate()
         NSApp.orderFrontStandardAboutPanel(nil)
@@ -253,27 +177,6 @@ final class StatusItemController: NSObject {
 extension StatusItemController: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         rebuild(menu)
-    }
-}
-
-extension ShortcutAction {
-    fileprivate var title: String {
-        switch self {
-        case .newShelf: "new shelf"
-        case .newShelfFromClipboard: "new shelf from clipboard"
-        case .reopenLastShelf: "restore last shelf"
-        case .closeAllShelves: "close all shelves"
-        }
-    }
-}
-
-private extension DragActivationMonitor.Sensitivity {
-    var title: String {
-        switch self {
-        case .standard: "Standard"
-        case .high: "Sensitive"
-        case .highest: "Most Sensitive"
-        }
     }
 }
 

@@ -1,5 +1,6 @@
 import Activation
 import AppKit
+import Combine
 
 /// Modifier key that opens a shelf when held during a drag.
 enum TriggerModifier: String, CaseIterable {
@@ -59,9 +60,9 @@ enum ItemListMode: String {
     case list
 }
 
-/// Typed access to user settings stored in `UserDefaults`.
+/// Typed access to user settings stored in `UserDefaults`. Observable, for the settings window.
 @MainActor
-final class Preferences {
+final class Preferences: ObservableObject {
     private enum Key {
         static let shakeSensitivity = "shakeSensitivity"
         static let triggerModifier = "triggerModifier"
@@ -70,6 +71,7 @@ final class Preferences {
         static let itemListMode = "itemListMode"
         static let collapsesItemListOnOutsideClick = "collapsesItemListOnOutsideClick"
         static let usesKeyboardShortcuts = "usesKeyboardShortcuts"
+        static let docksShelves = "docksShelves"
     }
 
     /// Stored value for a disabled shake gesture.
@@ -80,8 +82,25 @@ final class Preferences {
     /// Called after any setting changes.
     var onChange: (() -> Void)?
 
+    /// Read once: they are written only through `shortcutBindings`.
+    private let shortcuts: ShortcutStore
+
+    /// Whether saved shortcuts couldn't be read (damaged, or from a later version), so the defaults are in use.
+    var shortcutsWereUnreadable: Bool { shortcuts.wasUnreadable }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        shortcuts = ShortcutStore(values: defaults)
+        if let error = shortcuts.readError {
+            Log.app.error("Saved keyboard shortcuts unreadable: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    /// Notifies observers, then saves.
+    private func set(_ value: Any?, forKey key: String) {
+        objectWillChange.send()
+        defaults.set(value, forKey: key)
+        onChange?()
     }
 
     /// `nil` when the shake gesture is turned off.
@@ -91,16 +110,14 @@ final class Preferences {
             return raw == Self.shakeOff ? nil : DragActivationMonitor.Sensitivity(rawValue: raw) ?? .standard
         }
         set {
-            defaults.set(newValue?.rawValue ?? Self.shakeOff, forKey: Key.shakeSensitivity)
-            onChange?()
+            set(newValue?.rawValue ?? Self.shakeOff, forKey: Key.shakeSensitivity)
         }
     }
 
     var shelfAppearance: ShelfAppearance {
         get { ShelfAppearance(storedValue: defaults.string(forKey: Key.shelfAppearance)) }
         set {
-            defaults.set(newValue.rawValue, forKey: Key.shelfAppearance)
-            onChange?()
+            set(newValue.rawValue, forKey: Key.shelfAppearance)
         }
     }
 
@@ -108,8 +125,7 @@ final class Preferences {
     var fetchesLinkPreviews: Bool {
         get { defaults.object(forKey: Key.fetchesLinkPreviews) as? Bool ?? true }
         set {
-            defaults.set(newValue, forKey: Key.fetchesLinkPreviews)
-            onChange?()
+            set(newValue, forKey: Key.fetchesLinkPreviews)
         }
     }
 
@@ -124,8 +140,7 @@ final class Preferences {
     var collapsesItemListOnOutsideClick: Bool {
         get { defaults.object(forKey: Key.collapsesItemListOnOutsideClick) as? Bool ?? true }
         set {
-            defaults.set(newValue, forKey: Key.collapsesItemListOnOutsideClick)
-            onChange?()
+            set(newValue, forKey: Key.collapsesItemListOnOutsideClick)
         }
     }
 
@@ -133,7 +148,28 @@ final class Preferences {
     var usesKeyboardShortcuts: Bool {
         get { defaults.object(forKey: Key.usesKeyboardShortcuts) as? Bool ?? true }
         set {
-            defaults.set(newValue, forKey: Key.usesKeyboardShortcuts)
+            set(newValue, forKey: Key.usesKeyboardShortcuts)
+        }
+    }
+
+    /// Whether shelves dock to the left and right screen edges (ADR 0009). On by default.
+    var docksShelves: Bool {
+        get { defaults.object(forKey: Key.docksShelves) as? Bool ?? true }
+        set { set(newValue, forKey: Key.docksShelves) }
+    }
+
+    /// The global shortcut each action has (ADR 0012). Saved shortcuts that couldn't be read are set aside, never
+    /// written over (`ShortcutStore`).
+    var shortcutBindings: ShortcutBindings {
+        get { shortcuts.bindings }
+        set {
+            objectWillChange.send()
+            do {
+                try shortcuts.save(newValue)
+            } catch {
+                Log.app.error("Keyboard shortcuts not saved: \(error.localizedDescription, privacy: .public)")
+                return
+            }
             onChange?()
         }
     }
@@ -141,8 +177,7 @@ final class Preferences {
     var triggerModifier: TriggerModifier {
         get { defaults.string(forKey: Key.triggerModifier).flatMap(TriggerModifier.init) ?? .none }
         set {
-            defaults.set(newValue.rawValue, forKey: Key.triggerModifier)
-            onChange?()
+            set(newValue.rawValue, forKey: Key.triggerModifier)
         }
     }
 }

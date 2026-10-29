@@ -88,6 +88,18 @@
                     seconds: 0.5)
                 await report("list open, half past the left edge (undocked, x=\(Int(visible.minX)))")
                 shelf.collapse()
+                try? await Task.sleep(for: .seconds(0.5))
+
+                // Docking turned off in Settings (ADR 0012): a docked shelf slides out and stays, and none docks.
+                move(shelf, view, by: CGVector(dx: visible.minX - width / 2 - panel.frame.minX, dy: 0), seconds: 0.5)
+                await report("half past the left edge again (docked=left)")
+                coordinator.docksShelves = false
+                await report("docking turned off (undocked, x=\(Int(visible.minX)))")
+                move(
+                    shelf, view, by: CGVector(dx: visible.maxX - panel.frame.maxX + width * 0.1, dy: 0), seconds: 0.15,
+                    flung: true)
+                await report("flung past the right edge, docking off (undocked, x=\(Int(visible.maxX - width)))")
+                coordinator.docksShelves = true
             }
         }
 

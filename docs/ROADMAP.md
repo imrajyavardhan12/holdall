@@ -35,7 +35,7 @@ Each milestone ships something usable on its own.
 - [ ] Default shelf location; ignored-apps list for the shake gesture
 - [ ] Drop target over the MacBook notch
 - [x] Clean up materialized item files that no shelf or archive references any more
-- [ ] Settings window (replacing the menu-based settings)
+- [x] Settings window replacing the menu-based settings, with recordable shortcuts and a docking switch (ADR 0012)
 
 ## v0.3 — More ways in
 
