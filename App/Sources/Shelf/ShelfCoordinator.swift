@@ -12,7 +12,13 @@ final class ShelfCoordinator {
     private let archive: RecentShelfArchive?
     /// `nil` when the pinned shelves could not be loaded; shelves then can't be pinned (ADR 0010).
     private let pinned: PinnedShelfStore?
-    private var shelves: [ShelfController] = []
+    private var shelves: [ShelfController] = [] {
+        didSet {
+            if shelves.isEmpty != oldValue.isEmpty { onOpenShelvesChange?() }
+        }
+    }
+    /// Called when the first shelf opens, and when the last one closes.
+    var onOpenShelvesChange: (() -> Void)?
     private var cleanupTask: Task<Void, Never>?
     /// Set while the app quits: pinned shelves closing now stay open, to show again at the next launch.
     private var isQuitting = false

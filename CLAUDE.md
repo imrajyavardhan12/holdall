@@ -13,6 +13,8 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
 - Debug builds are "Holdall Debug" (`HoldallDebug`, bundle ID `io.github.imrajyavardhan12.Holdall.debug`): their own
   sandbox container, defaults and logs, so they never see the installed copy's shelves (ADR 0008)
 - `make qa-tools`: build the scripted-input tools into `.build/qa/`
+- `make icon`: draw the app icon set again from `Scripts/icon/render.swift` into `App/Assets.xcassets` (ADR 0014).
+  The script is the source; never edit the PNGs by hand
 - Logs: `/usr/bin/log show --last 10m --predicate 'subsystem == "io.github.imrajyavardhan12.Holdall.debug"'` (drop
   `.debug` for the installed copy). Use the full path: in zsh, `log` is a shell builtin.
 

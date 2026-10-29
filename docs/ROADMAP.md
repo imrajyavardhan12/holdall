@@ -23,7 +23,7 @@ Each milestone ships something usable on its own.
   (debug build on macOS 27, 2026-10-22: the sandbox quarantines every file Holdall writes, and a quarantined
   `.webloc` and `.txt` open without a prompt; ADR 0007 lists what is still to check, including a downloaded
   release build and a link file AirDropped to another Mac)
-- [ ] App icon
+- [x] App icon and menu-bar glyph, drawn in code (ADR 0014)
 
 ## v0.2 — Shelf ergonomics
 

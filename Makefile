@@ -14,7 +14,7 @@ INSTALLED_ID := io.github.imrajyavardhan12.Holdall
 PACKAGE := Packages/HoldallKit
 XCODEBUILD := xcodebuild -project Holdall.xcodeproj -scheme Holdall -quiet
 
-.PHONY: help project build release test run install quit-installed lint format clean qa-tools
+.PHONY: help project build release test run install quit-installed lint format clean qa-tools icon
 
 help:
 	@echo "make project  Generate Holdall.xcodeproj from project.yml"
@@ -27,6 +27,7 @@ help:
 	@echo "make lint     Check formatting"
 	@echo "make format   Fix formatting"
 	@echo "make qa-tools Build the input driver and drag source for scripted QA (.build/qa)"
+	@echo "make icon     Draw the app icon set again from Scripts/icon/render.swift"
 	@echo "make clean    Remove build output"
 
 project:
@@ -63,6 +64,9 @@ qa-tools:
 	mkdir -p .build/qa
 	xcrun swiftc -O Scripts/qa/input.swift -o .build/qa/holdall-qa-input
 	xcrun swiftc -O Scripts/qa/dragsource.swift -o .build/qa/holdall-qa-dragsource
+
+icon:
+	xcrun swift Scripts/icon/render.swift App/Assets.xcassets/AppIcon.appiconset
 
 clean:
 	rm -rf .build Holdall.xcodeproj $(PACKAGE)/.build

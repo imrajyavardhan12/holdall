@@ -26,6 +26,7 @@
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let settings = settings()
             Task { @MainActor in await settings.debugRender(to: directory) }
+            renderMenuBarIcon(to: directory.appendingPathComponent("menu-bar-icon.png"))
 
             let samples = (0..<4).compactMap { index in sampleImage(index: index, directory: directory) }
             let pasteboard = NSPasteboard(name: .init("Holdall.DebugSnapshot"))
@@ -219,6 +220,41 @@
                 Log.app.notice(
                     "Remove: \(before, privacy: .public) -> \(shelf.items.count, privacy: .public) items, file kept: \(stillOnDisk, privacy: .public)"
                 )
+            }
+        }
+
+        /// The menu-bar glyph, outlined and filled, on a light and a dark menu bar, at 1x and 3x: as the menu bar
+        /// tints a template image.
+        @MainActor
+        private static func renderMenuBarIcon(to url: URL) {
+            let sheet = NSImage(size: NSSize(width: 260, height: 120), flipped: false) { _ in
+                for (row, (bar, ink)) in [
+                    (NSColor(white: 0.93, alpha: 1), NSColor.black), (.init(white: 0.16, alpha: 1), .white),
+                ]
+                .enumerated() {
+                    let y = CGFloat(row) * 60
+                    bar.setFill()
+                    NSRect(x: 0, y: y, width: 260, height: 60).fill()
+                    for (column, open) in [false, true].enumerated() {
+                        let glyph = tinted(MenuBarIcon.image(shelvesOpen: open), ink)
+                        let x = CGFloat(column) * 130
+                        glyph.draw(in: NSRect(x: x + 10, y: y + 21, width: 18, height: 18))
+                        glyph.draw(in: NSRect(x: x + 44, y: y + 3, width: 54, height: 54))
+                    }
+                }
+                return true
+            }
+            guard let tiff = sheet.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return }
+            try? rep.representation(using: .png, properties: [:])?.write(to: url)
+            Log.app.notice("Snapshot \(url.lastPathComponent, privacy: .public): outlined and filled glyphs")
+        }
+
+        private static func tinted(_ template: NSImage, _ ink: NSColor) -> NSImage {
+            NSImage(size: template.size, flipped: false) { rect in
+                template.draw(in: rect)
+                ink.set()
+                rect.fill(using: .sourceAtop)
+                return true
             }
         }
 

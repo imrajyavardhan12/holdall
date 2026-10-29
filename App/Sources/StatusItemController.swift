@@ -22,13 +22,18 @@ final class StatusItemController: NSObject {
         self.openSettings = openSettings
         super.init()
 
-        if let button = statusItem.button {
-            button.image = NSImage(systemSymbolName: "tray.and.arrow.down", accessibilityDescription: "Holdall")
-            button.image?.isTemplate = true
-        }
+        updateIcon()
+        coordinator.onOpenShelvesChange = { [weak self] in self?.updateIcon() }
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
+    }
+
+    /// The glyph fills in while any shelf is open (ADR 0014).
+    private func updateIcon() {
+        let open = coordinator.hasOpenShelves
+        statusItem.button?.image = MenuBarIcon.image(shelvesOpen: open)
+        Log.app.info("Menu bar icon: \(open ? "filled, shelves open" : "outlined", privacy: .public)")
     }
 
     private func rebuild(_ menu: NSMenu) {
