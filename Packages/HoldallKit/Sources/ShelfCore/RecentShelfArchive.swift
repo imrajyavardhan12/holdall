@@ -56,6 +56,8 @@ public struct RestoredShelf: Sendable {
     /// Saved items whose files are out of reach (deleted, on a drive that isn't mounted, or refused).
     public let unavailableItems: [ArchivedShelf.Item]
     public var unavailableCount: Int { unavailableItems.count }
+    /// Whether every saved item is within reach, so reopening loses nothing.
+    public var isComplete: Bool { unavailableItems.isEmpty && !items.isEmpty }
     /// Fresh bookmarks for items whose bookmark resolved but is stale (the file moved): saving them keeps the item
     /// findable.
     public let refreshedItems: [ArchivedShelf.Item]
@@ -205,6 +207,16 @@ public final class RecentShelfArchive {
         // drive is mounted rather than its items lost.
         RestoredShelf(resolving: shelf.items, policy: policy, mounts: true, refreshesStale: false)
     }
+
+    /// Resolves an archived shelf for a reopen nobody at the keyboard asked for (a link, ADR 0016): it never mounts a
+    /// drive, and leaves the archive as it is. Resolving can still block on a drive that doesn't answer, so run it off
+    /// the main thread (`BlockingIO`).
+    public static func resolve(_ shelf: ArchivedShelf, policy: BookmarkPolicy) -> RestoredShelf {
+        RestoredShelf(resolving: shelf.items, policy: policy, mounts: false, refreshesStale: false)
+    }
+
+    /// The bookmark policy, for `resolve`.
+    public var bookmarkPolicy: BookmarkPolicy { policy }
 
     private func save() throws {
         try FileManager.default.createDirectory(

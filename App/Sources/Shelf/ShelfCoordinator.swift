@@ -26,8 +26,12 @@ final class ShelfCoordinator {
     /// end of this turn of the main run loop), so a drop of many items or a display change writes each shelf once.
     private var unsavedShelves: Set<UUID> = []
     private var saveTask: Task<Void, Never>?
-    /// Pinned shelves being shown, while their files are resolved.
-    private var showingPinned: Set<UUID> = []
+    /// Pinned shelves being shown, while their files are resolved, and whether quietly: only links asked (ADR 0016).
+    private var showingPinned: [UUID: Bool] = [:]
+    /// Content for pinned shelves being shown, added once they have (ADR 0016).
+    private var waitingContent: [UUID: [DroppedContent]] = [:]
+    /// Recent shelves a link is reopening, while their files are resolved.
+    private var reopeningForLink: Set<UUID> = []
 
     /// Holdall's own item files changed this recently are never cleaned up: a drop may still be arriving
     /// (file promises can take up to two minutes) before any shelf refers to it.
@@ -134,13 +138,59 @@ final class ShelfCoordinator {
         return true
     }
 
-    /// Shows a pinned shelf where it was, or brings it to the front if it is showing already.
-    func showPinned(id: UUID) {
+    /// Reopens the most recently closed shelf for a link (ADR 0016), which must never remove anything: resolved off
+    /// the main thread without mounting a drive, and reopened only when every item is within reach. Otherwise the shelf
+    /// stays in Recent as it was.
+    func reopenMostRecentForLink() {
+        guard let archive, let latest = archive.shelves.first else { return }
+        guard reopeningForLink.insert(latest.id).inserted else {
+            Log.shelf.notice("Not reopening the last shelf for a link: another link is reopening it")
+            return
+        }
+        let policy = archive.bookmarkPolicy
+        Task { [weak self] in
+            let restored = try? await BlockingIO.fileSystem.run(until: .now + Self.showDeadline) {
+                RecentShelfArchive.resolve(latest, policy: policy)
+            }
+            self?.finishReopeningForLink(latest, restored: restored)
+        }
+    }
+
+    private func finishReopeningForLink(_ saved: ArchivedShelf, restored: RestoredShelf?) {
+        reopeningForLink.remove(saved.id)
+        guard let restored, restored.isComplete else {
+            Log.shelf.notice("Not reopening the last shelf for a link: some of its items are out of reach")
+            return
+        }
+        guard let archive, archive.shelves.contains(saved) else {
+            Log.shelf.notice("Not reopening the last shelf for a link: it was reopened or closed again meanwhile")
+            return
+        }
+        do {
+            try archive.remove(id: saved.id)
+        } catch {
+            Log.shelf.error("Could not update recent shelves: \(error.localizedDescription, privacy: .public)")
+        }
+        let shelf = makeShelf(
+            id: saved.id, items: restored.items, accessTokens: restored.accessTokens, label: saved.label ?? ShelfLabel()
+        )
+        present(shelf, at: nil)
+    }
+
+    /// Shows a pinned shelf where it was, or brings it to the front if it is showing already. `quietly`: for a link,
+    /// which never beeps when the shelf can't show (ADR 0016).
+    func showPinned(id: UUID, quietly: Bool = false) {
         if let open = shelves.first(where: { $0.id == id }) {
             open.bringToFront()
             return
         }
-        guard let pinned, let saved = pinned.shelf(id: id), showingPinned.insert(id).inserted else { return }
+        guard let pinned, let saved = pinned.shelf(id: id) else { return }
+        if let showingQuietly = showingPinned[id] {
+            // Being shown already. The user asking too makes a failure beep, as it would have.
+            showingPinned[id] = showingQuietly && quietly
+            return
+        }
+        showingPinned[id] = quietly
         // Resolving bookmarks can block on a drive that doesn't answer (a sleeping network share), so it runs off the
         // main thread, with a deadline: past it the shelf stays hidden, its saved record untouched.
         let policy = pinned.bookmarkPolicy
@@ -152,21 +202,48 @@ final class ShelfCoordinator {
         }
     }
 
+    /// The pinned shelf `reference` names, if one does (`ShelfReference.match`).
+    func pinnedShelfID(matching reference: ShelfReference) -> UUID? {
+        reference.match(in: pinned?.shelves.map { ($0.id, $0.label.name) } ?? [])
+    }
+
+    /// Adds content to a pinned shelf and brings it to the front, showing it first if it is hidden: the content then
+    /// waits until the shelf has shown, and lands on it as it is then.
+    func add(_ content: DroppedContent, toPinned id: UUID) {
+        if let open = shelves.first(where: { $0.id == id }) {
+            open.ingest(content)
+            open.bringToFront()
+            return
+        }
+        guard pinned?.shelf(id: id) != nil else { return }
+        waitingContent[id, default: []].append(content)
+        showPinned(id: id, quietly: true)
+    }
+
     /// How long showing a pinned shelf may wait on its files.
     private static let showDeadline: Duration = .seconds(20)
 
     private func finishShowing(_ saved: PinnedShelf, restored: RestoredShelf?) {
-        showingPinned.remove(saved.id)
+        let quietly = showingPinned.removeValue(forKey: saved.id) ?? false
         guard let pinned, let restored else {
             Log.shelf.error("A pinned shelf's files didn't answer in time; it stays hidden")
-            NSSound.beep()
+            dropWaitingContent(for: saved.id)
+            if !quietly { NSSound.beep() }
             return
         }
-        // Unpinned or shown some other way meanwhile: nothing to do.
-        guard let current = pinned.shelf(id: saved.id), !shelves.contains(where: { $0.id == saved.id }) else { return }
+        // Shown some other way meanwhile: what waited for it goes there.
+        if let open = shelves.first(where: { $0.id == saved.id }) {
+            addWaitingContent(to: open)
+            return
+        }
+        // Unpinned meanwhile: there is no shelf for it.
+        guard let current = pinned.shelf(id: saved.id) else {
+            dropWaitingContent(for: saved.id)
+            return
+        }
         // Changed meanwhile (an item arrived for it): show it as it is now.
         guard current == saved else {
-            showPinned(id: saved.id)
+            showPinned(id: saved.id, quietly: quietly)
             return
         }
         pinned.didRestore(saved, restored)
@@ -184,6 +261,18 @@ final class ShelfCoordinator {
         }
         // Saved again: it is open now.
         save(shelf)
+        addWaitingContent(to: shelf)
+    }
+
+    private func addWaitingContent(to shelf: ShelfController) {
+        for content in waitingContent.removeValue(forKey: shelf.id) ?? [] {
+            shelf.ingest(content)
+        }
+    }
+
+    private func dropWaitingContent(for id: UUID) {
+        guard let dropped = waitingContent.removeValue(forKey: id) else { return }
+        Log.shelf.error("\(dropped.count, privacy: .public) addition(s) for a pinned shelf dropped: it didn't show")
     }
 
     /// Shows the pinned shelves that were showing when Holdall last quit.
@@ -197,6 +286,12 @@ final class ShelfCoordinator {
     func closeAll(quitting: Bool = false) {
         isQuitting = quitting
         defer { isQuitting = false }
+        // Shelves still being shown never will be now.
+        if quitting {
+            for id in Array(waitingContent.keys) {
+                dropWaitingContent(for: id)
+            }
+        }
         // Closing mutates `shelves` through `onClose`, so iterate over a copy.
         for shelf in shelves {
             shelf.close()

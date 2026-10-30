@@ -75,6 +75,7 @@ final class Preferences: ObservableObject {
         static let docksShelves = "docksShelves"
         static let newShelfLocation = "newShelfLocation"
         static let dropsOntoNotch = "dropsOntoNotch"
+        static let acceptsLinks = "acceptsLinks"
         static let lastShelfPlace = "lastShelfPlace"
     }
 
@@ -205,6 +206,12 @@ final class Preferences: ObservableObject {
     var dropsOntoNotch: Bool {
         get { defaults.object(forKey: Key.dropsOntoNotch) as? Bool ?? true }
         set { set(newValue, forKey: Key.dropsOntoNotch) }
+    }
+
+    /// Whether `holdall://` links are carried out (ADR 0016). On by default; turned off, every link is refused.
+    var acceptsLinks: Bool {
+        get { defaults.object(forKey: Key.acceptsLinks) as? Bool ?? true }
+        set { set(newValue, forKey: Key.acceptsLinks) }
     }
 
     /// Where a shelf opens that no drag opened (ADR 0013). Under the pointer by default.

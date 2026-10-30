@@ -687,6 +687,13 @@ extension ShelfController: ShelfViewDelegate {
         }
         pin.toolTip = isPinned ? nil : "Keep this shelf, with its items, until you unpin it"
         menu.addItem(pin)
+        if isPinned, let scheme = LinkReceiver.scheme {
+            let copyLink = ActionMenuItem("Copy Link") { [id] in
+                Self.copy(ShelfLink.showing(id, scheme: scheme))
+            }
+            copyLink.toolTip = "A link that shows this shelf from other apps, even after it is renamed"
+            menu.addItem(copyLink)
+        }
         if isPinned, unavailableItemCount > 0 {
             let forget = ActionMenuItem("Forget \(unavailableItemCount) Unavailable Item(s)") { [weak self] in
                 guard let self else { return }
@@ -698,6 +705,15 @@ extension ShelfController: ShelfViewDelegate {
         menu.addItem(.separator())
         menu.addItem(ActionMenuItem(isPinned ? "Hide Shelf" : "Close Shelf") { [weak self] in self?.close() })
         return menu
+    }
+
+    /// Puts a link on the clipboard as a link, and as text for apps that only paste text.
+    private static func copy(_ link: URL) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.declareTypes([.URL, .string], owner: nil)
+        (link as NSURL).write(to: pasteboard)
+        pasteboard.setString(link.absoluteString, forType: .string)
     }
 
     private func beginRenaming() {

@@ -52,6 +52,8 @@ targets:
         # Drawn by Scripts/icon/render.swift (`make icon`), ADR 0014.
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         APP_DISPLAY_NAME: Holdall
+        # The `holdall://` link scheme (ADR 0016). Debug builds have their own, as they have their own bundle ID.
+        APP_URL_SCHEME: holdall
       # Debug builds get a name, bundle ID and so a sandbox container of their own: they run beside the installed
       # copy (`make install`) without reading or cleaning up its shelves.
       configs:
@@ -59,6 +61,7 @@ targets:
           PRODUCT_BUNDLE_IDENTIFIER: io.github.imrajyavardhan12.Holdall.debug
           PRODUCT_NAME: HoldallDebug
           APP_DISPLAY_NAME: Holdall Debug
+          APP_URL_SCHEME: holdall-debug
 
 schemes:
   Holdall:

@@ -257,6 +257,16 @@ struct GeneralSettingsView: View {
                 }
                 .settingsFootnote()
             }
+            Section {
+                Toggle("Accept \(LinkReceiver.scheme ?? "holdall"):// links", isOn: $preferences.acceptsLinks)
+            } header: {
+                Text("Links")
+            } footer: {
+                Text(
+                    "Other apps, scripts and web pages can open shelves and add text or web links to them with links such as \(LinkReceiver.scheme ?? "holdall")://new. A link can't read, remove or close anything."
+                )
+                .settingsFootnote()
+            }
         }
         .settingsPane()
     }

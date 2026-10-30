@@ -118,6 +118,28 @@ struct RecentShelfArchiveTests {
         #expect(restored.unavailableCount == 1)
     }
 
+    @Test func aShelfIsCompleteOnlyWhenEveryItemIsWithinReach() throws {
+        // A link reopens a recent shelf only when nothing would be lost (ADR 0016).
+        let first = try scratch.makeFile(named: "first.txt")
+        let second = try scratch.makeFile(named: "second.txt")
+        let archive = makeArchive()
+        let shelf = try #require(
+            try archive.archive(items: [
+                ShelfItem(url: first, origin: .userFile), ShelfItem(url: second, origin: .userFile),
+            ]))
+
+        let whole = RecentShelfArchive.resolve(shelf, policy: archive.bookmarkPolicy)
+        #expect(whole.isComplete)
+        #expect(whole.items.count == 2)
+
+        try FileManager.default.removeItem(at: second)
+        let partial = RecentShelfArchive.resolve(shelf, policy: archive.bookmarkPolicy)
+        #expect(!partial.isComplete)
+        #expect(partial.items.count == 1)
+        // Resolving leaves the archive as it was: only reopening removes a shelf from it.
+        #expect(archive.shelves == [shelf])
+    }
+
     @Test func restoreFollowsMovedFiles() throws {
         let original = try scratch.makeFile(named: "draft.txt")
         let archive = makeArchive()

@@ -10,6 +10,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let notchTarget = NotchDropTarget()
     private var coordinator: ShelfCoordinator?
     private var statusItemController: StatusItemController?
+    private var linkReceiver: LinkReceiver?
+    /// Links that arrived while launching, before there was anything to carry them out.
+    private var linksBeforeLaunch: [URL] = []
     private lazy var settingsModel = SettingsModel(preferences: preferences)
     /// Made when first opened, then kept: there is one settings window.
     private var settingsWindow: SettingsWindowController?
@@ -41,6 +44,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         activationMonitor.start()
 
+        let linkReceiver = LinkReceiver(coordinator: coordinator, preferences: preferences)
+        self.linkReceiver = linkReceiver
+        linksBeforeLaunch.forEach { linkReceiver.receive($0) }
+        linksBeforeLaunch = []
+
         #if DEBUG
             DebugDrop.performIfRequested(coordinator: coordinator)
             DebugSnapshot.performIfRequested(coordinator: coordinator, settings: self.settings)
@@ -54,6 +62,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             DebugSettings.performIfRequested(
                 settings: settings, coordinator: coordinator, preferences: preferences, hotKeys: hotKeys)
+            DebugLinks.performIfRequested(
+                receiver: linkReceiver, coordinator: coordinator, preferences: preferences)
         #endif
     }
 
@@ -89,6 +99,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         coordinator?.openShelf()
         return false
+    }
+
+    /// `holdall://` links (ADR 0016). A link that launched Holdall can arrive before launching has finished.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let linkReceiver else {
+            linksBeforeLaunch += urls
+            return
+        }
+        urls.forEach { linkReceiver.receive($0) }
     }
 
     /// Open shelves are archived on quit so they can be restored next time; pinned ones show again at launch.

@@ -39,7 +39,9 @@ Each milestone ships something usable on its own.
 
 ## v0.3 — More ways in
 
-- `holdall://` URL scheme, Services menu item, App Intents for Shortcuts
+- [x] `holdall://` links: open, reopen and show shelves, add text and web links; Copy Link for pinned shelves (ADR 0016)
+- Services menu item
+- App Intents for Shortcuts
 - Share extension
 - Folder monitoring with rules (name, extension, kind, size)
 - Screenshot shelf: new screenshots appear on a shelf automatically
