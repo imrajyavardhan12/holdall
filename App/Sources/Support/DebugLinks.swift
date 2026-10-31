@@ -69,13 +69,16 @@
                 send("\(scheme)://add?url=file:///etc/hosts", expecting: "refused: not a web link")
                 send("\(scheme)://add/Users/Shared/file.txt", expecting: "refused: malformed link")
                 send("\(scheme)://add?text=a&url=https://example.com", expecting: "refused: both text and links")
+                send(
+                    "\(scheme)://add?text=x&shelf=link%20check",
+                    expecting: "refused: adding to a pinned shelf takes its id")
                 report("after refusals (0 opened)")
 
                 // Five carried out, as far as the rate limit goes. Naming a shelf that isn't there doesn't count.
                 send("\(scheme)://new", expecting: "carried out new")
                 send("\(scheme)://add?text=Link%20check%3A%20new%20shelf", expecting: "carried out add text")
                 send(
-                    "\(scheme)://add?text=Link%20check%3A%20waited%20for%20the%20shelf&shelf=link%20check",
+                    "\(scheme)://add?text=Link%20check%3A%20waited%20for%20the%20shelf&id=\(pinned.id.uuidString)",
                     expecting: "carried out add text to a pinned shelf")
                 send("\(scheme)://show?name=No%20Such%20Shelf", expecting: "refused: show: no such pinned shelf")
                 send("\(scheme)://show?id=\(pinned.id.uuidString)", expecting: "carried out show")

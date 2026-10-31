@@ -9,8 +9,9 @@ public enum ShelfCommand: Equatable, Sendable {
     case reopenLastShelf
     /// Show a pinned shelf, or bring it to the front.
     case showPinned(ShelfReference)
-    /// Put content on a pinned shelf, or on a new shelf when there is no reference.
-    case add(Content, to: ShelfReference?)
+    /// Put content on the pinned shelf with this id, or on a new shelf when there is none. Only ever an id, never a
+    /// name, which a page could guess (ADR 0016).
+    case add(Content, toPinned: UUID?)
 
     /// What a command can put on a shelf: never files, which arrive only in ways that carry the user's consent.
     public enum Content: Equatable, Sendable {

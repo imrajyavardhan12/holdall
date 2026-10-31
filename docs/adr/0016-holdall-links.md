@@ -36,13 +36,20 @@ one model rather than three.
   | `holdall://show?name=Invoices` or `?id=<UUID>` | Shows a pinned shelf, or brings it to the front (ADR 0010). |
   | `holdall://add?text=…` | Puts the text on a new shelf, as a text item (ADR 0004). |
   | `holdall://add?url=https://…` | Puts a web link on a new shelf; `url` may be repeated, one item each. |
-  | `…add?…&shelf=Invoices` or `&id=<UUID>` | Puts it on that pinned shelf instead, showing the shelf. |
+  | `…add?…&id=<UUID>` | Puts it on that pinned shelf instead, showing the shelf. Only by id: see below. |
 
   - `add` takes either text or links, not both, just as a drop is one kind of content.
-  - A pinned shelf is found by `id` first, then by name, compared as the shelf's own name is tidied
+  - `show` finds a pinned shelf by `id` first, then by name, compared as the shelf's own name is tidied
     (`ShelfLabel`) and ignoring case. Names needn't be unique: when several pinned shelves share a name, the one
     pinned first is used. A pinned shelf's menu gets **Copy Link**, which copies `holdall://show?id=…`. That link
     keeps working after a rename.
+  - **`add` reaches a pinned shelf only by its `id`.** It is the one command that puts something where the user
+    already trusts what they find: a pinned shelf named "Invoices" is easy to guess, and a page could slip a misleading
+    link onto it. The id is a random UUID that only Copy Link gives out, so it works like a key. `add` with `shelf=`
+    or `name=` is refused rather than ignored, which would open a new shelf instead of the one meant. The command
+    itself carries only an id (`ShelfCommand.add(_:toPinned:)`), so Services and App Intents can't reach a shelf by
+    name either. (Decided after
+    the first version, which also took names, shipped on 2026-10-30, before anyone had links to break.)
   - Content for a hidden pinned shelf waits until the shelf has shown, so it lands on the shelf as it is then.
     If the shelf can't show (its files don't answer in time) or is unpinned meanwhile, the content is dropped and
     logged.
@@ -62,7 +69,7 @@ one model rather than three.
     of the four, written in any case. A user, password or port is refused, and the path must be empty or `/`.
   - An escape that doesn't decode to text (bytes that aren't UTF-8) is refused. A malformed one (`%ZZ`, a lone `%`)
     never arrives: Foundation reads the stray `%` as a percent sign, or makes no URL of it at all.
-  - A parameter given twice where only one is allowed (`text`, `name`, `id`, `shelf`) is refused, rather than
+  - A parameter given twice where only one is allowed (`text`, `name`, `id`) is refused, rather than
     picking one. Parameters this version doesn't know are ignored, so links written for a later version still do
     what this one can.
   - `text` is at most 100,000 characters after decoding, and not empty or only whitespace once trimmed. `url` is

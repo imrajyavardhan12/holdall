@@ -51,12 +51,12 @@ struct ShelfLinkTests {
     }
 
     @Test func addText() {
-        #expect(parse("holdall://add?text=Hello%2C%20world") == .success(.add(.text("Hello, world"), to: nil)))
+        #expect(parse("holdall://add?text=Hello%2C%20world") == .success(.add(.text("Hello, world"), toPinned: nil)))
     }
 
     @Test func textIsKeptAsSent() {
         // Leading spaces and line breaks are the sender's: only the check for emptiness trims.
-        #expect(parse("holdall://add?text=%20a%0Ab") == .success(.add(.text(" a\nb"), to: nil)))
+        #expect(parse("holdall://add?text=%20a%0Ab") == .success(.add(.text(" a\nb"), toPinned: nil)))
     }
 
     @Test func addLinks() {
@@ -64,18 +64,23 @@ struct ShelfLinkTests {
         let two = URL(string: "http://example.org")!
         #expect(
             parse("holdall://add?url=https%3A%2F%2Fexample.com%2Fa%3Fb%3Dc&url=http://example.org")
-                == .success(.add(.webLinks([one, two]), to: nil)))
+                == .success(.add(.webLinks([one, two]), toPinned: nil)))
     }
 
-    @Test func addToAPinnedShelf() {
-        #expect(
-            parse("holdall://add?text=x&shelf=Invoices")
-                == .success(.add(.text("x"), to: ShelfReference(name: "Invoices"))))
+    @Test func addToAPinnedShelfByItsID() {
         #expect(
             parse("holdall://add?text=x&id=\(shelfID.uuidString)")
-                == .success(.add(.text("x"), to: ShelfReference(id: shelfID))))
-        #expect(parse("holdall://add?text=x&shelf=%20") == .failure(.emptyName))
+                == .success(.add(.text("x"), toPinned: shelfID)))
         #expect(parse("holdall://add?text=x&id=42") == .failure(.invalidID))
+    }
+
+    @Test func addingToAPinnedShelfByNameIsRefused() {
+        // A name is easy to guess; the id only Copy Link gives out. Refused rather than ignored, which would open a
+        // new shelf instead of the one meant.
+        #expect(parse("holdall://add?text=x&shelf=Invoices") == .failure(.addingByName))
+        #expect(parse("holdall://add?text=x&name=Invoices") == .failure(.addingByName))
+        #expect(parse("holdall://add?text=x&id=\(shelfID.uuidString)&shelf=Invoices") == .failure(.addingByName))
+        #expect(parse("holdall://add?text=x&shelf=") == .failure(.addingByName))
     }
 
     // MARK: Refusals
@@ -104,7 +109,7 @@ struct ShelfLinkTests {
         #expect(parse("holdall://add?text=a&text=b") == .failure(.repeated("text")))
         #expect(parse("holdall://show?name=a&name=b") == .failure(.repeated("name")))
         #expect(parse("holdall://show?id=\(shelfID)&id=\(shelfID)") == .failure(.repeated("id")))
-        #expect(parse("holdall://add?text=a&shelf=a&shelf=b") == .failure(.repeated("shelf")))
+        #expect(parse("holdall://add?text=a&id=\(shelfID)&id=\(shelfID)") == .failure(.repeated("id")))
     }
 
     @Test func escapesThatArentTextAreRefused() {
@@ -113,7 +118,7 @@ struct ShelfLinkTests {
         #expect(parse("holdall://add?text=%FF") == .failure(.malformed))
         #expect(parse("holdall://new?%C3=1") == .failure(.malformed))
         // An escaped percent sign is fine.
-        #expect(parse("holdall://add?text=100%25") == .success(.add(.text("100%"), to: nil)))
+        #expect(parse("holdall://add?text=100%25") == .success(.add(.text("100%"), toPinned: nil)))
     }
 
     @Test func foundationRepairsMalformedEscapesBeforeTheyArrive() {
@@ -121,12 +126,12 @@ struct ShelfLinkTests {
         // (as Launch Services may use) makes no URL at all. Either way the link means what it now says.
         #expect(URL(string: "holdall://add?text=%ZZ")?.absoluteString == "holdall://add?text=%25ZZ")
         #expect(CFURLCreateWithString(nil, "holdall://add?text=%ZZ" as CFString, nil) == nil)
-        #expect(parse("holdall://add?text=%ZZ") == .success(.add(.text("%ZZ"), to: nil)))
+        #expect(parse("holdall://add?text=%ZZ") == .success(.add(.text("%ZZ"), toPinned: nil)))
     }
 
     @Test func unknownParametersAreIgnored() {
         #expect(parse("holdall://new?color=red") == .success(.newShelf))
-        #expect(parse("holdall://add?text=a&Text=b") == .success(.add(.text("a"), to: nil)))
+        #expect(parse("holdall://add?text=a&Text=b") == .success(.add(.text("a"), toPinned: nil)))
     }
 
     @Test func addTakesOneKindOfContent() {
@@ -142,14 +147,14 @@ struct ShelfLinkTests {
 
     @Test func textIsBounded() {
         let longest = String(repeating: "a", count: ShelfLink.maximumTextLength)
-        #expect(parse("holdall://add?text=\(longest)") == .success(.add(.text(longest), to: nil)))
+        #expect(parse("holdall://add?text=\(longest)") == .success(.add(.text(longest), toPinned: nil)))
         #expect(parse("holdall://add?text=\(longest)a") == .failure(.textTooLong))
     }
 
     @Test func textIsCountedInCharacters() {
         // "é" as `e` and a combining accent is one character, three bytes.
         let accented = String(repeating: "e%CC%81", count: ShelfLink.maximumTextLength)
-        guard case .success(.add(.text(let text), to: nil)) = parse("holdall://add?text=\(accented)") else {
+        guard case .success(.add(.text(let text), toPinned: nil)) = parse("holdall://add?text=\(accented)") else {
             Issue.record("Refused")
             return
         }
@@ -169,7 +174,9 @@ struct ShelfLinkTests {
 
     @Test func linksAreBounded() {
         let many = (0..<ShelfLink.maximumLinkCount).map { "url=https://example.com/\($0)" }
-        guard case .success(.add(.webLinks(let urls), to: nil)) = parse("holdall://add?\(many.joined(separator: "&"))")
+        guard
+            case .success(.add(.webLinks(let urls), toPinned: nil)) = parse(
+                "holdall://add?\(many.joined(separator: "&"))")
         else {
             Issue.record("Refused")
             return
@@ -180,7 +187,8 @@ struct ShelfLinkTests {
 
         let prefix = "https://example.com/"
         let longest = prefix + String(repeating: "a", count: ShelfLink.maximumLinkLength - prefix.count)
-        #expect(parse("holdall://add?url=\(longest)") == .success(.add(.webLinks([URL(string: longest)!]), to: nil)))
+        #expect(
+            parse("holdall://add?url=\(longest)") == .success(.add(.webLinks([URL(string: longest)!]), toPinned: nil)))
         #expect(parse("holdall://add?url=\(longest)a") == .failure(.invalidLink))
     }
 

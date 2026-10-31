@@ -63,10 +63,10 @@ final class LinkReceiver {
                 return .refused("show: no such pinned shelf")
             }
             action = { [coordinator] in coordinator.showPinned(id: id, quietly: true) }
-        case .add(let content, to: nil):
+        case .add(let content, toPinned: nil):
             action = { [coordinator] in coordinator.openShelf(holding: DroppedContent(content), at: nil) }
-        case .add(let content, to: let reference?):
-            guard let id = coordinator.pinnedShelfID(matching: reference) else {
+        case .add(let content, toPinned: let id?):
+            guard coordinator.pinnedShelfID(matching: ShelfReference(id: id)) != nil else {
                 return .refused("\(command.name): no such pinned shelf")
             }
             action = { [coordinator] in coordinator.add(DroppedContent(content), toPinned: id) }

@@ -6,7 +6,7 @@ import Foundation
 ///     holdall://new
 ///     holdall://reopen
 ///     holdall://show?name=Invoices            (or id=<UUID>)
-///     holdall://add?text=Hello                (or url=https://…, repeated; shelf=<name> or id=<UUID> to pick one)
+///     holdall://add?text=Hello                (or url=https://…, repeated; id=<UUID> for a pinned shelf)
 public enum ShelfLink {
     /// Longest link read at all, in bytes as sent: 100,000 characters of percent-encoded text fit.
     public static let maximumLength = 1_048_576
@@ -35,6 +35,8 @@ public enum ShelfLink {
         case invalidLink
         case invalidID
         case emptyName
+        /// Adding to a pinned shelf by its name, which a page could guess, instead of the id Copy Link gives.
+        case addingByName
 
         public var description: String {
             switch self {
@@ -51,6 +53,7 @@ public enum ShelfLink {
             case .invalidLink: "not a web link"
             case .invalidID: "id is not a UUID"
             case .emptyName: "empty shelf name"
+            case .addingByName: "adding to a pinned shelf takes its id (Copy Link), not its name"
             }
         }
     }
@@ -83,8 +86,12 @@ public enum ShelfLink {
                 return .success(.showPinned(reference))
             }
         case .add:
-            return reference(parameters, nameKey: "shelf").flatMap { reference in
-                content(parameters).map { .add($0, to: reference) }
+            // Only by id: content put on a shelf the user keeps is trusted for being there.
+            guard parameters.all("shelf").isEmpty, parameters.all("name").isEmpty else {
+                return .failure(.addingByName)
+            }
+            return pinnedID(parameters).flatMap { id in
+                content(parameters).map { .add($0, toPinned: id) }
             }
         }
     }
@@ -122,15 +129,18 @@ public enum ShelfLink {
         }
     }
 
+    /// The pinned shelf `id` names, or `nil` when it isn't given.
+    private static func pinnedID(_ parameters: Parameters) -> Result<UUID?, Refusal> {
+        parameters.single("id").flatMap { id in
+            guard let id else { return .success(nil) }
+            return UUID(uuidString: id).map { .success($0) } ?? .failure(.invalidID)
+        }
+    }
+
     /// The pinned shelf named by `id` and `nameKey`, or `nil` when neither is given.
     private static func reference(_ parameters: Parameters, nameKey: String) -> Result<ShelfReference?, Refusal> {
-        parameters.single("id").flatMap { id in
+        pinnedID(parameters).flatMap { uuid in
             parameters.single(nameKey).flatMap { name in
-                var uuid: UUID?
-                if let id {
-                    guard let parsed = UUID(uuidString: id) else { return .failure(.invalidID) }
-                    uuid = parsed
-                }
                 if let name, ShelfLabel.tidied(name) == nil { return .failure(.emptyName) }
                 guard uuid != nil || name != nil else { return .success(nil) }
                 return .success(ShelfReference(id: uuid, name: name))
