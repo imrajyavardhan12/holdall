@@ -25,6 +25,16 @@ in what they accept, and almost every app accepts a file.
   original but offers a TIFF preview), receive the promise and keep the inline image as a fallback, used if the
   promise fails or stalls for 8 s. Inline TIFF is the least preferred format because sources add it as a large
   re-encoded copy.
+- Receiving a promise (amended 2026-10-31, `PromiseDelivery`, tested): one promise can deliver several files into one
+  folder (a legacy promise is an array of files on one pasteboard item), and every one is kept, even past the count
+  the promise names, which isn't reliable. The first answer ends the wait. A failure ends it only once every named
+  file has failed, or at once when the promise names none. A file arriving after the fallback stood in for it is
+  deleted alone, never its folder (that once deleted files already on the shelf), and only the first such file of a
+  promise that named one at most: one picture can't stand in for several. One arriving after a wait that ended with nothing is
+  kept, late. Every receiver of a drag writes into the same folder, as AppKit requires.
+- AppKit calls a promise's reader on the operation queue it is given, not the main thread. The reader is
+  `@Sendable` and only hops to the main actor: written as a main-actor closure, Swift 6 trapped as soon as a
+  promise-only drop (Photos) answered.
 - Items are tagged `userFile` (never deleted by Holdall) or `materialized` (owned by Holdall and eligible for cleanup).
 
 ## Consequences

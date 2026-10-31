@@ -803,8 +803,8 @@ extension ShelfController {
         }
         // Held strongly until it settles (promises and link previews have deadlines): a shelf closed meanwhile then
         // passes what arrives on through `onLateItems`, rather than drop it.
-        let ingestion = ingestor.ingest(content) { [self] delivered in
-            pendingDeliveries -= 1
+        let ingestion = ingestor.ingest(content) { [self] delivered, settles in
+            if settles { pendingDeliveries -= 1 }
             add(delivered)
         }
         pendingDeliveries += ingestion.pendingCount
@@ -821,9 +821,9 @@ extension ShelfController {
         for (url, key) in sorted.fresh {
             pendingLinkKeys.insert(key)
             // Held strongly until it settles, as in `ingest`.
-            let ingestion = ingestor.ingest(.webLinks([url])) { [self] delivered in
+            let ingestion = ingestor.ingest(.webLinks([url])) { [self] delivered, settles in
                 pendingLinkKeys.remove(key)
-                pendingDeliveries -= 1
+                if settles { pendingDeliveries -= 1 }
                 add(delivered)
             }
             if ingestion.pendingCount == 0 {

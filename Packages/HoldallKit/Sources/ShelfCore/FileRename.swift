@@ -59,9 +59,10 @@ public enum FileRename {
 extension ItemStorage {
     /// Renames a file this storage created and returns its new URL.
     ///
-    /// Only owned files are renamed: files the user dropped in stay exactly as they are. Each owned file
-    /// sits alone in its own directory, so the new name can only collide with the file itself (a change of
-    /// letter case on a case-insensitive volume) or with something placed there by hand.
+    /// Only owned files are renamed: files the user dropped in stay exactly as they are. An owned file sits in
+    /// its own directory, alone or with the other files of the same drop (one promise can deliver several), so the
+    /// new name can collide with the file itself (a change of letter case on a case-insensitive volume), with one of
+    /// those, or with something placed there by hand.
     public func rename(_ url: URL, to proposedName: String) throws -> URL {
         guard owns(url) else { throw FileRename.Failure.notOwned }
         let name = try FileRename.resolvedName(proposed: proposedName, original: url.lastPathComponent)

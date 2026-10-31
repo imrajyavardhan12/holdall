@@ -64,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 settings: settings, coordinator: coordinator, preferences: preferences, hotKeys: hotKeys)
             DebugRestore.performIfRequested(coordinator: coordinator)
             DebugLate.performIfRequested(coordinator: coordinator)
+            DebugPromise.performIfRequested(coordinator: coordinator)
             DebugLinks.performIfRequested(
                 receiver: linkReceiver, coordinator: coordinator, preferences: preferences)
         #endif

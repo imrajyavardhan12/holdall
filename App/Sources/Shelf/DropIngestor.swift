@@ -4,16 +4,20 @@ import ShelfCore
 /// Converts dropped content into shelf items.
 ///
 /// Most content becomes items immediately. File promises (Photos, Mail) and links with previews
-/// complete asynchronously. Each pending unit reports back exactly once through `deliver`, with its
-/// item(s) or nothing, so callers can track how many are still pending.
+/// complete asynchronously. Each pending unit settles exactly once through `deliver` (`settles` true), with its
+/// item(s) or nothing, so callers can track how many are still pending. A promise holding several files delivers the
+/// others as they come (`settles` false).
 @MainActor
 final class DropIngestor {
     struct Ingestion {
         /// Items available right away.
         let immediate: [ShelfItem]
-        /// Units still in flight; `deliver` will be called once for each.
+        /// Units still in flight; each settles once through `deliver`.
         let pendingCount: Int
     }
+
+    /// Hands over items as they arrive. `settles`: this is the unit's first answer, which ends its wait.
+    typealias Deliver = @MainActor (_ items: [ShelfItem], _ settles: Bool) -> Void
 
     /// How long to wait for a promise before switching to its inline fallback image.
     static let fallbackTimeout: Duration = .seconds(8)
@@ -37,14 +41,17 @@ final class DropIngestor {
         self.storage = storage
     }
 
-    func ingest(_ content: DroppedContent, deliver: @escaping @MainActor ([ShelfItem]) -> Void) -> Ingestion {
+    func ingest(_ content: DroppedContent, deliver: @escaping Deliver) -> Ingestion {
         do {
             switch content {
             case .files(let urls):
                 return Ingestion(immediate: urls.map { ShelfItem(url: $0, origin: .userFile) }, pendingCount: 0)
             case .promises(let receivers, let fallback):
+                // One folder for the whole drop: AppKit requires every receiver of a drag to write to the same place.
+                let destination = Result { try storage.makeItemDirectory() }
                 for receiver in receivers {
-                    receive(receiver, fallback: receivers.count == 1 ? fallback : nil, deliver: deliver)
+                    receive(
+                        receiver, into: destination, fallback: receivers.count == 1 ? fallback : nil, deliver: deliver)
                 }
                 return Ingestion(immediate: [], pendingCount: receivers.count)
             case .image(let image):
@@ -76,7 +83,7 @@ final class DropIngestor {
     /// Writes a `.webloc` named after the page title, with the page's preview image (or the site badge)
     /// as its file icon, so it also shows in Finder after the link is dragged out. Falls back to a plain
     /// link file when the page can't be reached.
-    private func materializeLinkWithPreview(_ url: URL, deliver: @escaping @MainActor ([ShelfItem]) -> Void) {
+    private func materializeLinkWithPreview(_ url: URL, deliver: @escaping Deliver) {
         Task { @MainActor in
             let preview = await LinkPreviewFetcher.fetch(url)
             do {
@@ -90,10 +97,10 @@ final class DropIngestor {
                 Log.shelf.notice(
                     "Link stored (title: \(preview?.title != nil, privacy: .public), artwork: \(artwork.logDescription, privacy: .public))"
                 )
-                deliver([ShelfItem(url: file, origin: .materialized)])
+                deliver([ShelfItem(url: file, origin: .materialized)], true)
             } catch {
                 Log.shelf.error("Could not store link: \(error.localizedDescription, privacy: .public)")
-                deliver([])
+                deliver([], true)
             }
         }
     }
@@ -107,68 +114,100 @@ final class DropIngestor {
         }
     }
 
-    /// Settles one promise exactly once: with its file, its fallback, or nothing.
+    /// Receives one promise's files. What each answer means (a file, a failure, the deadline) is decided by
+    /// `PromiseDelivery`: every file of the promise is kept, the wait settles once, and a file that comes after the
+    /// fallback stood in for it is deleted alone, never its folder.
     private func receive(
-        _ receiver: NSFilePromiseReceiver,
-        fallback: InlineImage?,
-        deliver: @escaping @MainActor ([ShelfItem]) -> Void
+        _ receiver: NSFilePromiseReceiver, into folder: Result<URL, any Error>, fallback: InlineImage?,
+        deliver: @escaping Deliver
     ) {
         let started = ContinuousClock.now
-        let state = PromiseState()
+        let promise = PromiseState(deliver: deliver, hasFallback: fallback != nil)
 
-        let settle: @MainActor (URL?, String) -> Void = { [weak self] url, outcome in
-            guard !state.isSettled else {
-                // A file that arrives after we already settled would duplicate the fallback.
-                if let url {
-                    Log.shelf.notice("Discarding late promise file (\(outcome, privacy: .public))")
-                    try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
-                }
-                return
-            }
-            state.isSettled = true
+        let handle: @MainActor (PromiseDelivery.Action, String) -> Void = { [weak self] action, outcome in
             let elapsed = (ContinuousClock.now - started).description
-            if let url {
-                Log.shelf.notice("Promise delivered in \(elapsed, privacy: .public)")
-                deliver([ShelfItem(url: url, origin: .materialized)])
-                return
+            switch action {
+            case .deliver(let url, let settles):
+                Log.shelf.notice(
+                    "Promise delivered \(settles ? "" : "another file ", privacy: .public)in \(elapsed, privacy: .public)"
+                )
+                promise.deliver([ShelfItem(url: url, origin: .materialized)], settles)
+            case .useFallback:
+                Log.shelf.error(
+                    "Promise not delivered after \(elapsed, privacy: .public): \(outcome, privacy: .public)")
+                if let fallback, let self, let item = try? self.materialize(fallback) {
+                    Log.shelf.notice("Used inline \(fallback.type.identifier, privacy: .public) fallback")
+                    promise.deliver([item], true)
+                } else {
+                    promise.deliver([], true)
+                }
+            case .settleEmpty:
+                Log.shelf.error(
+                    "Promise not delivered after \(elapsed, privacy: .public): \(outcome, privacy: .public)")
+                promise.deliver([], true)
+            case .discard(let url):
+                Log.shelf.notice("Discarding a promise file the fallback stood in for (\(outcome, privacy: .public))")
+                try? FileManager.default.removeItem(at: url)
+            case .none:
+                break
             }
-            Log.shelf.error("Promise not delivered after \(elapsed, privacy: .public): \(outcome, privacy: .public)")
-            if let fallback, let self, let item = try? self.materialize(fallback) {
-                Log.shelf.notice("Used inline \(fallback.type.identifier, privacy: .public) fallback")
-                deliver([item])
-            } else {
-                deliver([])
-            }
+            promise.didHandle(action)
         }
 
         let destination: URL
-        do {
-            destination = try storage.makeItemDirectory()
-        } catch {
-            settle(nil, "no destination: \(error.localizedDescription)")
+        switch folder {
+        case .success(let url):
+            destination = url
+        case .failure(let error):
+            handle(promise.delivery.fileFailed(), "no destination: \(error.localizedDescription)")
             return
         }
 
+        // AppKit calls this on `promiseQueue`, not the main thread. Written in this main-actor method, it would be
+        // main-actor isolated, and Swift 6 traps when it runs elsewhere: so it is `@Sendable`, and only hops back.
         receiver.receivePromisedFiles(atDestination: destination, options: [:], operationQueue: promiseQueue) {
-            url, error in
+            @Sendable url, error in
             let outcome = error.map { "error: \($0.localizedDescription)" } ?? "ok"
             Task { @MainActor in
-                settle(error == nil ? url : nil, outcome)
+                handle(error == nil ? promise.delivery.fileArrived(url) : promise.delivery.fileFailed(), outcome)
             }
         }
+        // Named once receiving has begun; the files' answers come later, on the main actor.
+        promise.delivery = PromiseDelivery(expectedFiles: receiver.fileNames.count, hasFallback: fallback != nil)
 
         let timeout = fallback == nil ? Self.hardTimeout : Self.fallbackTimeout
-        Task { @MainActor in
+        promise.timeout = Task { @MainActor in
             try? await Task.sleep(for: timeout)
-            settle(nil, "timed out after \(timeout)")
+            guard !Task.isCancelled else { return }
+            handle(promise.delivery.timedOut(), "timed out after \(timeout)")
         }
     }
 }
 
-/// Whether a promise has already been resolved, shared by its completion and its timeout.
+/// One promise's state, shared by its file callbacks and its timeout.
 @MainActor
 private final class PromiseState {
-    var isSettled = false
+    var delivery: PromiseDelivery
+    /// Kept while the promise can still answer: the named count isn't reliable for legacy promises, so a file can
+    /// come after every named one has. AppKit lets go of the reader, and with it this, once the promise is done.
+    let deliver: DropIngestor.Deliver
+    var timeout: Task<Void, Never>?
+
+    init(deliver: @escaping DropIngestor.Deliver, hasFallback: Bool) {
+        self.deliver = deliver
+        delivery = PromiseDelivery(expectedFiles: nil, hasFallback: hasFallback)
+    }
+
+    func didHandle(_ action: PromiseDelivery.Action) {
+        switch action {
+        case .deliver(_, settles: true), .useFallback, .settleEmpty:
+            // Settled: the deadline no longer matters.
+            timeout?.cancel()
+            timeout = nil
+        case .deliver, .discard, .none:
+            break
+        }
+    }
 }
 
 extension LinkPreview.Artwork? {

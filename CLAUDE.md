@@ -51,10 +51,13 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
   it makes fail by making its own Application Support folder read-only for a moment.
 - Late deliveries: `-HoldallDebugLate YES` closes shelves (empty, holding text, pinned) while a link's preview is
   still being fetched, and logs `Late check` lines: where the link ended up, and that the closed shelf was freed.
-- Snapshot, drop, dock-check, pin-check, link, restore and late runs leave the installed copy running. `make run`, and drag
-  and shake tests, need it quit: it would open shelves for the same shakes. For tests, quit it normally (`make quit-installed`)
-  so its shelves are archived, and relaunch it afterwards (`open ~/Applications/Holdall.app`). Force-quit only debug
-  instances, by their own name: `pkill -9 -x HoldallDebug`.
+- File promises: `-HoldallDebugPromise YES` drops scripted promises (two files from one, a failure then a file, a
+  file after its fallback) that answer from a background queue, as AppKit does, and logs `Promise check` lines. A
+  crash here means a promise callback is main-actor isolated.
+- Snapshot, drop, dock-check, pin-check, link, restore, late and promise runs leave the installed copy running.
+  `make run`, and drag and shake tests, need it quit: it would open shelves for the same shakes. For tests, quit it
+  normally (`make quit-installed`) so its shelves are archived, and relaunch it afterwards
+  (`open ~/Applications/Holdall.app`). Force-quit only debug instances, by their own name: `pkill -9 -x HoldallDebug`.
 
 ## Rules
 

@@ -42,7 +42,8 @@ final class ThumbnailProvider {
             representationTypes: .thumbnail
         )
         let cgImage: CGImage? = await withCheckedContinuation { continuation in
-            QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { representation, _ in
+            // Quick Look may answer on any queue: `@Sendable`, so it isn't main-actor isolated (a Swift 6 trap).
+            QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { @Sendable representation, _ in
                 continuation.resume(returning: representation?.cgImage)
             }
         }

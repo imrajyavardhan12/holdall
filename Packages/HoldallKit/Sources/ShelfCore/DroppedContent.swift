@@ -7,6 +7,12 @@ public struct InlineImage: Sendable {
     public let type: UTType
     /// File name suggested by the source, when it offered one.
     public let suggestedName: String?
+
+    public init(data: Data, type: UTType, suggestedName: String?) {
+        self.data = data
+        self.type = type
+        self.suggestedName = suggestedName
+    }
 }
 
 /// The content of a drag or paste, decoded from a pasteboard according to ``DropPlan``.
