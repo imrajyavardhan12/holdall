@@ -201,18 +201,13 @@ public final class RecentShelfArchive {
         shelves.flatMap(\.items).compactMap { $0.referencedFile(policy: policy) }
     }
 
-    /// Resolves an archived shelf's bookmarks back into live items.
-    public func restore(_ shelf: ArchivedShelf) -> RestoredShelf {
-        // The shelf leaves the archive as it opens: its bookmarks aren't kept, so there's nothing to refresh, and a
-        // drive is mounted rather than its items lost.
-        RestoredShelf(resolving: shelf.items, policy: policy, mounts: true, refreshesStale: false)
-    }
-
-    /// Resolves an archived shelf for a reopen nobody at the keyboard asked for (a link, ADR 0016): it never mounts a
-    /// drive, and leaves the archive as it is. Resolving can still block on a drive that doesn't answer, so run it off
-    /// the main thread (`BlockingIO`).
-    public static func resolve(_ shelf: ArchivedShelf, policy: BookmarkPolicy) -> RestoredShelf {
-        RestoredShelf(resolving: shelf.items, policy: policy, mounts: false, refreshesStale: false)
+    /// Resolves an archived shelf's bookmarks back into live items, leaving the archive as it is. Resolving can block
+    /// on a drive that doesn't answer, so run it off the main thread (`BlockingIO`).
+    /// - Parameter mounts: Whether a drive that isn't mounted is mounted for an item: yes when the user reopens the
+    ///   shelf (⌃⌥⌘R, the menu), rather than its items lost; never for a link (ADR 0016).
+    public static func resolve(_ shelf: ArchivedShelf, policy: BookmarkPolicy, mounts: Bool) -> RestoredShelf {
+        // The shelf leaves the archive as it opens: its bookmarks aren't kept, so there's nothing to refresh.
+        RestoredShelf(resolving: shelf.items, policy: policy, mounts: mounts, refreshesStale: false)
     }
 
     /// The bookmark policy, for `resolve`.

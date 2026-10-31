@@ -30,8 +30,15 @@ final class ShelfCoordinator {
     private var showingPinned: [UUID: Bool] = [:]
     /// Content for pinned shelves being shown, added once they have (ADR 0016).
     private var waitingContent: [UUID: [DroppedContent]] = [:]
-    /// Recent shelves a link is reopening, while their files are resolved.
+    /// Recent shelves the user is reopening (⌃⌥⌘R, the menu), while their files are resolved.
+    private var reopeningForUser: Set<UUID> = []
+    /// Recent shelves a link is reopening. Kept apart: a link's reopen is quieter and stricter than the user's (ADR
+    /// 0016), so the user asking for the same shelf starts their own.
     private var reopeningForLink: Set<UUID> = []
+    /// Most reopens of the user's resolving at once, so a burst of presses can't take every `BlockingIO.fileSystem` lane.
+    /// It doesn't bound them over time: a resolve past its deadline still holds its lane until the system returns, as a
+    /// pinned shelf's does. Bounding that is `BlockingIO`'s to do, for every caller.
+    private static let maximumUserReopens = 3
 
     /// Holdall's own item files changed this recently are never cleaned up: a drop may still be arriving
     /// (file promises can take up to two minutes) before any shelf refers to it.
@@ -109,18 +116,52 @@ final class ShelfCoordinator {
         return shelf
     }
 
-    /// Reopens the most recently closed shelf. Returns `false` when nothing could be restored.
+    /// Reopens the most recently closed shelf not being reopened already, so pressing ⌃⌥⌘R twice reopens two. Returns
+    /// `false` when there is none.
     @discardableResult
     func restoreMostRecent() -> Bool {
-        guard let latest = archive?.shelves.first else { return false }
+        guard let latest = archive?.shelves.first(where: { !reopeningForUser.contains($0.id) }) else { return false }
         return restoreRecent(id: latest.id)
     }
 
-    /// Reopens a recently closed shelf. Returns `false` when nothing could be restored.
+    /// Reopens a recently closed shelf. Its files are resolved off the main thread, since mounting a drive for them can
+    /// wait on the network; past the deadline the Mac beeps and the shelf stays in Recent. Returns `false` when there
+    /// is no such shelf, or `maximumUserReopens` are on their way already; a reopen that fails later beeps.
     @discardableResult
     func restoreRecent(id: UUID) -> Bool {
         guard let archive, let saved = archive.shelves.first(where: { $0.id == id }) else { return false }
-        let restored = archive.restore(saved)
+        // On its way already: it will open, or beep.
+        guard !reopeningForUser.contains(id) else { return true }
+        guard reopeningForUser.count < Self.maximumUserReopens else {
+            Log.shelf.notice(
+                "Not reopening a recent shelf: \(Self.maximumUserReopens, privacy: .public) are on their way")
+            return false
+        }
+        reopeningForUser.insert(id)
+        let policy = archive.bookmarkPolicy
+        Task { [weak self] in
+            let restored = try? await BlockingIO.fileSystem.run(until: .now + Self.showDeadline) {
+                RecentShelfArchive.resolve(saved, policy: policy, mounts: true)
+            }
+            self?.finishRestoring(saved, restored: restored)
+        }
+        return true
+    }
+
+    private func finishRestoring(_ saved: ArchivedShelf, restored: RestoredShelf?) {
+        reopeningForUser.remove(saved.id)
+        guard let restored else {
+            Log.shelf.error("A recent shelf's files didn't answer in time; it stays in Recent")
+            NSSound.beep()
+            return
+        }
+        guard let archive, archive.shelves.contains(saved) else {
+            // A link reopening it too got there first: it is open, as asked.
+            if shelves.contains(where: { $0.id == saved.id }) { return }
+            Log.shelf.notice("A recent shelf left Recent while it was being reopened")
+            NSSound.beep()
+            return
+        }
         do {
             try archive.remove(id: saved.id)
         } catch {
@@ -129,13 +170,15 @@ final class ShelfCoordinator {
         if restored.unavailableCount > 0 {
             Log.shelf.info("\(restored.unavailableCount) item(s) of the restored shelf are no longer available")
         }
-        guard !restored.items.isEmpty else { return false }
+        guard !restored.items.isEmpty else {
+            NSSound.beep()
+            return
+        }
 
         let shelf = makeShelf(
             id: saved.id, items: restored.items, accessTokens: restored.accessTokens, label: saved.label ?? ShelfLabel()
         )
         present(shelf, at: nil)
-        return true
     }
 
     /// Reopens the most recently closed shelf for a link (ADR 0016), which must never remove anything: resolved off
@@ -143,14 +186,14 @@ final class ShelfCoordinator {
     /// stays in Recent as it was.
     func reopenMostRecentForLink() {
         guard let archive, let latest = archive.shelves.first else { return }
-        guard reopeningForLink.insert(latest.id).inserted else {
-            Log.shelf.notice("Not reopening the last shelf for a link: another link is reopening it")
+        guard !reopeningForUser.contains(latest.id), reopeningForLink.insert(latest.id).inserted else {
+            Log.shelf.notice("Not reopening the last shelf for a link: it is being reopened already")
             return
         }
         let policy = archive.bookmarkPolicy
         Task { [weak self] in
             let restored = try? await BlockingIO.fileSystem.run(until: .now + Self.showDeadline) {
-                RecentShelfArchive.resolve(latest, policy: policy)
+                RecentShelfArchive.resolve(latest, policy: policy, mounts: false)
             }
             self?.finishReopeningForLink(latest, restored: restored)
         }
@@ -163,7 +206,7 @@ final class ShelfCoordinator {
             return
         }
         guard let archive, archive.shelves.contains(saved) else {
-            Log.shelf.notice("Not reopening the last shelf for a link: it was reopened or closed again meanwhile")
+            Log.shelf.notice("Not reopening the last shelf for a link: it left Recent meanwhile")
             return
         }
         do {
@@ -220,7 +263,7 @@ final class ShelfCoordinator {
         showPinned(id: id, quietly: true)
     }
 
-    /// How long showing a pinned shelf may wait on its files.
+    /// How long showing a pinned shelf, or reopening a recent one, may wait on its files.
     private static let showDeadline: Duration = .seconds(20)
 
     private func finishShowing(_ saved: PinnedShelf, restored: RestoredShelf?) {

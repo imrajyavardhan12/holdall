@@ -112,7 +112,7 @@ struct RecentShelfArchiveTests {
             ]))
         try FileManager.default.removeItem(at: deleted)
 
-        let restored = archive.restore(shelf)
+        let restored = RecentShelfArchive.resolve(shelf, policy: archive.bookmarkPolicy, mounts: true)
         #expect(restored.items.map(\.url.lastPathComponent) == ["kept.txt"])
         #expect(restored.items.first?.origin == .userFile)
         #expect(restored.unavailableCount == 1)
@@ -128,12 +128,12 @@ struct RecentShelfArchiveTests {
                 ShelfItem(url: first, origin: .userFile), ShelfItem(url: second, origin: .userFile),
             ]))
 
-        let whole = RecentShelfArchive.resolve(shelf, policy: archive.bookmarkPolicy)
+        let whole = RecentShelfArchive.resolve(shelf, policy: archive.bookmarkPolicy, mounts: false)
         #expect(whole.isComplete)
         #expect(whole.items.count == 2)
 
         try FileManager.default.removeItem(at: second)
-        let partial = RecentShelfArchive.resolve(shelf, policy: archive.bookmarkPolicy)
+        let partial = RecentShelfArchive.resolve(shelf, policy: archive.bookmarkPolicy, mounts: false)
         #expect(!partial.isComplete)
         #expect(partial.items.count == 1)
         // Resolving leaves the archive as it was: only reopening removes a shelf from it.
@@ -148,7 +148,7 @@ struct RecentShelfArchiveTests {
         let moved = scratch.url.appendingPathComponent("final.txt")
         try FileManager.default.moveItem(at: original, to: moved)
 
-        let restored = archive.restore(shelf)
+        let restored = RecentShelfArchive.resolve(shelf, policy: archive.bookmarkPolicy, mounts: true)
         #expect(restored.items.map(\.url.lastPathComponent) == ["final.txt"])
     }
 

@@ -43,7 +43,12 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
   drag trigger handler, ignores the app in front, and logs `Placement check` lines.
 - Pinning: `-HoldallDebugPin YES` takes a shelf through pin, name, dock, hide, show, quit and unpin, and logs
   `Pin check` lines (what the pinned shelves hold at each step).
-- Snapshot, drop, dock-check and pin-check runs leave the installed copy running. `make run`, and drag and shake
+- Links: `-HoldallDebugLinks YES` sends good and bad `holdall-debug://` links (including Copy Link through a pinned
+  shelf's menu, restoring the clipboard) and logs `Link check ok` or `UNEXPECTED` lines. End to end:
+  `open "holdall-debug://add?text=Hello"`.
+- Reopening recent shelves: `-HoldallDebugRestore YES` reopens them as ⌃⌥⌘R and the menu do (the installed copy holds
+  the real shortcut) and logs `Restore check` lines. It beeps once, for a shelf whose file is gone.
+- Snapshot, drop, dock-check, pin-check, link and restore runs leave the installed copy running. `make run`, and drag and shake
   tests, need it quit: it would open shelves for the same shakes. For tests, quit it normally (`make quit-installed`)
   so its shelves are archived, and relaunch it afterwards (`open ~/Applications/Holdall.app`). Force-quit only debug
   instances, by their own name: `pkill -9 -x HoldallDebug`.
