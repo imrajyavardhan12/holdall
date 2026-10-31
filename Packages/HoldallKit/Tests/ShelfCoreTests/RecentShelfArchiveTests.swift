@@ -152,6 +152,79 @@ struct RecentShelfArchiveTests {
         #expect(restored.items.map(\.url.lastPathComponent) == ["final.txt"])
     }
 
+    // MARK: Failed saves
+
+    /// An archive in a folder that can be made read-only, so its next save fails.
+    private func makeArchiveInFolder(capacity: Int = 20) throws -> (RecentShelfArchive, folder: URL) {
+        let folder = scratch.url.appendingPathComponent("Metadata", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let archive = RecentShelfArchive(
+            fileURL: folder.appendingPathComponent("RecentShelves.json"), capacity: capacity, policy: .plain)
+        return (archive, folder)
+    }
+
+    /// Runs `body` while `folder` can't be written to.
+    private func whileReadOnly(_ folder: URL, _ body: () throws -> Void) throws {
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+        try body()
+    }
+
+    /// What the archive holds on disk, read afresh.
+    private func onDisk(_ archive: RecentShelfArchive) throws -> [ArchivedShelf] {
+        let reloaded = RecentShelfArchive(fileURL: archive.fileURL, capacity: archive.capacity, policy: .plain)
+        try reloaded.load()
+        return reloaded.shelves
+    }
+
+    @Test func aFailedSaveChangesNothingInMemory() throws {
+        // Memory and disk must agree: cleanup trusts memory, and a shelf still on disk must keep its files.
+        let (archive, folder) = try makeArchiveInFolder()
+        let first = try #require(
+            try archive.archive(items: [ShelfItem(url: try scratch.makeFile(named: "a.txt"), origin: .userFile)]))
+        let second = try #require(
+            try archive.archive(items: [ShelfItem(url: try scratch.makeFile(named: "b.txt"), origin: .userFile)]))
+        let before = archive.shelves
+        #expect(try onDisk(archive) == before)
+
+        let new = ShelfItem(url: try scratch.makeFile(named: "c.txt"), origin: .userFile)
+        try whileReadOnly(folder) {
+            #expect(throws: (any Error).self) { try archive.archive(items: [new]) }
+            #expect(archive.shelves == before)
+            #expect(throws: (any Error).self) { try archive.remove(id: first.id) }
+            #expect(archive.shelves == before)
+            #expect(throws: (any Error).self) { try archive.removeAll() }
+            #expect(archive.shelves == before)
+            // Archiving a shelf again (it closed again) replaces it in place: refused alike.
+            #expect(throws: (any Error).self) { try archive.archive(id: second.id, items: [new]) }
+            #expect(archive.shelves == before)
+        }
+        #expect(try onDisk(archive) == before)
+    }
+
+    @Test func aFailedSaveDoesNotEvictAShelfStillOnDisk() throws {
+        // The failure a review reproduced: a full archive evicts its oldest shelf in memory, the save fails, and
+        // cleanup then deletes the files of a shelf still saved on disk.
+        let storage = ItemStorage(rootDirectory: scratch.url.appendingPathComponent("Items"))
+        let (archive, folder) = try makeArchiveInFolder(capacity: 1)
+        let oldFile = try storage.writeText("Previously saved")
+        let old = try #require(try archive.archive(items: [ShelfItem(url: oldFile, origin: .materialized)]))
+        let newFile = try storage.writeText("New shelf")
+
+        try whileReadOnly(folder) {
+            #expect(throws: (any Error).self) {
+                try archive.archive(items: [ShelfItem(url: newFile, origin: .materialized)])
+            }
+        }
+        #expect(archive.shelves.map(\.id) == [old.id])
+        #expect(try onDisk(archive).map(\.id) == [old.id])
+
+        // Past the grace period, cleanup keeps what the saved shelf refers to.
+        try storage.removeUnreferencedItems(
+            keeping: archive.referencedFiles, unchangedFor: 600, now: Date().addingTimeInterval(1200))
+        #expect(FileManager.default.fileExists(atPath: oldFile.path))
+    }
+
     @Test func removeDeletesOnlyTheGivenShelf() throws {
         let file = try scratch.makeFile(named: "a.txt")
         let archive = makeArchive()

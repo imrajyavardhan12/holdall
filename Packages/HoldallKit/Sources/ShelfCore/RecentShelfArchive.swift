@@ -109,7 +109,9 @@ public struct RestoredShelf: Sendable {
 
 /// Persists recently closed shelves as bookmarks in a small versioned JSON file.
 ///
-/// Newest shelves come first. The archive keeps at most `capacity` shelves and drops the oldest.
+/// Newest shelves come first. The archive keeps at most `capacity` shelves and drops the oldest. Every change is saved
+/// before it shows in memory, so a failed save changes nothing: cleanup trusts `referencedFiles`, and a shelf still
+/// on disk must keep its files.
 public final class RecentShelfArchive {
     private struct Envelope: Codable {
         static let currentVersion = 1
@@ -170,23 +172,18 @@ public final class RecentShelfArchive {
         let storedDate = Date(timeIntervalSince1970: closedAt.timeIntervalSince1970.rounded(.down))
         let shelf = ArchivedShelf(
             id: id, closedAt: storedDate, items: archivedItems, label: label.isEmpty ? nil : label)
-        shelves.removeAll { $0.id == id }
-        shelves.insert(shelf, at: 0)
-        if shelves.count > capacity {
-            shelves.removeLast(shelves.count - capacity)
-        }
-        try save()
+        var next = shelves.filter { $0.id != id }
+        next.insert(shelf, at: 0)
+        try save(Array(next.prefix(capacity)))
         return shelf
     }
 
     public func remove(id: UUID) throws {
-        shelves.removeAll { $0.id == id }
-        try save()
+        try save(shelves.filter { $0.id != id })
     }
 
     public func removeAll() throws {
-        shelves.removeAll()
-        try save()
+        try save([])
     }
 
     /// The files archived shelves refer to, so cleanup keeps those in Holdall's storage while they can be
@@ -213,12 +210,14 @@ public final class RecentShelfArchive {
     /// The bookmark policy, for `resolve`.
     public var bookmarkPolicy: BookmarkPolicy { policy }
 
-    private func save() throws {
+    /// Writes `next`, then makes it the archive's shelves.
+    private func save(_ next: [ArchivedShelf]) throws {
         try FileManager.default.createDirectory(
             at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true
         )
-        let envelope = Envelope(version: Envelope.currentVersion, shelves: shelves)
+        let envelope = Envelope(version: Envelope.currentVersion, shelves: next)
         try Self.encoder.encode(envelope).write(to: fileURL, options: .atomic)
+        shelves = next
     }
 
     private static let encoder: JSONEncoder = {

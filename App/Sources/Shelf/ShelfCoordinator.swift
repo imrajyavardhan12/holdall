@@ -162,10 +162,13 @@ final class ShelfCoordinator {
             NSSound.beep()
             return
         }
+        // Opened only once out of Recent: open and still listed, it could be reopened a second time.
         do {
             try archive.remove(id: saved.id)
         } catch {
-            Log.shelf.error("Could not update recent shelves: \(error.localizedDescription, privacy: .public)")
+            Log.shelf.error("Not reopening a recent shelf: \(error.localizedDescription, privacy: .public)")
+            NSSound.beep()
+            return
         }
         if restored.unavailableCount > 0 {
             Log.shelf.info("\(restored.unavailableCount) item(s) of the restored shelf are no longer available")
@@ -212,7 +215,9 @@ final class ShelfCoordinator {
         do {
             try archive.remove(id: saved.id)
         } catch {
-            Log.shelf.error("Could not update recent shelves: \(error.localizedDescription, privacy: .public)")
+            Log.shelf.error(
+                "Not reopening the last shelf for a link: \(error.localizedDescription, privacy: .public)")
+            return
         }
         let shelf = makeShelf(
             id: saved.id, items: restored.items, accessTokens: restored.accessTokens, label: saved.label ?? ShelfLabel()
@@ -493,14 +498,32 @@ final class ShelfCoordinator {
 
     /// A pinned shelf hides only once saved as hidden: if that fails, closing it would lose what it holds since the
     /// last save, so it stays open (and beeps), as a failed pin does. Quitting closes regardless.
+    ///
+    /// An unpinned shelf likewise closes only once it is in Recent: closed but not archived, nothing would refer to
+    /// Holdall's copies of its items, and cleanup would delete them seconds later. Quitting closes it regardless, and
+    /// logs what couldn't be saved.
     private func mayClose(_ shelf: ShelfController) -> Bool {
-        guard shelf.isPinned, !isQuitting else { return true }
-        unsavedShelves.remove(shelf.id)
-        guard save(shelf, isOpen: false) else {
-            NSSound.beep()
-            return false
+        if shelf.isPinned {
+            guard !isQuitting else { return true }
+            unsavedShelves.remove(shelf.id)
+            guard save(shelf, isOpen: false) else {
+                NSSound.beep()
+                return false
+            }
+            return true
         }
-        return true
+        guard !shelf.items.isEmpty, let archive else { return true }
+        do {
+            try archive.archive(id: shelf.id, items: shelf.items, label: shelf.label)
+            return true
+        } catch {
+            Log.shelf.error("Could not remember closing shelf: \(error.localizedDescription, privacy: .public)")
+            guard isQuitting else {
+                NSSound.beep()
+                return false
+            }
+            return true
+        }
     }
 
     private func shelfDidClose(_ shelf: ShelfController) {
@@ -515,12 +538,7 @@ final class ShelfCoordinator {
             }
             return
         }
-        guard !shelf.items.isEmpty, let archive else { return }
-        do {
-            try archive.archive(id: shelf.id, items: shelf.items, label: shelf.label)
-        } catch {
-            Log.shelf.error("Could not remember closed shelf: \(error.localizedDescription, privacy: .public)")
-        }
+        // Archived already, before it closed (`mayClose`).
     }
 
     // MARK: Storage cleanup

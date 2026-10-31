@@ -4,7 +4,7 @@
 
     /// QA hook, Debug builds only: reopens recent shelves the way ⌃⌥⌘R and the Recent Shelves menu do (the installed
     /// copy holds the real shortcut), and logs `Restore check` lines. Covers two presses in a row, which reopen two
-    /// shelves, and a shelf whose file is gone.
+    /// shelves, a shelf whose file is gone, and saves of the recent shelves that fail.
     ///
     ///     open HoldallDebug.app --args -HoldallDebugRestore YES
     enum DebugRestore {
@@ -99,6 +99,40 @@
                 check(
                     "four at once", manyStarted == [true, true, true, false] && manyOpen == 3,
                     "started=\(manyStarted) opened=\(manyOpen)")
+
+                // Saves that fail: the folder holding the recent shelves made read-only for a moment.
+                let support = try? FileManager.default.url(
+                    for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false)
+                @MainActor func whileReadOnly(_ body: () async -> Void) async {
+                    guard let path = support?.path else { return }
+                    try? FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: path)
+                    await body()
+                    try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: path)
+                }
+                // Closing a shelf that can't go to Recent keeps it open (and beeps), rather than lose its items.
+                let unsaved = await shelf(holding: "Restore check: unsaved")
+                await whileReadOnly {
+                    unsaved.close()
+                    try? await Task.sleep(for: .seconds(0.3))
+                }
+                let keptOpen = coordinator.debugOpenShelves.contains { $0.id == unsaved.id }
+                unsaved.close()
+                try? await Task.sleep(for: .seconds(0.3))
+                let savedOnRetry = coordinator.recentShelves.first?.id == unsaved.id
+                check(
+                    "close when Recent can't be saved", keptOpen && savedOnRetry,
+                    "kept open=\(keptOpen) in Recent once saving works=\(savedOnRetry)")
+                // Reopening a shelf that can't leave Recent doesn't open it (and beeps): open and still listed, it
+                // could be opened twice.
+                await whileReadOnly {
+                    _ = coordinator.restoreRecent(id: unsaved.id)
+                    try? await Task.sleep(for: .seconds(1))
+                }
+                let openedTwice = coordinator.debugOpenShelves.contains { $0.id == unsaved.id }
+                let stillListed = coordinator.recentShelves.contains { $0.id == unsaved.id }
+                check(
+                    "reopen when Recent can't be saved", !openedTwice && stillListed,
+                    "opened=\(openedTwice) still in Recent=\(stillListed)")
 
                 check(
                     "nothing left", coordinator.restoreRecent(id: UUID()) == false, "an unknown shelf isn't started")

@@ -19,7 +19,7 @@ final class ShelfController {
     var onPinChange: ((ShelfController, Bool) -> Void)?
     /// Called with items that arrived after the shelf closed (a file promise), for whichever shelf now holds them.
     var onLateItems: ((ShelfController, [ShelfItem]) -> Void)?
-    /// Asked before the shelf closes; `false` keeps it open (a pinned shelf that couldn't be saved as hidden).
+    /// Asked before the shelf closes; `false` keeps it open (it couldn't be saved: as hidden, pinned, or to Recent).
     var shouldClose: ((ShelfController) -> Bool)?
     /// Called when the user forgets the pinned items that were out of reach (`unavailableItemCount`).
     var onForgetUnavailable: ((ShelfController) -> Void)?

@@ -47,9 +47,10 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
   shelf's menu, restoring the clipboard) and logs `Link check ok` or `UNEXPECTED` lines. End to end:
   `open "holdall-debug://add?text=Hello"`.
 - Reopening recent shelves: `-HoldallDebugRestore YES` reopens them as ⌃⌥⌘R and the menu do (the installed copy holds
-  the real shortcut) and logs `Restore check` lines. It beeps once, for a shelf whose file is gone.
-- Snapshot, drop, dock-check, pin-check, link and restore runs leave the installed copy running. `make run`, and drag and shake
-  tests, need it quit: it would open shelves for the same shakes. For tests, quit it normally (`make quit-installed`)
+  the real shortcut) and logs `Restore check` lines. It beeps three times: a shelf whose file is gone, and two saves
+  it makes fail by making its own Application Support folder read-only for a moment.
+- Snapshot, drop, dock-check, pin-check, link and restore runs leave the installed copy running. `make run`, and drag
+  and shake tests, need it quit: it would open shelves for the same shakes. For tests, quit it normally (`make quit-installed`)
   so its shelves are archived, and relaunch it afterwards (`open ~/Applications/Holdall.app`). Force-quit only debug
   instances, by their own name: `pkill -9 -x HoldallDebug`.
 
