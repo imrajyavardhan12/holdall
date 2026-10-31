@@ -82,9 +82,42 @@ struct DroppedContentTests {
         #expect(text == "hello")
     }
 
+    // The promise is written lazily by this process, and AppKit fulfils it on the main thread only.
+    @Test @MainActor func promisesAreReadUnlessLeftOut() throws {
+        let source = PromiseSource()
+        let pasteboard = makePasteboard()
+        pasteboard.writeObjects([NSFilePromiseProvider(fileType: UTType.jpeg.identifier, delegate: source)])
+        pasteboard.setString("caption", forType: .string)
+
+        guard case .promises(let receivers, _) = DroppedContent.read(from: pasteboard) else {
+            Issue.record("Expected promises")
+            return
+        }
+        #expect(receivers.count == 1)
+        // A service's pasteboard: the promise would never be answered, so the text is read instead.
+        guard case .text(let text) = DroppedContent.read(from: pasteboard, includingPromises: false) else {
+            Issue.record("Expected text")
+            return
+        }
+        #expect(text == "caption")
+    }
+
     @Test func whitespaceOnlyTextIsIgnored() {
         let pasteboard = makePasteboard()
         pasteboard.setString("  \n ", forType: .string)
         #expect(DroppedContent.read(from: pasteboard) == nil)
+    }
+}
+
+/// Promises a file it never writes: only what the pasteboard says about it is read.
+private final class PromiseSource: NSObject, NSFilePromiseProviderDelegate {
+    func filePromiseProvider(_ provider: NSFilePromiseProvider, fileNameForType fileType: String) -> String {
+        "photo.jpg"
+    }
+
+    func filePromiseProvider(
+        _ provider: NSFilePromiseProvider, writePromiseTo url: URL, completionHandler: @escaping ((any Error)?) -> Void
+    ) {
+        completionHandler(CocoaError(.featureUnsupported))
     }
 }

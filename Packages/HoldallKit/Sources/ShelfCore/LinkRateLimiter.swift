@@ -1,7 +1,8 @@
 import Foundation
 
 /// Carries out at most `limit` commands from links in any `window` seconds (ADR 0016), so a page or script that fires
-/// links in a loop can't bury the screen in shelves. Pure: timestamps are inputs, in seconds on a monotonic clock.
+/// links in a loop can't bury the screen in shelves. Services, which any app can call, are limited the same way, with
+/// a limiter of their own (ADR 0017). Pure: timestamps are inputs, in seconds on a monotonic clock.
 public struct LinkRateLimiter: Sendable {
     public let limit: Int
     public let window: TimeInterval

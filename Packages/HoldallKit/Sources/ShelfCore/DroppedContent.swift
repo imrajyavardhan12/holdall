@@ -45,9 +45,12 @@ public enum DroppedContent {
     }
 
     /// Decodes the pasteboard, or returns `nil` when it holds nothing a shelf can keep.
-    public static func read(from pasteboard: NSPasteboard) -> DroppedContent? {
+    /// `includingPromises`: false for a service's pasteboard, where nothing would answer a promise; what else it
+    /// holds is read instead.
+    public static func read(from pasteboard: NSPasteboard, includingPromises: Bool = true) -> DroppedContent? {
         let receivers =
-            pasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver] ?? []
+            includingPromises
+            ? pasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver] ?? [] : []
         let snapshot = snapshot(of: pasteboard, promises: receivers)
 
         switch DropPlan.choose(for: snapshot) {

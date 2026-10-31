@@ -24,6 +24,10 @@
 //   holdall-qa-input windows [OWNER...]
 //       On-screen windows of the given apps (default the Debug build, "Holdall Debug", and Finder), front to back,
 //       in window-server coordinates (origin top left).
+//   holdall-qa-input service NAME ITEM...
+//       Sends a Services menu item, as another app would (`NSPerformService`): ITEMs that are paths as files, else
+//       the words as text. Needs no Accessibility. NAME: "Add to Holdall Debug Shelf".
+import AppKit
 import CoreGraphics
 import Foundation
 
@@ -250,8 +254,23 @@ case "windows":
         let layer = window[kCGWindowLayer as String] as? Int ?? 0
         print("\(owner) layer \(layer) bounds \(Int(x)) \(Int(y)) \(Int(width)) \(Int(height))")
     }
+case "service" where args.count >= 3:
+    let items = Array(args.dropFirst(2))
+    let pasteboard = NSPasteboard(name: .init("HoldallQAService-\(UUID().uuidString)"))
+    pasteboard.clearContents()
+    if items.allSatisfy({ FileManager.default.fileExists(atPath: $0) }) {
+        pasteboard.writeObjects(items.map { URL(fileURLWithPath: $0).standardizedFileURL as NSURL })
+    } else {
+        pasteboard.setString(items.joined(separator: " "), forType: .string)
+    }
+    let sent = NSPerformService(args[1], pasteboard)
+    // It returns once the request is on its way (about 40 ms), before the service has read the pasteboard.
+    pause(3)
+    pasteboard.releaseGlobally()
+    guard sent else { fail("the service \(args[1]) refused it, or isn't there (pbs -dump_pboard lists services)") }
+    print("sent \(args[1])")
 default:
     fail(
-        "usage: holdall-qa-input drag|fling|move|click|doubleclick|rightclick|key|windows ... (see the comment at the top of input.swift)"
+        "usage: holdall-qa-input drag|fling|move|click|doubleclick|rightclick|key|windows|service ... (see the comment at the top of input.swift)"
     )
 }

@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var coordinator: ShelfCoordinator?
     private var statusItemController: StatusItemController?
     private var linkReceiver: LinkReceiver?
+    private var serviceProvider: ServiceProvider?
     /// Links that arrived while launching, before there was anything to carry them out.
     private var linksBeforeLaunch: [URL] = []
     private lazy var settingsModel = SettingsModel(preferences: preferences)
@@ -48,6 +49,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.linkReceiver = linkReceiver
         linksBeforeLaunch.forEach { linkReceiver.receive($0) }
         linksBeforeLaunch = []
+        // "Add to Holdall Shelf" in the Services menu (ADR 0017). A request that launched Holdall waits for this.
+        let serviceProvider = ServiceProvider(coordinator: coordinator)
+        self.serviceProvider = serviceProvider
+        NSApp.servicesProvider = serviceProvider
 
         #if DEBUG
             DebugDrop.performIfRequested(coordinator: coordinator)
@@ -67,6 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DebugPromise.performIfRequested(coordinator: coordinator)
             DebugLinks.performIfRequested(
                 receiver: linkReceiver, coordinator: coordinator, preferences: preferences)
+            DebugServices.performIfRequested(provider: serviceProvider, coordinator: coordinator)
         #endif
     }
 

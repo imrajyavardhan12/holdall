@@ -46,6 +46,10 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
 - Links: `-HoldallDebugLinks YES` sends good and bad `holdall-debug://` links (including Copy Link through a pinned
   shelf's menu, restoring the clipboard) and logs `Link check ok` or `UNEXPECTED` lines. End to end:
   `open "holdall-debug://add?text=Hello"`.
+- Services: `-HoldallDebugServices YES` checks the `NSServices` declaration and sends the service provider text, a
+  link, a file, an image, nothing and promises, up to its rate limit, and logs `Service check ok` or `UNEXPECTED`
+  lines. End to end, as another app would: `.build/qa/holdall-qa-input service "Add to Holdall Debug Shelf" <files or
+  text>`.
 - Reopening recent shelves: `-HoldallDebugRestore YES` reopens them as ⌃⌥⌘R and the menu do (the installed copy holds
   the real shortcut) and logs `Restore check` lines. It beeps three times: a shelf whose file is gone, and two saves
   it makes fail by making its own Application Support folder read-only for a moment.
@@ -54,7 +58,7 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
 - File promises: `-HoldallDebugPromise YES` drops scripted promises (two files from one, a failure then a file, a
   file after its fallback) that answer from a background queue, as AppKit does, and logs `Promise check` lines. A
   crash here means a promise callback is main-actor isolated.
-- Snapshot, drop, dock-check, pin-check, link, restore, late and promise runs leave the installed copy running.
+- Snapshot, drop, dock-check, pin-check, link, service, restore, late and promise runs leave the installed copy running.
   `make run`, and drag and shake tests, need it quit: it would open shelves for the same shakes. For tests, quit it
   normally (`make quit-installed`) so its shelves are archived, and relaunch it afterwards
   (`open ~/Applications/Holdall.app`). Force-quit only debug instances, by their own name: `pkill -9 -x HoldallDebug`.
