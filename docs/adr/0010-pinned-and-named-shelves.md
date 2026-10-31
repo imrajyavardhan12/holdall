@@ -29,8 +29,11 @@ survive closing and quitting, be told apart, and be found again.
   well be refused, or on a drive that isn't connected, as deleted. The shelf's menu then offers to forget those items.
   Showing a shelf never mounts a drive (that could wait on the network), and replaces stale bookmarks while the files
   are within reach.
-- Items arriving after a shelf closed (a file promise) join it as it is now: the showing one, or the hidden pinned
-  one, on their own. A closed shelf never saves itself again, which would overwrite what happened since.
+- Items arriving after a shelf closed (a file promise, a link preview) join it as it is now: the showing one, the
+  hidden pinned one, or, for a shelf that isn't pinned, its entry in Recent (archived then if it closed empty). A
+  closed shelf never saves itself again, which would overwrite what happened since. It stays in memory until what
+  was arriving for it has landed, bounded by the promise and preview deadlines. (Amended 2026-10-31: before, a closed
+  shelf was released at once, and what arrived for it later was lost, as an external review reproduced.)
 - The menu bar lists the pinned shelves (checked while showing) and the last 10 recent shelves, each by its name or
   what is on it, and reopens any of them, not only the most recent.
 - **Storage cleanup counts pinned shelves' items**, showing or hidden, and is skipped altogether while the recent
@@ -40,8 +43,8 @@ survive closing and quitting, be told apart, and be found again.
 
 - If the pinned shelves fail to load (a file from a later version), pinning is unavailable for the session and the
   file is left as it was; storage cleanup waits.
-- A new pinned item whose file can't be bookmarked is left out when the shelf is saved, and logged. So are items
-  arriving after an unpinned shelf closed: they have no shelf to go to.
+- A new pinned item whose file can't be bookmarked is left out when the shelf is saved, and logged. So is a late item
+  that can't be bookmarked, or whose Recent entry can't be saved.
 - Unpinning a shelf makes it an ordinary one: closing it then sends it to Recent.
 - `-HoldallDebugPin YES` (Debug builds) takes a shelf through pinning, naming, docking, hiding, showing, quitting and
   unpinning, and logs what the pinned shelves hold at each step.

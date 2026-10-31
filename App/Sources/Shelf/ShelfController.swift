@@ -17,7 +17,8 @@ final class ShelfController {
     var onChange: ((ShelfController) -> Void)?
     /// Called when the user pins (`true`) or unpins the shelf from its menu.
     var onPinChange: ((ShelfController, Bool) -> Void)?
-    /// Called with items that arrived after the shelf closed (a file promise), for whichever shelf now holds them.
+    /// Called with items that arrived after the shelf closed (a file promise, a link preview), for whichever shelf now
+    /// holds them: open again, pinned and hidden, or in Recent.
     var onLateItems: ((ShelfController, [ShelfItem]) -> Void)?
     /// Asked before the shelf closes; `false` keeps it open (it couldn't be saved: as hidden, pinned, or to Recent).
     var shouldClose: ((ShelfController) -> Bool)?
@@ -800,8 +801,9 @@ extension ShelfController {
             ingestLinks(urls)
             return
         }
-        let ingestion = ingestor.ingest(content) { [weak self] delivered in
-            guard let self else { return }
+        // Held strongly until it settles (promises and link previews have deadlines): a shelf closed meanwhile then
+        // passes what arrives on through `onLateItems`, rather than drop it.
+        let ingestion = ingestor.ingest(content) { [self] delivered in
             pendingDeliveries -= 1
             add(delivered)
         }
@@ -818,8 +820,8 @@ extension ShelfController {
 
         for (url, key) in sorted.fresh {
             pendingLinkKeys.insert(key)
-            let ingestion = ingestor.ingest(.webLinks([url])) { [weak self] delivered in
-                guard let self else { return }
+            // Held strongly until it settles, as in `ingest`.
+            let ingestion = ingestor.ingest(.webLinks([url])) { [self] delivered in
                 pendingLinkKeys.remove(key)
                 pendingDeliveries -= 1
                 add(delivered)

@@ -178,6 +178,35 @@ public final class RecentShelfArchive {
         return shelf
     }
 
+    /// Adds items that arrived after their shelf closed (a link preview, a file promise) to it, where it is in the
+    /// archive. A shelf that closed empty wasn't kept: its late items archive it, as the newest, with `label`.
+    /// - Returns: The items not saved (they couldn't be bookmarked).
+    public func add(
+        _ items: [ShelfItem], toShelf id: UUID, label: ShelfLabel = ShelfLabel(), closedAt: Date = Date()
+    ) throws -> [ShelfItem] {
+        guard let index = shelves.firstIndex(where: { $0.id == id }) else {
+            let archived = try archive(id: id, items: items, label: label, closedAt: closedAt)
+            let saved = Set(archived?.items.compactMap(\.id) ?? [])
+            return items.filter { !saved.contains($0.id) }
+        }
+        let shelf = shelves[index]
+        var added: [ArchivedShelf.Item] = []
+        var unsaved: [ShelfItem] = []
+        for item in items where !shelf.items.contains(where: { $0.id == item.id }) {
+            if let new = ArchivedShelf.Item.bookmarking(item, policy: policy) {
+                added.append(new)
+            } else {
+                unsaved.append(item)
+            }
+        }
+        guard !added.isEmpty else { return unsaved }
+        var next = shelves
+        next[index] = ArchivedShelf(
+            id: shelf.id, closedAt: shelf.closedAt, items: shelf.items + added, label: shelf.label)
+        try save(next)
+        return unsaved
+    }
+
     public func remove(id: UUID) throws {
         try save(shelves.filter { $0.id != id })
     }

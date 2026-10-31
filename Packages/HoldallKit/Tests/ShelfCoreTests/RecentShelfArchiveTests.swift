@@ -152,6 +152,65 @@ struct RecentShelfArchiveTests {
         #expect(restored.items.map(\.url.lastPathComponent) == ["final.txt"])
     }
 
+    // MARK: Items arriving late
+
+    @Test func lateItemsJoinTheirShelfWhereItIs() throws {
+        // A link preview or a file promise lands after its shelf closed: it joins the shelf in Recent, in place.
+        let archive = makeArchive()
+        let older = try #require(
+            try archive.archive(items: [ShelfItem(url: try scratch.makeFile(named: "a.txt"), origin: .userFile)]))
+        let newer = try #require(
+            try archive.archive(items: [ShelfItem(url: try scratch.makeFile(named: "b.txt"), origin: .userFile)]))
+
+        let late = ShelfItem(url: try scratch.makeFile(named: "late.txt"), origin: .materialized)
+        let unsaved = try archive.add([late], toShelf: older.id)
+        #expect(unsaved.isEmpty)
+        #expect(archive.shelves.map(\.id) == [newer.id, older.id])
+        let updated = try #require(archive.shelves.last)
+        #expect(updated.items.map(\.displayName) == ["a.txt", "late.txt"])
+        #expect(updated.closedAt == older.closedAt)
+        #expect(updated.items.last?.id == late.id)
+
+        let reloaded = makeArchive()
+        try reloaded.load()
+        #expect(reloaded.shelves == archive.shelves)
+    }
+
+    @Test func lateItemsArchiveAShelfThatClosedEmpty() throws {
+        // Dropped a link and closed the shelf at once: it closed empty, so it wasn't kept. Its late item keeps it.
+        let archive = makeArchive()
+        let existing = try #require(
+            try archive.archive(items: [ShelfItem(url: try scratch.makeFile(named: "a.txt"), origin: .userFile)]))
+        let id = UUID()
+        let late = ShelfItem(url: try scratch.makeFile(named: "late.txt"), origin: .materialized)
+        let label = ShelfLabel(name: "Reading", color: .blue)
+
+        #expect(try archive.add([late], toShelf: id, label: label).isEmpty)
+        #expect(archive.shelves.map(\.id) == [id, existing.id])
+        #expect(archive.shelves.first?.label == label)
+        #expect(archive.shelves.first?.items.map(\.displayName) == ["late.txt"])
+    }
+
+    @Test func lateItemsAlreadyKeptAreNotAddedTwice() throws {
+        let archive = makeArchive()
+        let item = ShelfItem(url: try scratch.makeFile(named: "a.txt"), origin: .userFile)
+        let shelf = try #require(try archive.archive(items: [item]))
+        #expect(try archive.add([item], toShelf: shelf.id).isEmpty)
+        #expect(archive.shelves.first?.items.count == 1)
+    }
+
+    @Test func lateItemsThatCantBeSavedComeBack() throws {
+        let archive = makeArchive()
+        let shelf = try #require(
+            try archive.archive(items: [ShelfItem(url: try scratch.makeFile(named: "a.txt"), origin: .userFile)]))
+        let gone = ShelfItem(url: scratch.url.appendingPathComponent("gone.txt"), origin: .materialized)
+        let before = archive.shelves
+
+        #expect(try archive.add([gone], toShelf: shelf.id) == [gone])
+        #expect(try archive.add([gone], toShelf: UUID()) == [gone])
+        #expect(archive.shelves == before)
+    }
+
     // MARK: Failed saves
 
     /// An archive in a folder that can be made read-only, so its next save fails.
@@ -194,6 +253,11 @@ struct RecentShelfArchiveTests {
             #expect(throws: (any Error).self) { try archive.remove(id: first.id) }
             #expect(archive.shelves == before)
             #expect(throws: (any Error).self) { try archive.removeAll() }
+            #expect(archive.shelves == before)
+            // Late items, to a kept shelf or a new one: refused alike.
+            #expect(throws: (any Error).self) { try archive.add([new], toShelf: first.id) }
+            #expect(archive.shelves == before)
+            #expect(throws: (any Error).self) { try archive.add([new], toShelf: UUID()) }
             #expect(archive.shelves == before)
             // Archiving a shelf again (it closed again) replaces it in place: refused alike.
             #expect(throws: (any Error).self) { try archive.archive(id: second.id, items: [new]) }

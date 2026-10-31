@@ -155,11 +155,16 @@ final class ShelfCoordinator {
             NSSound.beep()
             return
         }
-        guard let archive, archive.shelves.contains(saved) else {
+        guard let archive, let current = archive.shelves.first(where: { $0.id == saved.id }) else {
             // A link reopening it too got there first: it is open, as asked.
             if shelves.contains(where: { $0.id == saved.id }) { return }
             Log.shelf.notice("A recent shelf left Recent while it was being reopened")
             NSSound.beep()
+            return
+        }
+        // Changed meanwhile (an item arrived for it after it closed): reopen it as it is now.
+        guard current == saved else {
+            restoreRecent(id: saved.id)
             return
         }
         // Opened only once out of Recent: open and still listed, it could be reopened a second time.
@@ -209,7 +214,7 @@ final class ShelfCoordinator {
             return
         }
         guard let archive, archive.shelves.contains(saved) else {
-            Log.shelf.notice("Not reopening the last shelf for a link: it left Recent meanwhile")
+            Log.shelf.notice("Not reopening the last shelf for a link: it left Recent or changed meanwhile")
             return
         }
         do {
@@ -391,7 +396,7 @@ final class ShelfCoordinator {
             self?.scheduleSave(of: changed)
         }
         shelf.onLateItems = { [weak self] closed, items in
-            self?.deliverLate(items, toShelf: closed.id)
+            self?.deliverLate(items, to: closed)
         }
         shelf.onForgetUnavailable = { [weak self] shelf in
             self?.forgetUnavailableItems(of: shelf)
@@ -409,23 +414,32 @@ final class ShelfCoordinator {
         shelves.append(shelf)
     }
 
-    /// Items that arrived after their shelf closed (a file promise) join the shelf as it is now: showing again, or
-    /// pinned and hidden. A closed shelf that isn't pinned has nowhere to keep them.
-    private func deliverLate(_ items: [ShelfItem], toShelf id: UUID) {
+    /// Items that arrived after their shelf closed (a file promise, a link preview) join the shelf as it is now:
+    /// showing again, pinned and hidden, or in Recent.
+    private func deliverLate(_ items: [ShelfItem], to closed: ShelfController) {
+        let id = closed.id
         if let open = shelves.first(where: { $0.id == id }) {
             open.receive(items)
             return
         }
         var unsaved = items
-        if let pinned {
+        if let pinned, pinned.shelf(id: id) != nil {
             do {
                 unsaved = try pinned.add(items, toShelf: id)
             } catch {
                 Log.shelf.error("Could not save pinned shelf: \(error.localizedDescription, privacy: .public)")
             }
+        } else if let archive {
+            // Not pinned: it went to Recent, or closed empty and wasn't kept; either way its items keep it there.
+            do {
+                unsaved = try archive.add(items, toShelf: id, label: closed.label)
+            } catch {
+                Log.shelf.error("Could not update recent shelves: \(error.localizedDescription, privacy: .public)")
+            }
         }
         if !unsaved.isEmpty {
-            Log.shelf.error("\(unsaved.count, privacy: .public) item(s) arrived after their shelf closed")
+            Log.shelf.error(
+                "\(unsaved.count, privacy: .public) item(s) arrived after their shelf closed and couldn't be kept")
         }
     }
 
