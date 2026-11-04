@@ -73,6 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DebugLinks.performIfRequested(
                 receiver: linkReceiver, coordinator: coordinator, preferences: preferences)
             DebugServices.performIfRequested(provider: serviceProvider, coordinator: coordinator)
+            DebugMemory.performIfRequested(coordinator: coordinator)
         #endif
     }
 

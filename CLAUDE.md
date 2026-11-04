@@ -58,7 +58,9 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
 - File promises: `-HoldallDebugPromise YES` drops scripted promises (two files from one, a failure then a file, a
   file after its fallback) that answer from a background queue, as AppKit does, and logs `Promise check` lines. A
   crash here means a promise callback is main-actor isolated.
-- Snapshot, drop, dock-check, pin-check, link, service, restore, late and promise runs leave the installed copy running.
+- Memory: `-HoldallDebugMemory "empty,text,files,previews" -HoldallDebugMemoryCycles 400` opens and closes shelves that many
+  times and logs `Memory check` lines: the footprint against its budget, and how many closed shelves are still alive.
+- Snapshot, drop, dock-check, pin-check, link, service, restore, late, promise and memory runs leave the installed copy running.
   `make run`, and drag and shake tests, need it quit: it would open shelves for the same shakes. For tests, quit it
   normally (`make quit-installed`) so its shelves are archived, and relaunch it afterwards
   (`open ~/Applications/Holdall.app`). Force-quit only debug instances, by their own name: `pkill -9 -x HoldallDebug`.

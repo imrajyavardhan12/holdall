@@ -203,6 +203,42 @@ struct ImageTrimmingTests {
         #expect(trimmed.width == 100 && trimmed.height == 50)
     }
 
+    @Test func aTrimmedImageDoesNotKeepItsMarginInMemory() throws {
+        // A plain crop keeps the whole original bitmap alive, which shows in its rows being as long as the original's:
+        // measured, 60 banners cut from 512-pixel squares held 61 MB, for 15 MB of visible pixels.
+        let original = try canvas(width: 512, height: 512, opaque: CGRect(x: 192, y: 192, width: 128, height: 128))
+        let trimmed = ImageTrimming.trimmed(original)
+        #expect(trimmed.width == 128)
+        #expect(trimmed.height == 128)
+        #expect(trimmed.bytesPerRow < original.bytesPerRow / 2)
+        #expect(ImageTrimming.visibleBounds(of: trimmed) == CGRect(x: 0, y: 0, width: 128, height: 128))
+    }
+
+    @Test func trimmingKeepsThePictureTheRightWayUp() throws {
+        let context = try #require(
+            CGContext(
+                data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        // Red above blue, in the middle of a transparent square. CoreGraphics draws bottom-up.
+        context.setFillColor(red: 0, green: 0, blue: 1, alpha: 1)
+        context.fill(CGRect(x: 24, y: 24, width: 16, height: 8))
+        context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+        context.fill(CGRect(x: 24, y: 32, width: 16, height: 8))
+        let trimmed = ImageTrimming.trimmed(try #require(context.makeImage()))
+        #expect(trimmed.width == 16 && trimmed.height == 16)
+
+        var pixels = [UInt8](repeating: 0, count: 16 * 16 * 4)
+        pixels.withUnsafeMutableBytes { buffer in
+            CGContext(
+                data: buffer.baseAddress, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 16 * 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?
+                .draw(trimmed, in: CGRect(x: 0, y: 0, width: 16, height: 16))
+        }
+        // The bitmap's first row is the top of the image.
+        #expect(Array(pixels[0..<3]) == [255, 0, 0])
+        #expect(Array(pixels[(15 * 16 * 4)..<(15 * 16 * 4 + 3)]) == [0, 0, 255])
+    }
+
     @Test func unpaddedAndEmptyImagesAreLeftAlone() throws {
         let full = try canvas(width: 40, height: 30, opaque: CGRect(x: 0, y: 0, width: 40, height: 30))
         #expect(ImageTrimming.visibleBounds(of: full) == CGRect(x: 0, y: 0, width: 40, height: 30))

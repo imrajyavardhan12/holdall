@@ -166,6 +166,19 @@ public enum ImageTrimming {
         guard let bounds = visibleBounds(of: image),
             bounds.size != CGSize(width: image.width, height: image.height)
         else { return image }
-        return image.cropping(to: bounds) ?? image
+        guard let cropped = image.cropping(to: bounds) else { return image }
+        return ownBitmap(of: cropped) ?? cropped
+    }
+
+    /// A crop keeps its whole original alive: drawn into a bitmap of its own, only what is visible stays in memory.
+    private static func ownBitmap(of image: CGImage) -> CGImage? {
+        let space = image.colorSpace.flatMap { $0.supportsOutput ? $0 : nil } ?? CGColorSpaceCreateDeviceRGB()
+        guard
+            let context = CGContext(
+                data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return context.makeImage()
     }
 }

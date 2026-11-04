@@ -4,21 +4,17 @@ import ShelfCore
 
 /// Produces content previews for files (photos, PDFs, videos, documents) via Quick Look.
 ///
-/// Results are cached by path, modification date, and size, so re-rendering a shelf or
-/// reopening a restored one doesn't regenerate thumbnails.
+/// Recent results are kept by path, modification date, and size (`ThumbnailCache`), so re-rendering a shelf or
+/// reopening a restored one usually doesn't regenerate them.
 @MainActor
 final class ThumbnailProvider {
-    private let cache = NSCache<NSString, NSImage>()
-
-    init() {
-        cache.countLimit = 300
-    }
+    private let cache = ThumbnailCache()
 
     /// Returns a content thumbnail, or `nil` when the file has none (Quick Look would only
     /// return its generic icon). Callers fall back to the file's icon.
     func thumbnail(for url: URL, side: CGFloat, scale: CGFloat) async -> NSImage? {
-        let key = cacheKey(for: url, side: side) as NSString
-        if let cached = cache.object(forKey: key) {
+        let key = cacheKey(for: url, side: side, scale: scale)
+        if let cached = cache.image(forKey: key) {
             return cached
         }
 
@@ -28,9 +24,7 @@ final class ThumbnailProvider {
             return nil
         case .preview:
             // A link's preview image, stored as its icon. Quick Look only returns a small copy of it.
-            let image = linkPreview(for: url, side: side, scale: scale)
-            if let image { cache.setObject(image, forKey: key) }
-            return image
+            return linkPreview(for: url, side: side, scale: scale).map { keep($0, scale: scale, forKey: key) }
         case nil:
             break
         }
@@ -47,28 +41,25 @@ final class ThumbnailProvider {
                 continuation.resume(returning: representation?.cgImage)
             }
         }
-        guard let cgImage else { return nil }
+        return cgImage.map { keep($0, scale: scale, forKey: key) }
+    }
 
+    private func keep(_ cgImage: CGImage, scale: CGFloat, forKey key: String) -> NSImage {
         let image = NSImage(
             cgImage: cgImage,
-            size: NSSize(
-                width: CGFloat(cgImage.width) / scale,
-                height: CGFloat(cgImage.height) / scale))
-        cache.setObject(image, forKey: key)
+            size: NSSize(width: CGFloat(cgImage.width) / scale, height: CGFloat(cgImage.height) / scale))
+        cache.insert(image, pixels: cgImage, forKey: key)
         return image
     }
 
     /// The full-resolution icon, without the margin that fitted it into a square (`LinkIcon.fitted`).
-    private func linkPreview(for url: URL, side: CGFloat, scale: CGFloat) -> NSImage? {
+    private func linkPreview(for url: URL, side: CGFloat, scale: CGFloat) -> CGImage? {
         var rect = NSRect(x: 0, y: 0, width: side * scale, height: side * scale)
         guard
             let icon = NSWorkspace.shared.icon(forFile: url.path).cgImage(
                 forProposedRect: &rect, context: nil, hints: nil)
         else { return nil }
-        let trimmed = ImageTrimming.trimmed(icon)
-        return NSImage(
-            cgImage: trimmed,
-            size: NSSize(width: CGFloat(trimmed.width) / scale, height: CGFloat(trimmed.height) / scale))
+        return ImageTrimming.trimmed(icon)
     }
 
     /// The file's icon, sized for a `side`-point view. File icons come at a nominal 32 points; drawn larger
@@ -80,8 +71,8 @@ final class ThumbnailProvider {
         return icon
     }
 
-    private func cacheKey(for url: URL, side: CGFloat) -> String {
+    private func cacheKey(for url: URL, side: CGFloat, scale: CGFloat) -> String {
         let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-        return "\(url.path)|\(modified?.timeIntervalSince1970 ?? 0)|\(side)"
+        return ThumbnailCache.key(path: url.path, modified: modified?.timeIntervalSince1970, side: side, scale: scale)
     }
 }
