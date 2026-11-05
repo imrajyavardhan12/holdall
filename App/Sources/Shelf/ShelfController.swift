@@ -239,6 +239,12 @@ final class ShelfController {
         add(items)
     }
 
+    /// Adds what a shortcut passed, keeping the access that came with it (ADR 0018).
+    func receive(_ delivery: ShortcutFiles.Delivery) {
+        accessTokens += delivery.accessTokens
+        add(delivery.items)
+    }
+
     // MARK: Item list
 
     var isExpanded: Bool { shelfView.isExpanded }
@@ -539,7 +545,7 @@ final class ShelfController {
         items.removeAll { ids.contains($0.id) }
         itemForLink = itemForLink.filter { !ids.contains($0.value) }
         let remaining = Set(items.map(\.url.standardizedFileURL))
-        accessTokens.removeAll { !remaining.contains($0.url.standardizedFileURL) }
+        accessTokens.removeAll { !remaining.contains($0.fileURL.standardizedFileURL) }
         shelfView.setItems(items)
         if items.isEmpty {
             collapse()

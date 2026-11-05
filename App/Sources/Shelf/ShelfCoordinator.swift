@@ -4,6 +4,12 @@ import ShelfCore
 /// Creates, tracks, archives, pins and restores shelves.
 @MainActor
 final class ShelfCoordinator {
+    /// Added to a pinned shelf that had to show first.
+    private enum Addition {
+        case content(DroppedContent)
+        case delivery(ShortcutFiles.Delivery)
+    }
+
     private let ingestor: DropIngestor
     private let storage: ItemStorage
     private let preferences: Preferences
@@ -28,8 +34,8 @@ final class ShelfCoordinator {
     private var saveTask: Task<Void, Never>?
     /// Pinned shelves being shown, while their files are resolved, and whether quietly: only links asked (ADR 0016).
     private var showingPinned: [UUID: Bool] = [:]
-    /// Content for pinned shelves being shown, added once they have (ADR 0016).
-    private var waitingContent: [UUID: [DroppedContent]] = [:]
+    /// What was added to pinned shelves being shown, added once they have (ADR 0016, 0018).
+    private var waitingContent: [UUID: [Addition]] = [:]
     /// Recent shelves the user is reopening (⌃⌥⌘R, the menu), while their files are resolved.
     private var reopeningForUser: Set<UUID> = []
     /// Recent shelves a link is reopening. Kept apart: a link's reopen is quieter and stricter than the user's (ADR
@@ -113,6 +119,23 @@ final class ShelfCoordinator {
         let shelf = makeShelf()
         present(shelf, at: point)
         shelf.ingest(content)
+        return shelf
+    }
+
+    /// Reads what a shortcut passed, off the main thread: its files may be on a drive that doesn't answer, and copying
+    /// them takes as long as it takes. Throws `BlockingIO.TimedOut` past the deadline.
+    func receive(_ files: [ShortcutFile]) async throws -> ShortcutFiles.Delivery {
+        let storage = storage
+        return try await BlockingIO.fileSystem.run(until: .now + Self.shortcutFilesDeadline) {
+            ShortcutFiles.receive(files, storage: storage)
+        }
+    }
+
+    /// Opens a shelf where Settings says, holding what a shortcut passed and the access that came with it.
+    @discardableResult
+    func openShelf(holding delivery: ShortcutFiles.Delivery) -> ShelfController {
+        let shelf = makeShelf(items: delivery.items, accessTokens: delivery.accessTokens)
+        present(shelf, at: nil)
         return shelf
     }
 
@@ -261,20 +284,39 @@ final class ShelfCoordinator {
     }
 
     /// Adds content to a pinned shelf and brings it to the front, showing it first if it is hidden: the content then
-    /// waits until the shelf has shown, and lands on it as it is then.
-    func add(_ content: DroppedContent, toPinned id: UUID) {
+    /// waits until the shelf has shown, and lands on it as it is then. `quietly`: for a link, which never beeps if the
+    /// shelf can't show (ADR 0016); a shortcut has someone running it. Returns `false` when there is no such shelf.
+    @discardableResult
+    func add(_ content: DroppedContent, toPinned id: UUID, quietly: Bool = true) -> Bool {
         if let open = shelves.first(where: { $0.id == id }) {
             open.ingest(content)
             open.bringToFront()
-            return
+            return true
         }
-        guard pinned?.shelf(id: id) != nil else { return }
-        waitingContent[id, default: []].append(content)
-        showPinned(id: id, quietly: true)
+        guard pinned?.shelf(id: id) != nil else { return false }
+        waitingContent[id, default: []].append(.content(content))
+        showPinned(id: id, quietly: quietly)
+        return true
+    }
+
+    /// Adds what a shortcut passed to a pinned shelf, as `add(_:toPinned:)` does for a link. Someone ran the shortcut,
+    /// so the Mac beeps if the shelf can't show. Returns `false` when there is no such shelf any more.
+    func add(_ delivery: ShortcutFiles.Delivery, toPinned id: UUID) -> Bool {
+        if let open = shelves.first(where: { $0.id == id }) {
+            open.receive(delivery)
+            open.bringToFront()
+            return true
+        }
+        guard pinned?.shelf(id: id) != nil else { return false }
+        waitingContent[id, default: []].append(.delivery(delivery))
+        showPinned(id: id)
+        return true
     }
 
     /// How long showing a pinned shelf, or reopening a recent one, may wait on its files.
     private static let showDeadline: Duration = .seconds(20)
+    /// How long a shortcut's files may take to read.
+    private static let shortcutFilesDeadline: Duration = .seconds(30)
 
     private func finishShowing(_ saved: PinnedShelf, restored: RestoredShelf?) {
         let quietly = showingPinned.removeValue(forKey: saved.id) ?? false
@@ -291,7 +333,7 @@ final class ShelfCoordinator {
         }
         // Unpinned meanwhile: there is no shelf for it.
         guard let current = pinned.shelf(id: saved.id) else {
-            dropWaitingContent(for: saved.id)
+            if dropWaitingContent(for: saved.id), !quietly { NSSound.beep() }
             return
         }
         // Changed meanwhile (an item arrived for it): show it as it is now.
@@ -318,14 +360,20 @@ final class ShelfCoordinator {
     }
 
     private func addWaitingContent(to shelf: ShelfController) {
-        for content in waitingContent.removeValue(forKey: shelf.id) ?? [] {
-            shelf.ingest(content)
+        for addition in waitingContent.removeValue(forKey: shelf.id) ?? [] {
+            switch addition {
+            case .content(let content): shelf.ingest(content)
+            case .delivery(let delivery): shelf.receive(delivery)
+            }
         }
     }
 
-    private func dropWaitingContent(for id: UUID) {
-        guard let dropped = waitingContent.removeValue(forKey: id) else { return }
+    /// Returns whether anything was waiting.
+    @discardableResult
+    private func dropWaitingContent(for id: UUID) -> Bool {
+        guard let dropped = waitingContent.removeValue(forKey: id) else { return false }
         Log.shelf.error("\(dropped.count, privacy: .public) addition(s) for a pinned shelf dropped: it didn't show")
+        return true
     }
 
     /// Shows the pinned shelves that were showing when Holdall last quit.

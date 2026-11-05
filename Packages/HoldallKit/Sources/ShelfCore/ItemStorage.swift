@@ -59,6 +59,18 @@ public struct ItemStorage: Sendable {
         return base + ".webloc"
     }
 
+    /// Writes a file that arrived under a name of its own.
+    public func store(_ data: Data, named name: String) throws -> URL {
+        try write(data, named: Self.sanitizedFileName(name, fallback: "File"))
+    }
+
+    /// Copies a file or folder that won't last where it is.
+    public func store(copyOf source: URL, named name: String) throws -> URL {
+        let url = try makeItemDirectory().appendingPathComponent(Self.sanitizedFileName(name, fallback: "File"))
+        try FileManager.default.copyItem(at: source, to: url)
+        return url
+    }
+
     /// Whether `url` is a file this storage created.
     public func owns(_ url: URL) -> Bool {
         let root = rootDirectory.standardizedFileURL.path

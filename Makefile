@@ -11,10 +11,15 @@ DERIVED_DATA := .build/DerivedData
 APP := $(DERIVED_DATA)/Build/Products/Debug/HoldallDebug.app
 DEBUG_ID := io.github.imrajyavardhan12.Holdall.debug
 INSTALLED_ID := io.github.imrajyavardhan12.Holdall
+# A signed build for end-to-end Shortcuts checks. Its own bundle ID, since signing locks a sandbox container against
+# everything but the app, for good (ADR 0018): Debug builds stay ad-hoc so their container stays readable.
+QA_SIGNED_ID := io.github.imrajyavardhan12.Holdall.qasigned
+# Passed by `make install`: Shortcuts actions need a team. Empty builds ad-hoc.
+SIGNING_TEAM ?=
 PACKAGE := Packages/HoldallKit
 XCODEBUILD := xcodebuild -project Holdall.xcodeproj -scheme Holdall -quiet
 
-.PHONY: help project build release test run install quit-installed lint format clean qa-tools icon
+.PHONY: help project build release test run install quit-installed lint format clean qa-tools qa-signed icon
 
 help:
 	@echo "make project  Generate Holdall.xcodeproj from project.yml"
@@ -27,6 +32,7 @@ help:
 	@echo "make lint     Check formatting"
 	@echo "make format   Fix formatting"
 	@echo "make qa-tools Build the input driver and drag source for scripted QA (.build/qa)"
+	@echo "make qa-signed Build a team-signed test copy with its own bundle ID, for Shortcuts checks (.build/QASigned)"
 	@echo "make icon     Draw the app icon set again from Scripts/icon/render.swift"
 	@echo "make clean    Remove build output"
 
@@ -37,7 +43,8 @@ build: project
 	$(XCODEBUILD) -configuration Debug -derivedDataPath $(DERIVED_DATA) build
 
 release: project
-	$(XCODEBUILD) -configuration Release -derivedDataPath .build/Release build
+	$(XCODEBUILD) -configuration Release -derivedDataPath .build/Release build \
+		$(if $(SIGNING_TEAM),"CODE_SIGN_IDENTITY=Apple Development" DEVELOPMENT_TEAM=$(SIGNING_TEAM))
 
 test:
 	swift test --package-path $(PACKAGE)
@@ -64,6 +71,13 @@ qa-tools:
 	mkdir -p .build/qa
 	xcrun swiftc -O Scripts/qa/input.swift -o .build/qa/holdall-qa-input
 	xcrun swiftc -O Scripts/qa/dragsource.swift -o .build/qa/holdall-qa-dragsource
+
+qa-signed: project
+	@team=$$(Scripts/signing-team.sh); \
+	if [ -z "$$team" ]; then echo "No single Apple Development identity in the keychain."; exit 1; fi; \
+	$(XCODEBUILD) -configuration Debug -derivedDataPath .build/QASigned build \
+		PRODUCT_BUNDLE_IDENTIFIER=$(QA_SIGNED_ID) APP_URL_SCHEME=holdall-qa-signed \
+		"APP_DISPLAY_NAME=Holdall QA Signed" "CODE_SIGN_IDENTITY=Apple Development" DEVELOPMENT_TEAM=$$team
 
 icon:
 	xcrun swift Scripts/icon/render.swift App/Assets.xcassets/AppIcon.appiconset

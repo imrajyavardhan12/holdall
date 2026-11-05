@@ -32,9 +32,29 @@ else
 	git -C "$repo" worktree add --quiet --detach "$src" "$head"
 fi
 
-make -C "$src" lint test release
+# Signed with a team when this Mac has the identity, for Shortcuts actions; ad-hoc otherwise (ADR 0018).
+team=$("$repo/Scripts/signing-team.sh")
+# An ad-hoc build over a signed one would stop every Shortcuts action, with only a log line to say why: only on request.
+installed_team=$(codesign -dv "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p' || true)
+if [ -n "${HOLDALL_INSTALL_ADHOC:-}" ]; then
+	team=""
+elif [ -z "$team" ] && [ -n "$installed_team" ] && [ "$installed_team" != "not set" ]; then
+	echo "The installed Holdall is signed for team $installed_team, but this Mac doesn't have exactly one valid" >&2
+	echo "Apple Development identity (security find-identity -v -p codesigning). Nothing was installed." >&2
+	echo "To install without Shortcuts actions anyway: HOLDALL_INSTALL_ADHOC=1 make install" >&2
+	exit 1
+fi
+make -C "$src" lint test release SIGNING_TEAM="$team"
 product="$src/.build/Release/Build/Products/Release/Holdall.app"
 codesign --verify --strict "$product"
+# What was built, not what was asked for: an older commit's Makefile doesn't pass the team on.
+built_team=$(codesign -dv "$product" 2>&1 | sed -n 's/^TeamIdentifier=//p' || true)
+if [ "$built_team" = "not set" ]; then built_team=""; fi
+if [ "$built_team" != "$team" ]; then
+	echo "Asked for team '$team' but this commit built '$built_team'. Nothing was installed." >&2
+	echo "To install it as it built, if that is ad-hoc: HOLDALL_INSTALL_ADHOC=1 make install" >&2
+	exit 1
+fi
 # Only the installed copy should carry the release bundle ID, or LaunchServices may open another one instead. The
 # product is registered only when Xcode chose to, so not finding it is fine.
 "$lsregister" -u "$product" 2>/dev/null || true
@@ -46,6 +66,14 @@ ditto "$product" "$staged"
 mkdir -p "$(dirname "$app")"
 
 "$repo/Scripts/quit-app.sh" "$id"
+
+# While the app's data folder can still be copied (ADR 0018), with the app quit so its shelves are saved.
+if [ -n "$team" ] && ! "$repo/Scripts/backup-before-signing.sh" "$id"; then
+	if [ -e "$app" ]; then open "$app"; fi
+	echo "Couldn't back up Holdall's data, so nothing was installed: ditto's message above names the file." >&2
+	exit 1
+fi
+
 # Swaps the new app in; if that fails, puts back the one this run moved aside.
 moved_aside=false
 if [ -e "$app" ]; then
@@ -63,4 +91,5 @@ if ! mv "$staged" "$app"; then
 fi
 rm -rf "$app.old"
 open "$app"
-echo "Installed $(git -C "$repo" rev-parse --short HEAD) at $app."
+if [ -n "$built_team" ]; then signature="signed for team $built_team"; else signature="ad-hoc signed"; fi
+echo "Installed $(git -C "$repo" rev-parse --short HEAD) at $app, $signature."

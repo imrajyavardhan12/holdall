@@ -14,7 +14,7 @@ later is very hard: every file access path has to be reworked around security-sc
   sharing features arrive.
 - Files that users drop are tracked with **security-scoped bookmarks**, so shelves can be restored in later sessions.
 - Releases are signed with a **Developer ID** certificate, **notarized**, packaged as a DMG, and updated with
-  **Sparkle**. Local builds are ad-hoc signed.
+  **Sparkle**. Debug builds are ad-hoc signed; `make install` signs with a team when the Mac has the identity (ADR 0018).
 
 ## Consequences
 

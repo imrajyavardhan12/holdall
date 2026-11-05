@@ -9,7 +9,10 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
 - `make build`: regenerate the Xcode project from `project.yml` and build the Debug app; `make run` also relaunches it,
   quitting the installed copy first. `make release` builds Release
 - `make install`: test and build the last commit (Release) into `~/Applications/Holdall.app`, the copy the user runs
-  every day, and relaunch it. Uncommitted changes are left out; install after committing, when the user asks
+  every day, signed with the keychain's Apple Development identity when there is exactly one (ADR 0018), and relaunch it.
+  It backs up the data folder while that can be read, stops rather than drop a signature, and takes
+  `HOLDALL_INSTALL_ADHOC=1` to install ad-hoc. Uncommitted changes are left out; install after committing, when the user
+  asks
 - Debug builds are "Holdall Debug" (`HoldallDebug`, bundle ID `io.github.imrajyavardhan12.Holdall.debug`): their own
   sandbox container, defaults and logs, so they never see the installed copy's shelves (ADR 0008)
 - `make qa-tools`: build the scripted-input tools into `.build/qa/`
@@ -50,6 +53,13 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
   link, a file, an image, nothing and promises, up to its rate limit, and logs `Service check ok` or `UNEXPECTED`
   lines. End to end, as another app would: `.build/qa/holdall-qa-input service "Add to Holdall Debug Shelf" <files or
   text>`.
+- Shortcuts actions: `-HoldallDebugIntents YES` runs each action's `perform` in the app, needing no team, and logs `Intent
+  check ok` or `UNEXPECTED` lines. End to end needs a team: `make qa-signed` builds `.build/QASigned/.../HoldallDebug.app`
+  under its own bundle ID, and `Scripts/qa/shortcuts.py <bundle ID> .build/qa/shortcuts` writes shortcuts for it (the user
+  imports them once), run with `shortcuts run "Holdall QA New" </dev/null` (with no `-i` it waits on standard input).
+  A team signature locks a sandbox container against
+  everything but its app, for good (ADR 0018), so Debug builds stay ad-hoc, and the installed copy's container can't be
+  read once installed: use its logs.
 - Reopening recent shelves: `-HoldallDebugRestore YES` reopens them as ⌃⌥⌘R and the menu do (the installed copy holds
   the real shortcut) and logs `Restore check` lines. It beeps three times: a shelf whose file is gone, and two saves
   it makes fail by making its own Application Support folder read-only for a moment.
@@ -60,7 +70,7 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
   crash here means a promise callback is main-actor isolated.
 - Memory: `-HoldallDebugMemory "empty,text,files,previews" -HoldallDebugMemoryCycles 400` opens and closes shelves that many
   times and logs `Memory check` lines: the footprint against its budget, and how many closed shelves are still alive.
-- Snapshot, drop, dock-check, pin-check, link, service, restore, late, promise and memory runs leave the installed copy running.
+- Snapshot, drop, dock-check, pin-check, link, service, restore, late, promise, memory and intent runs leave the installed copy running.
   `make run`, and drag and shake tests, need it quit: it would open shelves for the same shakes. For tests, quit it
   normally (`make quit-installed`) so its shelves are archived, and relaunch it afterwards
   (`open ~/Applications/Holdall.app`). Force-quit only debug instances, by their own name: `pkill -9 -x HoldallDebug`.

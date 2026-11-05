@@ -18,7 +18,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Made when first opened, then kept: there is one settings window.
     private var settingsWindow: SettingsWindowController?
 
+    /// Shortcuts launches an app with the `prohibited` policy to run an action, which "may not create windows or be
+    /// activated": so it asks for what any other launch gets from `LSUIElement` (ADR 0018).
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        if NSApp.activationPolicy() != .accessory { NSApp.setActivationPolicy(.accessory) }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Shortcuts also launches it hidden. Nothing of a hidden app reaches the screen, the menu bar icon included, and it
+        // would stay that way (ADR 0018).
+        if NSApp.isHidden { NSApp.unhideWithoutActivation() }
         let coordinator = ShelfCoordinator(
             storage: makeItemStorage(), archive: loadArchive(), pinned: loadPinnedShelves(), preferences: preferences)
         self.coordinator = coordinator
@@ -53,6 +62,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let serviceProvider = ServiceProvider(coordinator: coordinator)
         self.serviceProvider = serviceProvider
         NSApp.servicesProvider = serviceProvider
+        // Shortcuts actions (ADR 0018). One that launched Holdall has been waiting for this.
+        ShelfIntentHost.launchingFinished(coordinator)
+        SigningCheck.logIfThereIsNoTeam()
 
         #if DEBUG
             DebugDrop.performIfRequested(coordinator: coordinator)
@@ -74,6 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 receiver: linkReceiver, coordinator: coordinator, preferences: preferences)
             DebugServices.performIfRequested(provider: serviceProvider, coordinator: coordinator)
             DebugMemory.performIfRequested(coordinator: coordinator)
+            DebugIntents.performIfRequested(coordinator: coordinator)
         #endif
     }
 
@@ -107,7 +120,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Launching the app again (from Finder or Spotlight) while it runs opens a new shelf.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        coordinator?.openShelf()
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        let pid = event?.attributeDescriptor(forKeyword: keySenderPIDAttr)?.int32Value
+        func senderName() -> String? {
+            pid.flatMap { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
+        }
+        if let opens = ReopenEvent.opensShelf(sentBy: senderName()) {
+            if opens { coordinator?.openShelf() }
+            return false
+        }
+        let received = ContinuousClock.now
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: ReopenEvent.waitForAnUnnamedSender)
+            let opens = ReopenEvent.opensShelf(
+                sentBy: senderName(), actionFollowed: ShelfIntentHost.actionStarted(since: received))
+            if opens { self?.coordinator?.openShelf() }
+        }
         return false
     }
 

@@ -41,7 +41,7 @@ Each milestone ships something usable on its own.
 
 - [x] `holdall://` links: open, reopen and show shelves, add text and web links; Copy Link for pinned shelves (ADR 0016)
 - [x] "Add to Holdall Shelf" in the Services menu: files, text, links and images (ADR 0017)
-- App Intents for Shortcuts
+- [x] Shortcuts actions: new, add (files, folders, text, pictures), add links, show pinned, reopen, close all (ADR 0018)
 - Share extension
 - Folder monitoring with rules (name, extension, kind, size)
 - Screenshot shelf: new screenshots appear on a shelf automatically

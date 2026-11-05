@@ -30,6 +30,9 @@ public final class SecurityScopedAccess: Sendable {
     public let url: URL
     private let didStart: Bool
 
+    /// Where the file is, as a shelf item names it: `url` may be spelled as Shortcuts sent it.
+    public var fileURL: URL { ShortcutFiles.location(of: url) }
+
     public init(url: URL) {
         self.url = url
         self.didStart = url.startAccessingSecurityScopedResource()
