@@ -199,6 +199,7 @@
                 coordinator.openShelf(holding: .files(files), at: nil), start: start, problems: &problems)
             try? await Task.sleep(for: .seconds(5))
             report("closed", start: start, held: nil)
+            await checkCancelling(in: folder, problems: &problems)
             let kept = inUse() &- min(inUse(), start.inUse)
             if closed.shelf != nil { problems.append("the closed shelf is still alive") }
             if kept > closedBudget {
@@ -296,6 +297,28 @@
             }
         }
 
+        /// A load cancelled while Quick Look works on a large picture cancels Quick Look's request too, and gets
+        /// nothing back.
+        private static func checkCancelling(in folder: URL, problems: inout [String]) async {
+            guard let large = makePicture(number: 0, in: folder, width: 6000, height: 6000) else {
+                problems.append("couldn't make a large picture")
+                return
+            }
+            let provider = ThumbnailProvider()
+            let cancelledBefore = ThumbnailProvider.debugRequestsCancelled
+            let load = Task { await provider.thumbnail(for: large, side: 64, scale: 2) }
+            try? await Task.sleep(for: .milliseconds(30))
+            load.cancel()
+            let result = await load.value
+            let cancelled = ThumbnailProvider.debugRequestsCancelled - cancelledBefore
+            Log.app.notice(
+                "Memory check many cancelling: requests-cancelled=\(cancelled, privacy: .public) got-preview=\(result != nil, privacy: .public) quick-look-running=\(ThumbnailProvider.debugRequestsRunning, privacy: .public)"
+            )
+            if cancelled != 1 || ThumbnailProvider.debugRequestsRunning != 0 {
+                problems.append("a cancelled load cancelled \(cancelled) Quick Look requests")
+            }
+        }
+
         private static func settleList(_ list: ItemListView) async {
             await settle { list.debugImageCounts.held + list.debugImageCounts.loading * 1_000_000 }
         }
@@ -304,7 +327,7 @@
             let footprint = DebugMemory.footprint()
             let used = inUse()
             Log.app.notice(
-                "Memory check many \(step, privacy: .public) in-use=\(DebugMemory.megabytes(used), privacy: .public) (+\(DebugMemory.megabytes(used &- min(used, start.inUse)), privacy: .public)) footprint=\(DebugMemory.megabytes(footprint), privacy: .public) (+\(DebugMemory.megabytes(footprint &- min(footprint, start.footprint)), privacy: .public)) previews-held=\(held.map(String.init) ?? "-", privacy: .public) quick-look-running=\(ThumbnailProvider.debugRequestsRunning, privacy: .public)"
+                "Memory check many \(step, privacy: .public) in-use=\(DebugMemory.megabytes(used), privacy: .public) (+\(DebugMemory.megabytes(used &- min(used, start.inUse)), privacy: .public)) footprint=\(DebugMemory.megabytes(footprint), privacy: .public) (+\(DebugMemory.megabytes(footprint &- min(footprint, start.footprint)), privacy: .public)) previews-held=\(held.map(String.init) ?? "-", privacy: .public) quick-look-running=\(ThumbnailProvider.debugRequestsRunning, privacy: .public) cancelled=\(ThumbnailProvider.debugRequestsCancelled, privacy: .public)"
             )
         }
 
@@ -330,15 +353,15 @@
         }
 
         /// A small picture of its own, so that each has a preview of its own to make.
-        private static func makePicture(number: Int, in folder: URL) -> URL? {
+        private static func makePicture(number: Int, in folder: URL, width: Int = 400, height: Int = 300) -> URL? {
             guard
                 let context = CGContext(
-                    data: nil, width: 400, height: 300, bitsPerComponent: 8, bytesPerRow: 0,
+                    data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                     space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
             else { return nil }
             context.setFillColor(
                 NSColor(hue: CGFloat(number % 97) / 97, saturation: 0.7, brightness: 0.8, alpha: 1).cgColor)
-            context.fill(CGRect(x: 0, y: 0, width: 400, height: 300))
+            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
             context.setFillColor(NSColor.white.withAlphaComponent(0.6).cgColor)
             context.fill(CGRect(x: number % 300, y: number % 200, width: 100, height: 100))
             guard let image = context.makeImage(),
