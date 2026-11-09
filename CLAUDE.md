@@ -70,6 +70,9 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
   crash here means a promise callback is main-actor isolated.
 - Memory: `-HoldallDebugMemory "empty,text,files,previews" -HoldallDebugMemoryCycles 400` opens and closes shelves that many
   times and logs `Memory check` lines: the footprint against its budget, and how many closed shelves are still alive.
+  `many` keeps one shelf of 1,000 pictures open, collapsed, then with its list open and scrolled through, and checks
+  that previews follow what is shown (`PreviewKeeping`). An open list collapses at a click elsewhere, so don't click
+  while it runs (about a minute).
 - Snapshot, drop, dock-check, pin-check, link, service, restore, late, promise, memory and intent runs leave the installed copy running.
   `make run`, and drag and shake tests, need it quit: it would open shelves for the same shakes. For tests, quit it
   normally (`make quit-installed`) so its shelves are archived, and relaunch it afterwards

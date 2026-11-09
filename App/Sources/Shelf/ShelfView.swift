@@ -210,6 +210,16 @@ final class ShelfView: NSView {
         renderChrome()
     }
 
+    /// The items whose content previews the view holds.
+    var thumbnailIDs: Set<UUID> { Set(thumbnails.keys) }
+
+    /// Lets go of previews the pile no longer keeps (`PileLayout.previewedItems`).
+    func dropThumbnails(_ itemIDs: Set<UUID>) {
+        for id in itemIDs {
+            thumbnails[id] = nil
+        }
+    }
+
     func setThumbnail(_ image: NSImage, for itemID: UUID) {
         guard items.contains(where: { $0.id == itemID }) else { return }
         thumbnails[itemID] = image
@@ -226,6 +236,8 @@ final class ShelfView: NSView {
         }
 
         var debugPileSummary: String { pileView.debugLayerSummary }
+        /// Content previews the pile holds.
+        var debugThumbnailCount: Int { thumbnails.count }
 
         /// Which views a click and a drop would reach at the center of the shelf.
         var debugRoutingSummary: String {
@@ -373,8 +385,8 @@ final class ShelfView: NSView {
     }
 
     private func renderItems(animated: Bool) {
-        // Newest item in front.
-        let entries = items.reversed().map { item in
+        // Newest item in front, and only those the pile shows: an icon each for a thousand items is work for nothing.
+        let entries = PileLayout.shownItems(of: items).map { item in
             ItemPileView.Entry(
                 id: item.id,
                 image: thumbnails[item.id] ?? ThumbnailProvider.icon(for: item.url, side: Self.pileSide),
@@ -600,6 +612,7 @@ final class ShelfView: NSView {
         draggedIDs = Set(items.map(\.id))
         let draggingItems = items.reversed().enumerated().map { index, item in
             let draggingItem = NSDraggingItem(pasteboardWriter: item.url as NSURL)
+            // Past the few under the front, items drag with their icons: the pile keeps only the previews it shows.
             let image = thumbnails[item.id] ?? ThumbnailProvider.icon(for: item.url, side: Self.pileSide)
             let offset = CGFloat(min(index, 4)) * 3
             draggingItem.setDraggingFrame(frontFrame.offsetBy(dx: offset, dy: -offset), contents: image)

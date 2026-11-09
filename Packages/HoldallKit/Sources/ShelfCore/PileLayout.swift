@@ -20,6 +20,17 @@ public enum PileLayout {
     static let angles: [Double] = [0, -7, 6, -11]
     static let yOffsets: [Double] = [0, -1.5, -2.5, -3.5]
 
+    /// The items the pile shows, front first, of a shelf's items in the order they were added.
+    public static func shownItems<Item>(of items: [Item]) -> [Item] {
+        Array(items.suffix(maximumVisibleLayers).reversed())
+    }
+
+    /// The items whose content previews the pile keeps, front first: those it shows, and the one under them, which
+    /// comes into view with its preview when the front item is removed.
+    public static func previewedItems<Item>(of items: [Item]) -> [Item] {
+        Array(items.suffix(maximumVisibleLayers + 1).reversed())
+    }
+
     public static func layers(forItemCount count: Int) -> [Layer] {
         let visible = min(max(count, 0), maximumVisibleLayers)
         return (0..<visible).map { depth in

@@ -7,6 +7,9 @@
     /// or closed shelves that stay alive, mean something is kept that shouldn't be.
     ///
     ///     open HoldallDebug.app --args -HoldallDebugMemory "empty,text,files,previews" -HoldallDebugMemoryCycles 200
+    ///
+    /// `many` instead keeps one shelf of a thousand pictures open, collapsed, then with its list open and scrolled
+    /// through (`ManyPictures`).
     enum DebugMemory {
         static let argumentKey = "HoldallDebugMemory"
         static let cyclesKey = "HoldallDebugMemoryCycles"
@@ -38,6 +41,10 @@
         private static func run(
             _ workload: String, cycles: Int, files: [URL], scratch: URL, coordinator: ShelfCoordinator
         ) async {
+            if workload == "many" {
+                await ManyPictures.run(in: scratch, coordinator: coordinator)
+                return
+            }
             guard ["empty", "text", "files", "previews"].contains(workload) else {
                 Log.app.error("Memory check UNEXPECTED: no workload called \(workload, privacy: .public)")
                 return
@@ -138,12 +145,12 @@
             return url
         }
 
-        private static func megabytes(_ bytes: UInt64) -> String {
+        static func megabytes(_ bytes: UInt64) -> String {
             String(format: "%.1fMB", Double(bytes) / 1_048_576)
         }
 
         /// What `top` and Activity Monitor call the process's memory.
-        private static func footprint() -> UInt64 {
+        static func footprint() -> UInt64 {
             var info = task_vm_info_data_t()
             var count = mach_msg_type_number_t(
                 MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
@@ -153,6 +160,192 @@
                 }
             }
             return result == KERN_SUCCESS ? info.phys_footprint : 0
+        }
+    }
+
+    /// One shelf of a thousand pictures, as dropping that many files at once makes: what it holds collapsed, with
+    /// its list open, and scrolled through, and that closing it gives all of it back. Logs `Memory check many` lines,
+    /// then one verdict: previews held against what the pile and the list show, Quick Look requests left unanswered,
+    /// and the memory in use after closing against the start. The footprint is logged too, but it also counts freed
+    /// memory the system hasn't taken back yet.
+    @MainActor
+    enum ManyPictures {
+        static let count = 1000
+        /// In use once the shelf has closed, above the start. Measured: 16.7 MB, of which 11 MB are 64 KB buffers
+        /// that were the same before previews followed the screen, and the rest mostly the closed shelf's bookmarks,
+        /// kept for Recent Shelves. The thousand previews kept before were about 110 MB.
+        private static let closedBudget: UInt64 = 24 * 1024 * 1024
+
+        private struct Start {
+            let footprint: UInt64
+            let inUse: UInt64
+        }
+
+        static func run(in scratch: URL, coordinator: ShelfCoordinator) async {
+            let folder = scratch.appendingPathComponent("Many")
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            // Drained one at a time: undrained, making them took 500 MB, and what that left behind skewed the start.
+            let files = (1...count).compactMap { number in autoreleasepool { makePicture(number: number, in: folder) } }
+            guard files.count == count else {
+                Log.app.error(
+                    "Memory check UNEXPECTED many: made \(files.count, privacy: .public) of \(count) pictures")
+                return
+            }
+            try? await Task.sleep(for: .seconds(2))
+            let start = Start(footprint: DebugMemory.footprint(), inUse: inUse())
+            var problems: [String] = []
+            // Held only in there, so that once closed, nothing here keeps the shelf alive.
+            let closed = await exercise(
+                coordinator.openShelf(holding: .files(files), at: nil), start: start, problems: &problems)
+            try? await Task.sleep(for: .seconds(5))
+            report("closed", start: start, held: nil)
+            let kept = inUse() &- min(inUse(), start.inUse)
+            if closed.shelf != nil { problems.append("the closed shelf is still alive") }
+            if kept > closedBudget {
+                problems.append("\(DebugMemory.megabytes(kept)) still in use after closing")
+            }
+            let verdict = problems.isEmpty ? "ok" : "UNEXPECTED"
+            Log.app.notice(
+                "Memory check \(verdict, privacy: .public) many: \(problems.isEmpty ? "previews follow what is shown" : problems.joined(separator: "; "), privacy: .public)"
+            )
+        }
+
+        private static func exercise(
+            _ shelf: ShelfController, start: Start, problems: inout [String]
+        ) async -> WeakShelf {
+            guard let view = shelf.debugShelfView else {
+                problems.append("no shelf view")
+                return WeakShelf(shelf)
+            }
+            await settle { view.debugThumbnailCount }
+            report("collapsed", start: start, held: view.debugThumbnailCount)
+            // Every one is a picture, so every one it keeps has a preview.
+            if view.debugThumbnailCount != PileLayout.previewedItems(of: shelf.items).count {
+                problems.append("the pile holds \(view.debugThumbnailCount) previews")
+            }
+
+            shelf.expand()
+            let list = shelf.debugItemList
+            list.mode = .grid
+            await settleList(list)
+            report("list-open", start: start, held: list.debugImageCounts.held)
+            // An open list collapses at a click elsewhere, if that's set: the rest would measure a collapsed list.
+            guard shelf.isExpanded else {
+                problems.append("the list was collapsed, by a click elsewhere? Run it again without clicking")
+                shelf.close()
+                return WeakShelf(shelf)
+            }
+            check(list, at: "open", problems: &problems)
+
+            // Through to the end half a screen at a time, as someone scrolling would.
+            var index = 0
+            while index < list.debugEntryCount, shelf.isExpanded {
+                list.debugScroll(to: index)
+                try? await Task.sleep(for: .seconds(0.15))
+                index += max(list.debugVisibleCount / 2, 1)
+            }
+            list.debugScroll(to: list.debugEntryCount - 1)
+            await settleList(list)
+            report("list-scrolled", start: start, held: list.debugImageCounts.held)
+            guard shelf.isExpanded else {
+                problems.append("the list was collapsed while scrolling, by a click elsewhere? Run it again")
+                shelf.close()
+                return WeakShelf(shelf)
+            }
+            check(list, at: "scrolled", problems: &problems)
+
+            // A change to the shelf reloads the list, which then can't say what it shows for a moment: what is on
+            // screen keeps its previews meanwhile, instead of showing icons until they are made again.
+            list.debugRemoveFirstItem()
+            if list.debugShownWithoutImage != 0 {
+                problems.append("a change left \(list.debugShownWithoutImage) entries on screen without previews")
+            }
+            await settleList(list)
+            check(list, at: "changed", problems: &problems)
+
+            // Grid to list and back: a table put back reports nothing of what it shows unless asked.
+            for mode in [ItemListMode.list, .grid, .list] {
+                list.mode = mode
+                await settleList(list)
+                check(list, at: "switched to \(mode)", problems: &problems)
+            }
+            list.mode = .grid
+
+            shelf.collapse()
+            try? await Task.sleep(for: .seconds(1))
+            report("collapsed-again", start: start, held: view.debugThumbnailCount + list.debugImageCounts.held)
+
+            shelf.close()
+            return WeakShelf(shelf)
+        }
+
+        /// What `PreviewKeeping` allows, from what is on screen now; every entry on screen with its preview; and every
+        /// request Quick Look was asked, even cancelled, answered.
+        private static func check(_ list: ItemListView, at step: String, problems: inout [String]) {
+            let visible = list.debugVisibleCount
+            let allowed = visible + 2 * max(visible, PreviewKeeping.minimumMargin)
+            let held = list.debugImageCounts.held
+            if visible == 0 || held > allowed {
+                problems.append("the list \(step) holds \(held) previews with \(visible) on screen")
+            }
+            if list.debugShownWithoutImage != 0 {
+                problems.append("the list \(step) shows \(list.debugShownWithoutImage) entries without previews")
+            }
+            if ThumbnailProvider.debugRequestsRunning != 0 {
+                problems.append("\(ThumbnailProvider.debugRequestsRunning) Quick Look requests unanswered")
+            }
+        }
+
+        private static func settleList(_ list: ItemListView) async {
+            await settle { list.debugImageCounts.held + list.debugImageCounts.loading * 1_000_000 }
+        }
+
+        private static func report(_ step: String, start: Start, held: Int?) {
+            let footprint = DebugMemory.footprint()
+            let used = inUse()
+            Log.app.notice(
+                "Memory check many \(step, privacy: .public) in-use=\(DebugMemory.megabytes(used), privacy: .public) (+\(DebugMemory.megabytes(used &- min(used, start.inUse)), privacy: .public)) footprint=\(DebugMemory.megabytes(footprint), privacy: .public) (+\(DebugMemory.megabytes(footprint &- min(footprint, start.footprint)), privacy: .public)) previews-held=\(held.map(String.init) ?? "-", privacy: .public) quick-look-running=\(ThumbnailProvider.debugRequestsRunning, privacy: .public)"
+            )
+        }
+
+        /// Bytes allocated and not freed, in every malloc zone: what the app holds, unlike the footprint.
+        private static func inUse() -> UInt64 {
+            var statistics = malloc_statistics_t()
+            malloc_zone_statistics(nil, &statistics)
+            return UInt64(statistics.size_in_use)
+        }
+
+        /// Waits until `value` has stopped changing for two seconds, or a minute at most.
+        private static func settle(_ value: () -> Int) async {
+            var last = value()
+            var steady = 0
+            for _ in 0..<240 {
+                try? await Task.sleep(for: .seconds(0.25))
+                let now = value()
+                steady = now == last ? steady + 1 : 0
+                last = now
+                if steady >= 8 { return }
+            }
+            Log.app.error("Memory check UNEXPECTED many: still changing after a minute")
+        }
+
+        /// A small picture of its own, so that each has a preview of its own to make.
+        private static func makePicture(number: Int, in folder: URL) -> URL? {
+            guard
+                let context = CGContext(
+                    data: nil, width: 400, height: 300, bitsPerComponent: 8, bytesPerRow: 0,
+                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return nil }
+            context.setFillColor(
+                NSColor(hue: CGFloat(number % 97) / 97, saturation: 0.7, brightness: 0.8, alpha: 1).cgColor)
+            context.fill(CGRect(x: 0, y: 0, width: 400, height: 300))
+            context.setFillColor(NSColor.white.withAlphaComponent(0.6).cgColor)
+            context.fill(CGRect(x: number % 300, y: number % 200, width: 100, height: 100))
+            guard let image = context.makeImage(),
+                let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+            else { return nil }
+            let url = folder.appendingPathComponent("Picture \(number).png")
+            return (try? png.write(to: url)) != nil ? url : nil
         }
     }
 

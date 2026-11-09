@@ -57,6 +57,8 @@ final class ItemListView: NSView {
     private var kinds: [URL: String] = [:]
     // Images and facts load separately: facts can wait long for a turn.
     private var imageLoads: [URL: Task<Void, Never>] = [:]
+    /// What the browser last said it shows, for the moments it can't say (just after a reload).
+    private var lastVisibleIndexes = IndexSet()
     private var factsLoads: [URL: Task<Void, Never>] = [:]
     /// Which entries' facts to read next, and how many at once: at most as many as the lane runs, so that reads kept
     /// for rows on screen never wait in it behind this list's own. Restarted whenever the entries change or loads are
@@ -153,7 +155,8 @@ final class ItemListView: NSView {
     }
 
     /// Returns to the shelf's top level and ends any rename, Quick Look or pending work. Keeps the
-    /// previews and sizes of shelf items, drops those of folder contents.
+    /// previews and sizes of shelf items, which `updateImages` keeps to about a screenful, and drops those of folder
+    /// contents.
     func reset() {
         finishRename()
         endQuickLook()
@@ -164,6 +167,10 @@ final class ItemListView: NSView {
         factsOrder.restart()
         listingTask?.cancel()
         if !navigation.isAtTop || needsShelfRefresh {
+            if !navigation.isAtTop {
+                // Where the folder was scrolled to says nothing of the shelf's entries.
+                lastVisibleIndexes = []
+            }
             navigation.returnToTop()
             // Not `setShelfItems`, which waits for a rename to end: the list must be up to date now.
             applyShelfItems()
@@ -211,7 +218,22 @@ final class ItemListView: NSView {
             return window.convertToScreen(browser.convert(browser.bounds, to: nil)).contains(image)
         }
 
-        private func debugScroll(to index: Int) {
+        /// Previews the list holds, and loads of them still running.
+        var debugImageCounts: (held: Int, loading: Int) { (images.count, imageLoads.count) }
+        var debugEntryCount: Int { entries.count }
+        /// Entries on screen, once laid out as the next frame would be, that hold no image: they show an icon until one
+        /// arrives.
+        var debugShownWithoutImage: Int {
+            browser.layoutSubtreeIfNeeded()
+            return browser.visibleIndexes.count { $0 < entries.count && images[entries[$0].url] == nil }
+        }
+        func debugRemoveFirstItem() {
+            guard let id = shelfItems.first?.id else { return }
+            delegate?.itemListView(self, removeItemsWithIDs: [id])
+        }
+        var debugVisibleCount: Int { browser.visibleIndexes.count }
+
+        func debugScroll(to index: Int) {
             browser.scrollToEntry(at: index)
             browser.layoutSubtreeIfNeeded()
         }
@@ -338,6 +360,11 @@ final class ItemListView: NSView {
         if hadFocus {
             focus()
         }
+        // A table put back at the size it had reports nothing of what it shows: ask it now, laid out.
+        if isShowing {
+            current.layoutSubtreeIfNeeded()
+            updateImages()
+        }
     }
 
     // MARK: Entries
@@ -371,10 +398,37 @@ final class ItemListView: NSView {
     private func startLoading() {
         // Collapsed, nobody sees previews or sizes: a large dropped folder would be scanned for nothing.
         guard isShowing else { return }
+        updateImages()
+        loadMoreFacts()
+    }
+
+    /// Has previews for the entries on screen and a margin around them, and lets go of the rest (`PreviewKeeping`), so
+    /// that a list of thousands holds about as many as a screenful. Facts are small, and the footer adds up the sizes
+    /// of all entries, so those are kept.
+    ///
+    /// Just after a reload the browser can't say what it shows, and says so later: until then previews are only added,
+    /// around what it last showed, since those on screen are probably still there. Dropping them then left the
+    /// tiles on screen showing icons until their previews were made again.
+    private func updateImages() {
+        guard isShowing else { return }
+        let current = browser.knowsVisibleEntries ? browser.visibleIndexes : IndexSet()
+        let knowsWhatIsShown = !current.isEmpty || entries.isEmpty
+        if knowsWhatIsShown {
+            lastVisibleIndexes = current
+        }
+        let plan = PreviewKeeping.plan(
+            wanted: PreviewKeeping.wanted(visible: lastVisibleIndexes, count: entries.count).map { entries[$0].url },
+            held: Set(images.keys), loading: Set(imageLoads.keys))
+        if knowsWhatIsShown {
+            for url in plan.stop {
+                imageLoads.removeValue(forKey: url)?.cancel()
+            }
+            for url in plan.drop {
+                images[url] = nil
+            }
+        }
         let scale = window?.backingScaleFactor ?? 2
-        for entry in entries {
-            let url = entry.url
-            guard images[url] == nil, imageLoads[url] == nil else { continue }
+        for url in plan.load {
             imageLoads[url] = Task { [weak self, thumbnails] in
                 let thumbnail = await thumbnails.thumbnail(for: url, side: Self.thumbnailSide, scale: scale)
                 guard let self, !Task.isCancelled else { return }
@@ -384,7 +438,6 @@ final class ItemListView: NSView {
                 refresh(url)
             }
         }
-        loadMoreFacts()
     }
 
     /// Starts reading facts for more entries, a few at a time, rows on screen first (`factsOrder`). Facts can wait long
@@ -438,6 +491,7 @@ final class ItemListView: NSView {
         // A preview of what was listed would outlive it: the folder's entries arrive later.
         endQuickLook()
         navigation.enter(folder)
+        lastVisibleIndexes = []
         listOpenFolder(selecting: nil, clearingFirst: true)
     }
 
@@ -446,6 +500,7 @@ final class ItemListView: NSView {
         finishRename()
         endQuickLook()
         guard let leaving = navigation.goBack() else { return }
+        lastVisibleIndexes = []
         if !navigation.isAtTop {
             listOpenFolder(selecting: leaving, clearingFirst: true)
         } else {
@@ -786,6 +841,7 @@ extension ItemListView: ItemBrowserHost {
     }
 
     func browserVisibleEntriesDidChange() {
+        updateImages()
         loadMoreFacts()
     }
 

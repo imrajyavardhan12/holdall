@@ -35,14 +35,31 @@ final class ThumbnailProvider {
             scale: scale,
             representationTypes: .thumbnail
         )
-        let cgImage: CGImage? = await withCheckedContinuation { continuation in
-            // Quick Look may answer on any queue: `@Sendable`, so it isn't main-actor isolated (a Swift 6 trap).
-            QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { @Sendable representation, _ in
-                continuation.resume(returning: representation?.cgImage)
+        #if DEBUG
+            Self.debugRequestsRunning += 1
+            defer { Self.debugRequestsRunning -= 1 }
+        #endif
+        let generator = QLThumbnailGenerator.shared
+        // A preview scrolled far past is cancelled (`PreviewKeeping`), and so is Quick Look's work on it, which then
+        // answers with an error: scrolling through thousands of pictures makes only the previews it stops at.
+        let cgImage: CGImage? = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                // Quick Look may answer on any queue: `@Sendable`, so it isn't main-actor isolated (a Swift 6 trap).
+                generator.generateBestRepresentation(for: request) { @Sendable representation, _ in
+                    continuation.resume(returning: representation?.cgImage)
+                }
             }
+        } onCancel: {
+            generator.cancel(request)
         }
         return cgImage.map { keep($0, scale: scale, forKey: key) }
     }
+
+    #if DEBUG
+        /// Quick Look requests made and not yet answered, by every provider: a cancelled one that is never answered
+        /// stays counted.
+        static var debugRequestsRunning = 0
+    #endif
 
     private func keep(_ cgImage: CGImage, scale: CGFloat, forKey key: String) -> NSImage {
         let image = NSImage(

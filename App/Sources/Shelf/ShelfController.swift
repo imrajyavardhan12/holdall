@@ -50,6 +50,10 @@ final class ShelfController {
     private let preferences: Preferences
     private let thumbnails: ThumbnailProvider
     private let itemList: ItemListView
+    /// Previews being made for the pile, by item.
+    private var pileLoads: [UUID: Task<Void, Never>] = [:]
+    /// Items the pile shows whose files have no preview to make: asked once, not on every change.
+    private var pileWithoutPreview: Set<UUID> = []
     /// Mouse monitors that collapse the item list on a click outside the shelf; empty while collapsed.
     private var outsideClickMonitors: [Any] = []
     private var clickRecognizer = ClickRecognizer()
@@ -547,6 +551,8 @@ final class ShelfController {
         let remaining = Set(items.map(\.url.standardizedFileURL))
         accessTokens.removeAll { !remaining.contains($0.fileURL.standardizedFileURL) }
         shelfView.setItems(items)
+        // Items from under those removed come to the front.
+        updatePilePreviews()
         if items.isEmpty {
             collapse()
         }
@@ -568,7 +574,7 @@ final class ShelfController {
         itemForLink.merge(sorted.links) { existing, _ in existing }
         items.append(contentsOf: sorted.fresh)
         shelfView.setItems(items)
-        loadThumbnails(for: sorted.fresh)
+        updatePilePreviews()
         noteChange()
     }
 
@@ -582,14 +588,29 @@ final class ShelfController {
         }
     }
 
-    /// Requests content previews; each appears as soon as it is ready.
-    private func loadThumbnails(for newItems: [ShelfItem]) {
+    /// Has content previews made for the items the pile shows and the one under them, each appearing as soon as it is
+    /// ready, and lets go of the others (`PreviewKeeping`): a shelf of a thousand pictures shows four.
+    private func updatePilePreviews() {
+        let plan = PreviewKeeping.plan(
+            wanted: PileLayout.previewedItems(of: items).map(\.id),
+            held: shelfView.thumbnailIDs.union(pileWithoutPreview), loading: Set(pileLoads.keys))
+        for id in plan.stop {
+            pileLoads.removeValue(forKey: id)?.cancel()
+        }
+        shelfView.dropThumbnails(plan.drop)
+        pileWithoutPreview.subtract(plan.drop)
         let scale = panel.backingScaleFactor
-        for item in newItems {
-            Task { [weak self, thumbnails] in
-                guard let image = await thumbnails.thumbnail(for: item.url, side: ShelfView.previewSide, scale: scale)
-                else { return }
-                self?.shelfView.setThumbnail(image, for: item.id)
+        for id in plan.load {
+            guard let item = items.first(where: { $0.id == id }) else { continue }
+            pileLoads[id] = Task { [weak self, thumbnails] in
+                let image = await thumbnails.thumbnail(for: item.url, side: ShelfView.previewSide, scale: scale)
+                guard let self, !Task.isCancelled else { return }
+                pileLoads[id] = nil
+                if let image {
+                    shelfView.setThumbnail(image, for: id)
+                } else {
+                    pileWithoutPreview.insert(id)
+                }
             }
         }
     }
