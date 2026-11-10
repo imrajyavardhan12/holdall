@@ -148,6 +148,9 @@ final class ShelfView: NSView {
         backdrop.style = appearance
         updateBackdropForAppearance()
         registerForDraggedTypes(DroppedContent.acceptedTypes)
+        // A named group, with the shelf's menu as an action (`accessibilityPerformShowMenu`).
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
         renderItems(animated: false)
     }
 
@@ -442,8 +445,24 @@ final class ShelfView: NSView {
         }
         updateCloseButtonVisibility()
         let name = label.name.map { "shelf \($0)" } ?? "shelf"
-        setAccessibilityLabel(
-            isEmpty ? "Empty \(name)" : "\(name.prefix(1).uppercased())\(name.dropFirst()) with \(items.count) item(s)")
+        let described =
+            isEmpty
+            ? "Empty \(name)"
+            : "\(name.prefix(1).uppercased())\(name.dropFirst()) with \(items.count) \(items.count == 1 ? "item" : "items")"
+        setAccessibilityLabel(described)
+        // The window's name too: without one VoiceOver announces a shelf as an unnamed dialog.
+        window?.title = described
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        renderChrome()
+    }
+
+    /// The shelf's menu (pin, name, color, close), for VoiceOver and other assistive apps: they can't right-click.
+    override func accessibilityPerformShowMenu() -> Bool {
+        guard let menu = delegate?.shelfViewMenu(self) else { return false }
+        return menu.popUp(positioning: nil, at: NSPoint(x: bounds.midX, y: bounds.midY), in: self)
     }
 
     private func updateCloseButtonVisibility() {

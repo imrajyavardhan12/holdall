@@ -95,6 +95,8 @@ final class NotchDropPanel: NSPanel {
         hasShadow = false
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
+        // Only a drag can use it: to VoiceOver it would be an unnamed, empty window.
+        setAccessibilityElement(false)
         // Drawn clear, it would let the pointer through; it must be there for a drag to reach it.
         ignoresMouseEvents = false
         animationBehavior = .none
