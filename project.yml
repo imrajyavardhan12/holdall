@@ -58,7 +58,7 @@ targets:
       # copy (`make install`) without reading or cleaning up its shelves.
       configs:
         Debug:
-          PRODUCT_BUNDLE_IDENTIFIER: io.github.imrajyavardhan12.Holdall.debug
+          PRODUCT_BUNDLE_IDENTIFIER: io.github.imrajyavardhan12.Holdall.dev
           PRODUCT_NAME: HoldallDebug
           APP_DISPLAY_NAME: Holdall Debug
           APP_URL_SCHEME: holdall-debug

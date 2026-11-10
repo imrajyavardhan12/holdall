@@ -100,6 +100,7 @@
                     flung: true)
                 await report("flung past the right edge, docking off (undocked, x=\(Int(visible.maxX - width)))")
                 coordinator.docksShelves = true
+                Log.app.notice("Dock check done")
             }
         }
 

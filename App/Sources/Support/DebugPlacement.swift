@@ -98,6 +98,7 @@
 
                 (preferences.newShelfLocation, preferences.lastShelfPlace, preferences.ignoredApps) = saved
                 coordinator.closeAll()
+                Log.app.notice("Placement check done")
             }
         }
     }

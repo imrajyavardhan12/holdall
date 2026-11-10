@@ -99,6 +99,7 @@
                 Log.app.notice(
                     "Pin check recent: \(coordinator.recentShelves.first?.label?.name ?? "none", privacy: .public) (an unpinned shelf goes to Recent with its name; empty ones aren't kept)"
                 )
+                Log.app.notice("Pin check done")
             }
         }
     }

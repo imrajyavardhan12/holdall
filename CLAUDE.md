@@ -13,21 +13,28 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
   It backs up the data folder while that can be read, stops rather than drop a signature, and takes
   `HOLDALL_INSTALL_ADHOC=1` to install ad-hoc. Uncommitted changes are left out; install after committing, when the user
   asks
-- Debug builds are "Holdall Debug" (`HoldallDebug`, bundle ID `io.github.imrajyavardhan12.Holdall.debug`): their own
+- Debug builds are "Holdall Debug" (`HoldallDebug`, bundle ID `io.github.imrajyavardhan12.Holdall.dev`): their own
   sandbox container, defaults and logs, so they never see the installed copy's shelves (ADR 0008)
+- `make check-app`: build the Debug app and run its scripted checks one after another (snapshot, dock, pin, placement,
+  notch, links, services, intents, restore, late, promise, memory `many`; `CHECKS="pin links"` for some). It fails on
+  an `UNEXPECTED` line, a crash, or a check that never logs its `… check done` line. It takes about five minutes, opens
+  shelves on screen and beeps; don't click while `memory` runs
 - `make qa-tools`: build the scripted-input tools into `.build/qa/`
 - `make icon`: draw the app icon set again from `Scripts/icon/render.swift` into `App/Assets.xcassets` (ADR 0014).
   The script is the source; never edit the PNGs by hand
-- Logs: `/usr/bin/log show --last 10m --predicate 'subsystem == "io.github.imrajyavardhan12.Holdall.debug"'` (drop
-  `.debug` for the installed copy). Use the full path: in zsh, `log` is a shell builtin.
+- Logs: `/usr/bin/log show --last 10m --predicate 'subsystem == "io.github.imrajyavardhan12.Holdall.dev"'` (drop
+  `.dev` for the installed copy). Use the full path: in zsh, `log` is a shell builtin.
 
 ## Verify before you say done
 
 - Package code: `make lint && make test`. App code: also `make build`; the package tests don't compile
   `App/Sources`. Quote the result line (`Test run with N tests … passed`, or the failures).
+- App behaviour: `make check-app`, and quote its last line. A pass means nothing unexpected was logged: the dock, pin,
+  placement and notch checks log what happened beside what should have without a verdict, so read those lines when
+  the change is near them. The hooks below are what it runs, for running one alone.
 - Bug fix: first add the failing Swift Testing case in `HoldallKit`.
 - UI: launch a Debug build with `-HoldallDebugSnapshot YES`. It renders a sample shelf (resting, drop highlight,
-  item grid, item list, folder) to PNGs in `~/Library/Containers/io.github.imrajyavardhan12.Holdall.debug/Data/tmp/Snapshots/`
+  item grid, item list, folder) to PNGs in `~/Library/Containers/io.github.imrajyavardhan12.Holdall.dev/Data/tmp/Snapshots/`
   and logs rename, remove, Quick Look and scrolling checks. Look at the PNGs.
 - A drop end to end: `open HoldallDebug.app --args -HoldallDebugDrop "<url or text>"`; `@drag` replays the last real
   drag, such as a browser's image drag.

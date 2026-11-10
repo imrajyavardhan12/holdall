@@ -9,7 +9,7 @@ DERIVED_DATA := .build/DerivedData
 # Debug builds have a bundle ID, name and sandbox container of their own, so they run beside the installed copy
 # without touching its shelves.
 APP := $(DERIVED_DATA)/Build/Products/Debug/HoldallDebug.app
-DEBUG_ID := io.github.imrajyavardhan12.Holdall.debug
+DEBUG_ID := io.github.imrajyavardhan12.Holdall.dev
 INSTALLED_ID := io.github.imrajyavardhan12.Holdall
 # A signed build for end-to-end Shortcuts checks. Its own bundle ID, since signing locks a sandbox container against
 # everything but the app, for good (ADR 0018): Debug builds stay ad-hoc so their container stays readable.
@@ -19,7 +19,7 @@ SIGNING_TEAM ?=
 PACKAGE := Packages/HoldallKit
 XCODEBUILD := xcodebuild -project Holdall.xcodeproj -scheme Holdall -quiet
 
-.PHONY: help project build release test run install quit-installed lint format clean qa-tools qa-signed icon
+.PHONY: help project build release test run install quit-installed lint format clean qa-tools qa-signed icon check-app
 
 help:
 	@echo "make project  Generate Holdall.xcodeproj from project.yml"
@@ -31,6 +31,7 @@ help:
 	@echo "make quit-installed  Quit the installed copy normally, if it is running"
 	@echo "make lint     Check formatting"
 	@echo "make format   Fix formatting"
+	@echo "make check-app Build the Debug app and run its scripted checks (CHECKS=\"pin links\" for some)"
 	@echo "make qa-tools Build the input driver and drag source for scripted QA (.build/qa)"
 	@echo "make qa-signed Build a team-signed test copy with its own bundle ID, for Shortcuts checks (.build/QASigned)"
 	@echo "make icon     Draw the app icon set again from Scripts/icon/render.swift"
@@ -66,6 +67,10 @@ lint:
 
 format:
 	swift format --in-place --recursive App/Sources $(PACKAGE)/Sources $(PACKAGE)/Tests Scripts
+
+# Shelves open on screen and it beeps; the installed copy keeps running.
+check-app: build
+	Scripts/qa/check-app.sh $(APP) $(DEBUG_ID) $(CHECKS)
 
 qa-tools:
 	mkdir -p .build/qa

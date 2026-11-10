@@ -33,6 +33,7 @@
                 if target.debugPanels.isEmpty {
                     Log.app.notice("Notch check: no display with a notch")
                 }
+                Log.app.notice("Notch check done")
             }
         }
 

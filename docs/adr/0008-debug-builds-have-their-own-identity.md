@@ -11,7 +11,7 @@ invisible to each other. Quitting the installed copy around every check would in
 
 ## Decision
 
-- Debug builds are "Holdall Debug": bundle ID `io.github.imrajyavardhan12.Holdall.debug`, executable `HoldallDebug`.
+- Debug builds are "Holdall Debug": bundle ID `io.github.imrajyavardhan12.Holdall.dev`, executable `HoldallDebug`.
   Release builds keep `io.github.imrajyavardhan12.Holdall`. Entitlements are the same in both.
 - The module name stays `Holdall` in every configuration, so type names don't depend on the build.
 - The installed copy is built by `make install` from the last commit, in a worktree of its own, after its tests pass.
@@ -23,4 +23,5 @@ invisible to each other. Quitting the installed copy around every check would in
 - Two copies with the same bundle ID can still run at once (two builds of one configuration); cleanup is skipped then.
 - Both copies watch for shakes, so drag tests and `make run` quit the installed copy first.
 - Changing the release bundle ID would move the installed copy's container and its shelves with it; the Debug ID can
-  change freely.
+  change freely. It did once, from `…Holdall.debug` (2026-11-10): a trial of team signing had locked that container
+  against everything but the app, for good (ADR 0018), so snapshots written there could no longer be looked at.

@@ -36,7 +36,7 @@ failures). A failing check is a finding.
 
 - Never edit, commit, push or install. Leave `git status` exactly as you found it.
 - Never touch the user's installed copy: don't quit or kill a process named `Holdall`, and don't read or write
-  `~/Library/Containers/io.github.imrajyavardhan12.Holdall`. Debug runs are `HoldallDebug` (bundle ID ending `.debug`)
+  `~/Library/Containers/io.github.imrajyavardhan12.Holdall`. Debug runs are `HoldallDebug` (bundle ID ending `.dev`)
   and may be force-quit with `pkill -9 -x HoldallDebug`.
 - Logs: `/usr/bin/log`, never `log` (a zsh builtin).
 - No network access.
