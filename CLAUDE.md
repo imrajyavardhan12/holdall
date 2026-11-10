@@ -76,7 +76,9 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
   file after its fallback) that answer from a background queue, as AppKit does, and logs `Promise check` lines. A
   crash here means a promise callback is main-actor isolated.
 - Memory: `-HoldallDebugMemory "empty,text,files,previews" -HoldallDebugMemoryCycles 400` opens and closes shelves that many
-  times and logs `Memory check` lines: the footprint against its budget, and how many closed shelves are still alive.
+  times and logs `Memory check` lines: memory in use against its budget, its growth over the second half of the
+  cycles, and how many closed shelves are still alive. The footprint is logged but not judged: it peaks around cycle 40
+  and settles lower, since it counts freed memory the system hasn't taken back.
   `many` keeps one shelf of 1,000 pictures open, collapsed, then with its list open and scrolled through, and checks
   that previews follow what is shown (`PreviewKeeping`). An open list collapses at a click elsewhere, so don't click
   while it runs (about a minute).

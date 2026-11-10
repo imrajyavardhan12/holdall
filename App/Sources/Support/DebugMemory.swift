@@ -2,9 +2,14 @@
     import AppKit
     import ShelfCore
 
-    /// QA hook, Debug builds only: repeats a kind of shelf use many times, and logs `Memory check` lines: the app's
-    /// memory footprint, and how many closed shelves are still alive. A footprint that keeps climbing once warmed up,
-    /// or closed shelves that stay alive, mean something is kept that shouldn't be.
+    /// QA hook, Debug builds only: repeats a kind of shelf use many times, and logs `Memory check` lines: the memory
+    /// the app holds, and how many closed shelves are still alive. Memory that keeps climbing over the second half of
+    /// the cycles, or closed shelves that stay alive, mean something is kept that shouldn't be.
+    ///
+    /// The verdict goes by memory in use (allocated and not freed), over the second half. The footprint is logged
+    /// too but not judged: it also counts freed memory the system hasn't taken back, so over the first forty cycles
+    /// or so it climbs past where it settles (measured: 56 MB at cycle 40, then 37 MB from cycle 120 to 400, the heap
+    /// no larger at 400 than at 120), and a run that happened to end near that peak failed for nothing.
     ///
     ///     open HoldallDebug.app --args -HoldallDebugMemory "empty,text,files,previews" -HoldallDebugMemoryCycles 200
     ///
@@ -13,8 +18,10 @@
     enum DebugMemory {
         static let argumentKey = "HoldallDebugMemory"
         static let cyclesKey = "HoldallDebugMemoryCycles"
-        /// However much a shelf has been used: about 24 MB once a shelf has been open, plus a full thumbnail cache.
-        private static let budget: UInt64 = 50 * 1024 * 1024
+        /// Memory in use, however much a shelf has been used: about 15 MB measured, plus a full thumbnail cache.
+        private static let budget: UInt64 = 32 * 1024 * 1024
+        /// Growth per cycle over the second half that still counts as none: caches topping up, not a shelf kept.
+        private static let growthAllowed = 8.0 * 1024
 
         @MainActor
         static func performIfRequested(coordinator: ShelfCoordinator) {
@@ -55,7 +62,9 @@
             let start = footprint()
             Log.app.notice(
                 "Memory check \(workload, privacy: .public) start footprint=\(megabytes(start), privacy: .public)")
-            var warmed = start
+            // Warm by half way: the recent shelves are full after twenty closes, and the caches after about forty.
+            let half = max(cycles / 2, 1)
+            var warmed = inUse()
             for cycle in 1...cycles {
                 var content: DroppedContent?
                 switch workload {
@@ -76,7 +85,7 @@
                 closed.append(WeakShelf(shelf))
                 shelf.close()
                 try? await Task.sleep(for: .seconds(0.1))
-                if cycle == step { warmed = footprint() }
+                if cycle == half { warmed = inUse() }
                 if cycle % step == 0 {
                     let alive = closed.filter { $0.shelf != nil }.count
                     Log.app.notice(
@@ -86,13 +95,13 @@
             }
             // Past anything still finishing up (storage cleanup waits 2 s after a close).
             try? await Task.sleep(for: .seconds(5))
-            let end = footprint()
-            let perCycle = Double(end) - Double(warmed)
-            let cyclesAfterWarmup = max(cycles - step, 1)
+            let end = inUse()
+            let perCycle = (Double(end) - Double(warmed)) / Double(max(cycles - half, 1))
             let alive = closed.filter { $0.shelf != nil }.count
-            let verdict = end <= budget && alive == 0 && failedToMake == 0 ? "ok" : "UNEXPECTED"
+            let verdict =
+                end <= budget && perCycle <= growthAllowed && alive == 0 && failedToMake == 0 ? "ok" : "UNEXPECTED"
             Log.app.notice(
-                "Memory check \(verdict, privacy: .public) \(workload, privacy: .public) end footprint=\(megabytes(end), privacy: .public) (budget \(megabytes(budget), privacy: .public)) growth-after-warmup=\(Int(perCycle / 1024 / Double(cyclesAfterWarmup)), privacy: .public) KB/cycle closed-still-alive=\(alive, privacy: .public) failed-to-make=\(failedToMake, privacy: .public)"
+                "Memory check \(verdict, privacy: .public) \(workload, privacy: .public) end in-use=\(megabytes(end), privacy: .public) (budget \(megabytes(budget), privacy: .public)) growth-over-second-half=\(Int(perCycle / 1024), privacy: .public) KB/cycle (allowed \(Int(growthAllowed / 1024), privacy: .public)) footprint=\(megabytes(footprint()), privacy: .public) closed-still-alive=\(alive, privacy: .public) failed-to-make=\(failedToMake, privacy: .public)"
             )
         }
 
@@ -149,6 +158,13 @@
             String(format: "%.1fMB", Double(bytes) / 1_048_576)
         }
 
+        /// Bytes allocated and not freed, in every malloc zone: what the app holds, unlike the footprint.
+        static func inUse() -> UInt64 {
+            var statistics = malloc_statistics_t()
+            malloc_zone_statistics(nil, &statistics)
+            return UInt64(statistics.size_in_use)
+        }
+
         /// What `top` and Activity Monitor call the process's memory.
         static func footprint() -> UInt64 {
             var info = task_vm_info_data_t()
@@ -192,7 +208,7 @@
                 return
             }
             try? await Task.sleep(for: .seconds(2))
-            let start = Start(footprint: DebugMemory.footprint(), inUse: inUse())
+            let start = Start(footprint: DebugMemory.footprint(), inUse: DebugMemory.inUse())
             var problems: [String] = []
             // Held only in there, so that once closed, nothing here keeps the shelf alive.
             let closed = await exercise(
@@ -200,7 +216,7 @@
             try? await Task.sleep(for: .seconds(5))
             report("closed", start: start, held: nil)
             await checkCancelling(in: folder, problems: &problems)
-            let kept = inUse() &- min(inUse(), start.inUse)
+            let kept = DebugMemory.inUse() &- min(DebugMemory.inUse(), start.inUse)
             if closed.shelf != nil { problems.append("the closed shelf is still alive") }
             if kept > closedBudget {
                 problems.append("\(DebugMemory.megabytes(kept)) still in use after closing")
@@ -325,17 +341,10 @@
 
         private static func report(_ step: String, start: Start, held: Int?) {
             let footprint = DebugMemory.footprint()
-            let used = inUse()
+            let used = DebugMemory.inUse()
             Log.app.notice(
                 "Memory check many \(step, privacy: .public) in-use=\(DebugMemory.megabytes(used), privacy: .public) (+\(DebugMemory.megabytes(used &- min(used, start.inUse)), privacy: .public)) footprint=\(DebugMemory.megabytes(footprint), privacy: .public) (+\(DebugMemory.megabytes(footprint &- min(footprint, start.footprint)), privacy: .public)) previews-held=\(held.map(String.init) ?? "-", privacy: .public) quick-look-running=\(ThumbnailProvider.debugRequestsRunning, privacy: .public) cancelled=\(ThumbnailProvider.debugRequestsCancelled, privacy: .public)"
             )
-        }
-
-        /// Bytes allocated and not freed, in every malloc zone: what the app holds, unlike the footprint.
-        private static func inUse() -> UInt64 {
-            var statistics = malloc_statistics_t()
-            malloc_zone_statistics(nil, &statistics)
-            return UInt64(statistics.size_in_use)
         }
 
         /// Waits until `value` has stopped changing for two seconds, or a minute at most.
