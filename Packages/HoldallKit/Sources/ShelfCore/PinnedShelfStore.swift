@@ -107,9 +107,13 @@ public final class PinnedShelfStore {
     /// pinned, where they were, until they are forgotten (`forgetUnavailableItems`).
     ///
     /// The file is written first: if that fails, nothing changes.
+    ///
+    /// - Parameter known: Bookmarks made ahead for the shelf's items (`ArchivedShelf.Item.bookmarks`): for those not
+    ///   saved before, so pinning a large shelf doesn't make them all at once, and for every item's name.
     @discardableResult
     public func save(
-        id: UUID, label: ShelfLabel, items: [ShelfItem], placement: PinnedShelf.Placement?, isOpen: Bool
+        id: UUID, label: ShelfLabel, items: [ShelfItem], placement: PinnedShelf.Placement?, isOpen: Bool,
+        known: [UUID: ItemBookmark] = [:]
     ) throws -> Saved {
         // Saved items of the shelf, or of its earlier pinning this session when it was unpinned since.
         let previous = (shelf(id: id)?.items ?? []) + (unpinned[id] ?? [])
@@ -120,9 +124,11 @@ public final class PinnedShelfStore {
         var saved: [ArchivedShelf.Item] = []
         var unsaved: [ShelfItem] = []
         for item in items {
-            if let known = fresh[item.id] ?? byID[item.id] {
-                saved.append(known.standing(for: item))
-            } else if let new = ArchivedShelf.Item.bookmarking(item, policy: policy) {
+            if let stored = fresh[item.id] ?? byID[item.id] {
+                // Its name comes with the bookmark made ahead, when there is one: reading a thousand names from the
+                // disk on every save, for a shelf moved or renamed, was a pause each time.
+                saved.append(stored.standing(for: item, ahead: known[item.id]))
+            } else if let new = ArchivedShelf.Item.saving(item, known: known, policy: policy) {
                 saved.append(new)
             } else {
                 unsaved.append(item)
@@ -230,6 +236,11 @@ public final class PinnedShelfStore {
     /// The files pinned shelves refer to, shown or hidden, so cleanup keeps those in Holdall's storage
     /// (`RecentShelfArchive.referencedFiles` explains how they are read).
     public var referencedFiles: [URL] {
+        Self.referencedFiles(of: shelves, policy: policy)
+    }
+
+    /// `referencedFiles` for shelves read earlier, for cleanup to work out off the main thread.
+    public static func referencedFiles(of shelves: [PinnedShelf], policy: BookmarkPolicy) -> [URL] {
         shelves.flatMap(\.items).compactMap { $0.referencedFile(policy: policy) }
     }
 

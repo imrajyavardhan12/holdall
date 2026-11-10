@@ -29,6 +29,32 @@ extension ArchivedShelf.Item {
         return Self(bookmark: bookmark, origin: item.origin, displayName: item.displayName, id: item.id)
     }
 
+    /// Bookmarks for `items`, by item, leaving out those that can't be bookmarked: made ahead, while a shelf is open,
+    /// so that closing or pinning it doesn't have to (`RecentShelfArchive.archive`, `PinnedShelfStore.save`). Making
+    /// one is a round trip to the system, as reading a file's name is, and both block on a drive that doesn't answer:
+    /// run it off the main thread (`BlockingIO`), while the items' files are within reach.
+    public static func bookmarks(for items: [ShelfItem], policy: BookmarkPolicy) -> [UUID: ItemBookmark] {
+        var made: [UUID: ItemBookmark] = [:]
+        for item in items {
+            made[item.id] = bookmarking(item, policy: policy).map { ItemBookmark(url: item.url, saved: $0) }
+        }
+        return made
+    }
+
+    /// `item` saved: with the bookmark made ahead for it in `known`, if there is one, or else bookmarked now.
+    static func saving(_ item: ShelfItem, known: [UUID: ItemBookmark], policy: BookmarkPolicy) -> Self? {
+        guard let ahead = known[item.id] else { return bookmarking(item, policy: policy) }
+        return ahead.saved.standing(for: item, ahead: ahead)
+    }
+
+    /// The same saved item, standing for `item` now: its bookmark kept, its identity `item`'s, and its name the one
+    /// read when `ahead` was made, while `item` is still where it was then. Otherwise the name is read now, from
+    /// the disk.
+    func standing(for item: ShelfItem, ahead: ItemBookmark?) -> Self {
+        guard let ahead, ahead.url == item.url else { return standing(for: item) }
+        return Self(bookmark: bookmark, origin: origin, displayName: ahead.saved.displayName, id: item.id)
+    }
+
     /// The same saved item, standing for `item` now: its bookmark kept, its name and identity `item`'s.
     func standing(for item: ShelfItem) -> Self {
         Self(bookmark: bookmark, origin: origin, displayName: item.displayName, id: item.id)
@@ -45,6 +71,22 @@ extension ArchivedShelf.Item {
         return try? URL(
             resolvingBookmarkData: bookmark, options: policy.resolutionOptions.union(.withoutMounting),
             relativeTo: nil, bookmarkDataIsStale: &isStale)
+    }
+}
+
+/// A shelf item's bookmark and name, made ahead of the shelf being saved (`ArchivedShelf.Item.bookmarks`).
+public struct ItemBookmark: Equatable, Sendable {
+    /// Where the item's file was when this was made. A save takes the name from here only while the item is still
+    /// there: one renamed since has its name read again.
+    public let url: URL
+    public let saved: ArchivedShelf.Item
+
+    /// Those of `made` whose item is among `items` and still where it was bookmarked. Bookmarks are made off the main
+    /// thread and arrive later: by then an item may have been removed, or renamed, and its bookmark is not for what
+    /// the shelf holds now.
+    public static func current(_ made: [UUID: ItemBookmark], for items: [ShelfItem]) -> [UUID: ItemBookmark] {
+        let places = Dictionary(items.map { ($0.id, $0.url) }, uniquingKeysWith: { first, _ in first })
+        return made.filter { places[$0.key] == $0.value.url }
     }
 }
 
@@ -160,12 +202,16 @@ public final class RecentShelfArchive {
 
     /// Saves a closing shelf. Items that can no longer be bookmarked are skipped.
     ///
+    /// - Parameter known: Bookmarks made ahead for its items (`ArchivedShelf.Item.bookmarks`), used as they are: a
+    ///   bookmark follows its file through a rename or a move, as a pinned shelf's saved ones do. Only items without
+    ///   one are bookmarked here, which takes a round trip to the system each.
     /// - Returns: The archived shelf, or `nil` if none of its items could be saved.
     @discardableResult
     public func archive(
-        id: UUID = UUID(), items: [ShelfItem], label: ShelfLabel = ShelfLabel(), closedAt: Date = Date()
+        id: UUID = UUID(), items: [ShelfItem], label: ShelfLabel = ShelfLabel(), closedAt: Date = Date(),
+        known: [UUID: ItemBookmark] = [:]
     ) throws -> ArchivedShelf? {
-        let archivedItems = items.compactMap { ArchivedShelf.Item.bookmarking($0, policy: policy) }
+        let archivedItems = items.compactMap { ArchivedShelf.Item.saving($0, known: known, policy: policy) }
         guard !archivedItems.isEmpty else { return nil }
 
         // ISO 8601 stores whole seconds; truncate now so in-memory and reloaded values match.
@@ -224,6 +270,12 @@ public final class RecentShelfArchive {
     /// no restorable shelf depends on it, and holding cleanup back for it would let storage grow until the shelf
     /// leaves the archive.
     public var referencedFiles: [URL] {
+        Self.referencedFiles(of: shelves, policy: policy)
+    }
+
+    /// `referencedFiles` for shelves read earlier, so that cleanup works them out off the main thread: with a full
+    /// archive of large shelves that is thousands of bookmarks to read.
+    public static func referencedFiles(of shelves: [ArchivedShelf], policy: BookmarkPolicy) -> [URL] {
         shelves.flatMap(\.items).compactMap { $0.referencedFile(policy: policy) }
     }
 

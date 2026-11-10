@@ -369,6 +369,75 @@ struct PinnedShelfStoreTests {
         #expect(shelf.label == ShelfLabel(name: "Later"))
         #expect(shelf.placement == PinnedShelf.Placement(x: 10, y: 20, dockedEdge: nil))
     }
+
+    // MARK: Bookmarks made ahead
+
+    @Test func pinningUsesBookmarksMadeAhead() throws {
+        // A thousand items bookmarked as the shelf was pinned froze it for most of a second.
+        let file = try scratch.makeFile(named: "report.pdf")
+        let item = ShelfItem(url: file, origin: .userFile)
+        let ahead = ArchivedShelf.Item.bookmarks(for: [item], policy: .plain)
+        try FileManager.default.removeItem(at: file)
+
+        let store = makeStore()
+        let saved = try store.save(
+            id: UUID(), label: ShelfLabel(), items: [item], placement: nil, isOpen: true, known: ahead)
+
+        #expect(saved.unsaved.isEmpty)
+        #expect(saved.shelf.items.map(\.bookmark) == [try #require(ahead[item.id]).saved.bookmark])
+    }
+
+    @Test func savingAgainTakesNamesFromBookmarksMadeAheadNotFromTheDisk() throws {
+        // A thousand names read from the disk on every save paused a pinned shelf each time it was moved.
+        let item = ShelfItem(url: try scratch.makeFile(named: "report.pdf"), origin: .userFile)
+        let id = UUID()
+        let store = makeStore()
+        try store.save(id: id, label: ShelfLabel(), items: [item], placement: nil, isOpen: true)
+        // A name the disk wouldn't give: seeing it saved shows where the name came from.
+        let made = try #require(ArchivedShelf.Item.bookmarks(for: [item], policy: .plain)[item.id])
+        let ahead = ItemBookmark(
+            url: item.url,
+            saved: ArchivedShelf.Item(
+                bookmark: made.saved.bookmark, origin: .userFile, displayName: "Read Earlier", id: item.id))
+
+        let again = try store.save(
+            id: id, label: ShelfLabel(), items: [item], placement: nil, isOpen: true, known: [item.id: ahead])
+
+        #expect(again.shelf.items.map(\.displayName) == ["Read Earlier"])
+    }
+
+    @Test func anItemRenamedSinceItsBookmarkWasMadeHasItsNameReadAgain() throws {
+        let file = try scratch.makeFile(named: "draft.txt")
+        let item = ShelfItem(url: file, origin: .materialized)
+        let id = UUID()
+        let store = makeStore()
+        try store.save(id: id, label: ShelfLabel(), items: [item], placement: nil, isOpen: true)
+        let ahead = ArchivedShelf.Item.bookmarks(for: [item], policy: .plain)
+        let renamedFile = scratch.url.appendingPathComponent("final.txt")
+        try FileManager.default.moveItem(at: file, to: renamedFile)
+        let renamed = ShelfItem(id: item.id, url: renamedFile, origin: .materialized)
+
+        let again = try store.save(
+            id: id, label: ShelfLabel(), items: [renamed], placement: nil, isOpen: true, known: ahead)
+
+        #expect(again.shelf.items.map(\.displayName) == ["final.txt"])
+    }
+
+    @Test func aBookmarkThePinnedShelfSavedAlreadyWinsOverOneMadeAhead() throws {
+        // The saved one may be the only way to the file (a shelf shown again from it).
+        let file = try scratch.makeFile(named: "report.pdf")
+        let item = ShelfItem(url: file, origin: .userFile)
+        let id = UUID()
+        let store = makeStore()
+        let first = try store.save(id: id, label: ShelfLabel(), items: [item], placement: nil, isOpen: true)
+        let other = ShelfItem(id: item.id, url: try scratch.makeFile(named: "elsewhere.txt"), origin: .userFile)
+        let ahead = ArchivedShelf.Item.bookmarks(for: [other], policy: .plain)
+
+        let again = try store.save(
+            id: id, label: ShelfLabel(), items: [item], placement: nil, isOpen: true, known: ahead)
+
+        #expect(again.shelf.items.map(\.bookmark) == first.shelf.items.map(\.bookmark))
+    }
 }
 
 @Suite("ShelfLabel")

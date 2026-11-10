@@ -38,6 +38,10 @@ final class ItemListView: NSView {
     /// lists each child once.
     private var entryIndexes: [URL: Int] = [:]
     private var shelfItems: [ShelfItem] = []
+    /// The shelf's items changed while the list was out of view: its entries are made when it shows.
+    private var entriesAreStale = false
+    /// The entry made for each shelf item, by item.
+    private var shelfEntries: [UUID: ItemListEntry] = [:]
     /// The folders opened from the shelf, and whether the open one is still being listed.
     private var navigation = FolderNavigation()
     /// The latest folder listing. Cancelled once superseded, so one still waiting for its turn never runs.
@@ -126,15 +130,37 @@ final class ItemListView: NSView {
         if navigation.shelfChanged(holding: shelfItems.map(\.url)) {
             endQuickLook()
         }
+        // Out of view, the entries wait until the list shows (`willAppear`): making a thousand asks the disk a
+        // thousand times, for a list nobody may open.
+        guard isShowing else {
+            entriesAreStale = true
+            return
+        }
+        entriesAreStale = false
+        // Each item's entry is kept while the item is where it was: making one asks the disk whether it is a folder,
+        // and asking for a thousand items whenever one was added or removed was a pause each time.
+        var made: [UUID: ItemListEntry] = [:]
+        made.reserveCapacity(shelfItems.count)
+        let top = shelfItems.reversed().map { item in
+            let entry =
+                shelfEntries[item.id].flatMap { $0.url == item.url ? $0 : nil }
+                ?? ItemListEntry(url: item.url, item: item)
+            made[item.id] = entry
+            return entry
+        }
+        shelfEntries = made
         if navigation.isAtTop {
             listingTask?.cancel()
-            showEntries(shelfItems.reversed().map { ItemListEntry(url: $0.url, item: $0) })
+            showEntries(top)
         }
     }
 
     /// Call when the list comes into view: resumes loading previews and sizes that `reset` stopped.
     func willAppear() {
         isShowing = true
+        if entriesAreStale, renameEditor == nil {
+            applyShelfItems()
+        }
         startLoading()
     }
 

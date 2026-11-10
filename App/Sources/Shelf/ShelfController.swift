@@ -50,6 +50,13 @@ final class ShelfController {
     private let preferences: Preferences
     private let thumbnails: ThumbnailProvider
     private let itemList: ItemListView
+    /// How the shelf's items are bookmarked when it is saved, or `nil` when nothing saves shelves.
+    private let bookmarkPolicy: BookmarkPolicy?
+    /// Bookmarks made ahead for the shelf's items, off the main thread, so that pinning or closing it doesn't have to
+    /// make them all at once, nor read every item's name again each time a pinned shelf is saved: a thousand took most
+    /// of a second, during which nothing answered. Whatever isn't here yet when the shelf is saved is bookmarked
+    /// then, as before.
+    private(set) var bookmarksMadeAhead: [UUID: ItemBookmark] = [:]
     /// Previews being made for the pile, by item.
     private var pileLoads: [UUID: Task<Void, Never>] = [:]
     /// Items the pile shows whose files have no preview to make: asked once, not on every change.
@@ -95,6 +102,7 @@ final class ShelfController {
         items: [ShelfItem] = [],
         accessTokens: [SecurityScopedAccess] = [],
         label: ShelfLabel = ShelfLabel(),
+        bookmarkPolicy: BookmarkPolicy?,
         appearance: ShelfAppearance,
         docksAtEdges: Bool,
         ingestor: DropIngestor,
@@ -108,6 +116,7 @@ final class ShelfController {
         self.preferences = preferences
         self.thumbnails = thumbnails
         self.accessTokens = accessTokens
+        self.bookmarkPolicy = bookmarkPolicy
         self.docksAtEdges = docksAtEdges
         panel = ShelfPanel(contentRect: NSRect(origin: .zero, size: Self.size))
         itemList = ItemListView(thumbnails: thumbnails)
@@ -547,9 +556,15 @@ final class ShelfController {
     private func remove(_ ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
         items.removeAll { ids.contains($0.id) }
+        for id in ids {
+            bookmarksMadeAhead[id] = nil
+        }
         itemForLink = itemForLink.filter { !ids.contains($0.value) }
-        let remaining = Set(items.map(\.url.standardizedFileURL))
-        accessTokens.removeAll { !remaining.contains($0.fileURL.standardizedFileURL) }
+        // Standardizing a path asks the disk: not for a thousand items when no access is held, as after most drops.
+        if !accessTokens.isEmpty {
+            let remaining = Set(items.map(\.url.standardizedFileURL))
+            accessTokens.removeAll { !remaining.contains($0.fileURL.standardizedFileURL) }
+        }
         shelfView.setItems(items)
         // Items from under those removed come to the front.
         updatePilePreviews()
@@ -575,7 +590,36 @@ final class ShelfController {
         items.append(contentsOf: sorted.fresh)
         shelfView.setItems(items)
         updatePilePreviews()
+        bookmarkAhead(sorted.fresh)
         noteChange()
+    }
+
+    /// Items bookmarked at a time, so that a shelf saved while a large drop is still being bookmarked finds most of
+    /// it done, and each turn in `BlockingIO`'s line is short.
+    private static let bookmarkBatch = 100
+    /// How long a batch may take; on the startup disk one takes about a tenth of a second.
+    private static let bookmarkDeadline: Duration = .seconds(20)
+
+    /// Makes `newItems`' bookmarks off the main thread (`bookmarksMadeAhead`), while their files are within reach
+    /// through this shelf's access. One that can't be made is left for the save to try.
+    private func bookmarkAhead(_ newItems: [ShelfItem]) {
+        // One made where the item no longer is (renamed) would have its name read again at every save.
+        let missing = newItems.filter { bookmarksMadeAhead[$0.id]?.url != $0.url }
+        guard let policy = bookmarkPolicy, !missing.isEmpty else { return }
+        Task { [weak self] in
+            for start in stride(from: 0, to: missing.count, by: Self.bookmarkBatch) {
+                let batch = Array(missing[start..<min(start + Self.bookmarkBatch, missing.count)])
+                // A drive that doesn't answer: the rest is left for the save, rather than taking turn after turn.
+                guard
+                    let made = try? await BlockingIO.fileSystem.run(
+                        until: .now + Self.bookmarkDeadline,
+                        { ArchivedShelf.Item.bookmarks(for: batch, policy: policy) })
+                else { return }
+                // Closed: it was saved with what it had, and its access is gone.
+                guard let self, !isClosed else { return }
+                bookmarksMadeAhead.merge(ItemBookmark.current(made, for: items)) { _, new in new }
+            }
+        }
     }
 
     /// Shows that dropped items were already on the shelf: the list selects them, the pile says so.
@@ -626,10 +670,11 @@ extension ShelfController: ShelfViewDelegate {
         // pinned, which stays for the next ones. Copies and links leave the originals in place, so the shelf stays
         // for further use.
         guard operation.contains(.move) || operation.contains(.delete) else { return }
-        if isPinned {
-            // Only what was dragged: items arriving meanwhile (a file promise) stay.
-            remove(ids)
-        } else {
+        // Only what was dragged: items arriving meanwhile (a file promise) stay, on a pinned shelf or in Recent. The
+        // dragged ones leave first, so a closing shelf doesn't remember files that were just moved away: their
+        // bookmarks, made ahead, would follow them to wherever they went, the Trash included.
+        remove(ids)
+        if !isPinned {
             close()
         }
     }
@@ -783,6 +828,8 @@ extension ShelfController: ItemListViewDelegate {
         guard item.origin == .materialized else { throw FileRename.Failure.notOwned }
         let renamed = try storage.rename(item.url, to: name)
         items[index] = ShelfItem(id: item.id, url: renamed, origin: item.origin)
+        // Its bookmark follows the file; its name is read again, off the main thread.
+        bookmarkAhead([items[index]])
         shelfView.setItems(items)
         noteChange()
     }

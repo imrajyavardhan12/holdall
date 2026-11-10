@@ -404,7 +404,8 @@ final class ShelfCoordinator {
         label: ShelfLabel = ShelfLabel()
     ) -> ShelfController {
         ShelfController(
-            id: id, items: items, accessTokens: accessTokens, label: label, appearance: appearance,
+            id: id, items: items, accessTokens: accessTokens, label: label,
+            bookmarkPolicy: archive?.bookmarkPolicy ?? pinned?.bookmarkPolicy, appearance: appearance,
             docksAtEdges: docksShelves,
             ingestor: ingestor,
             storage: storage, preferences: preferences, thumbnails: thumbnails)
@@ -546,7 +547,8 @@ final class ShelfCoordinator {
         guard let pinned, shelf.isPinned else { return false }
         do {
             let saved = try pinned.save(
-                id: shelf.id, label: shelf.label, items: shelf.items, placement: shelf.placement, isOpen: isOpen)
+                id: shelf.id, label: shelf.label, items: shelf.items, placement: shelf.placement, isOpen: isOpen,
+                known: shelf.bookmarksMadeAhead)
             shelf.unavailableItemCount = pinned.unavailableCount(id: shelf.id)
             if !saved.unsaved.isEmpty {
                 Log.shelf.error("\(saved.unsaved.count, privacy: .public) item(s) of a pinned shelf could not be saved")
@@ -576,7 +578,8 @@ final class ShelfCoordinator {
         }
         guard !shelf.items.isEmpty, let archive else { return true }
         do {
-            try archive.archive(id: shelf.id, items: shelf.items, label: shelf.label)
+            try archive.archive(
+                id: shelf.id, items: shelf.items, label: shelf.label, known: shelf.bookmarksMadeAhead)
             return true
         } catch {
             Log.shelf.error("Could not remember closing shelf: \(error.localizedDescription, privacy: .public)")
@@ -618,15 +621,6 @@ final class ShelfCoordinator {
     }
 
     private func cleanUpStorage() async {
-        // Without the archive or the pinned shelves, what saved shelves hold is unknown.
-        guard
-            let referenced = ItemStorage.cleanupReferences(
-                open: shelves.flatMap { $0.items.map(\.url) },
-                saved: [archive?.referencedFiles, pinned?.referencedFiles])
-        else {
-            Log.shelf.notice("Storage cleanup skipped: recent or pinned shelves unavailable")
-            return
-        }
         // Another copy with this bundle ID (a second build of the same configuration) shares this storage, and its open
         // shelves are invisible here. Debug builds have an ID and so a container of their own (ADR 0008).
         let bundleID = Bundle.main.bundleIdentifier ?? ""
@@ -637,13 +631,34 @@ final class ShelfCoordinator {
             Log.shelf.notice("Storage cleanup skipped: another Holdall is running")
             return
         }
+        // What every shelf holds, as of now; which files that makes is worked out off the main thread, since reading
+        // a full archive's bookmarks takes long enough to feel.
+        let open = shelves.flatMap { $0.items.map(\.url) }
+        // `nil` for a list that failed to load: what it holds is unknown, and `cleanupReferences` then allows nothing.
+        let recent = archive.map { (shelves: $0.shelves, policy: $0.bookmarkPolicy) }
+        let kept = pinned.map { (shelves: $0.shelves, policy: $0.bookmarkPolicy) }
         let storage = self.storage
         let result = await Task.detached(priority: .utility) {
-            Result { try storage.removeUnreferencedItems(keeping: referenced, unchangedFor: Self.cleanupGracePeriod) }
+            Result {
+                // An unknown list means nothing may be cleaned up (`cleanupReferences`): never an empty list standing in
+                // for it, which would delete everything.
+                guard
+                    let referenced = ItemStorage.cleanupReferences(
+                        open: open,
+                        saved: [
+                            recent.map { RecentShelfArchive.referencedFiles(of: $0.shelves, policy: $0.policy) },
+                            kept.map { PinnedShelfStore.referencedFiles(of: $0.shelves, policy: $0.policy) },
+                        ])
+                else { return [URL]?.none }
+                return try storage.removeUnreferencedItems(
+                    keeping: referenced, unchangedFor: Self.cleanupGracePeriod)
+            }
         }.value
         switch result {
-        case .success(let removed):
+        case .success(let removed?):
             Log.shelf.notice("Storage cleanup removed \(removed.count, privacy: .public) item(s)")
+        case .success(nil):
+            Log.shelf.notice("Storage cleanup skipped: recent or pinned shelves unavailable")
         case .failure(let error):
             Log.shelf.error("Storage cleanup failed: \(error.localizedDescription, privacy: .public)")
         }

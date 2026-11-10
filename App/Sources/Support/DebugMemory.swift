@@ -353,7 +353,7 @@
         }
 
         /// A small picture of its own, so that each has a preview of its own to make.
-        private static func makePicture(number: Int, in folder: URL, width: Int = 400, height: Int = 300) -> URL? {
+        static func makePicture(number: Int, in folder: URL, width: Int = 400, height: Int = 300) -> URL? {
             guard
                 let context = CGContext(
                     data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,

@@ -16,7 +16,7 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
 - Debug builds are "Holdall Debug" (`HoldallDebug`, bundle ID `io.github.imrajyavardhan12.Holdall.dev`): their own
   sandbox container, defaults and logs, so they never see the installed copy's shelves (ADR 0008)
 - `make check-app`: build the Debug app and run its scripted checks one after another (snapshot, dock, pin, placement,
-  notch, links, services, intents, restore, late, promise, memory `many`; `CHECKS="pin links"` for some). It fails on
+  notch, links, services, intents, restore, late, promise, memory `many`, stalls; `CHECKS="pin links"` for some). It fails on
   an `UNEXPECTED` line, a crash, or a check that never logs its `… check done` line. It takes about five minutes, opens
   shelves on screen and beeps; don't click while `memory` runs
 - `make qa-tools`: build the scripted-input tools into `.build/qa/`
@@ -80,6 +80,10 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
   `many` keeps one shelf of 1,000 pictures open, collapsed, then with its list open and scrolled through, and checks
   that previews follow what is shown (`PreviewKeeping`). An open list collapses at a click elsewhere, so don't click
   while it runs (about a minute).
+- Stalls: `-HoldallDebugStalls YES` takes one shelf of 1,000 pictures through dropping, listing, pinning, moving,
+  hiding, showing, closing and reopening, and logs `Stall check` lines: the longest the main thread went without
+  answering in each step, against 100 ms. File work that can block belongs off the main thread (`BlockingIO`); a
+  shelf's bookmarks and names are made ahead as items arrive (`ShelfController.bookmarksMadeAhead`).
 - Snapshot, drop, dock-check, pin-check, link, service, restore, late, promise, memory and intent runs leave the installed copy running.
   `make run`, and drag and shake tests, need it quit: it would open shelves for the same shakes. For tests, quit it
   normally (`make quit-installed`) so its shelves are archived, and relaunch it afterwards
