@@ -2,7 +2,9 @@
 
 Each milestone ships something usable on its own.
 
-## v0.1 — Core loop ✅ in progress
+## v0.1 — Core loop
+
+Built. Two checks need doing by hand before it counts as done, marked below.
 
 - [x] Menu-bar app (no Dock icon), launch at login
 - [x] Shake-to-open during any content drag, three sensitivities; optional modifier-key trigger
