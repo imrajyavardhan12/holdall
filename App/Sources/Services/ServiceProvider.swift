@@ -1,13 +1,18 @@
 import AppKit
 import ShelfCore
 
-/// "Add to Holdall Shelf" in the Services menu (ADR 0017). What was sent is read as a drop is, and opens a new shelf
+/// "Add to Holdall Shelf" in the Services menu (ADR 0017), and where the share extension sends what was shared
+/// (ADR 0019). What was sent is read as a drop is, and opens a new shelf
 /// where Settings says new shelves open. Any app can call a service, so at most `limiter.limit` in any
 /// `limiter.window` seconds open one; refusals are logged, and reported to the sender, never with a sound.
 @MainActor
 final class ServiceProvider: NSObject {
     /// The `NSMessage` this build's `Info.plist` declares for the service.
     static let message = "addToShelf"
+    /// The pasteboard the share extension sends (ADR 0019), named after the extension. Any app could send one by
+    /// this name, so a share is limited as every service is.
+    static let sharePasteboard = NSPasteboard.Name("\(Bundle.main.bundleIdentifier ?? "").Share")
+    static let shareRefusalType = NSPasteboard.PasteboardType("\(sharePasteboard.rawValue).refused")
 
     /// What became of a service request, for the log.
     enum Outcome: CustomStringConvertible {
@@ -42,7 +47,15 @@ final class ServiceProvider: NSObject {
     @discardableResult
     func receive(_ pasteboard: NSPasteboard) -> Outcome {
         let outcome = open(pasteboard)
-        Log.services.notice("Service \(outcome.description, privacy: .public)")
+        let shared = pasteboard.name == Self.sharePasteboard
+        // The share extension's pasteboard is kept by the system until someone empties it, and what it held is on a
+        // shelf now, or refused: then the reason is left for the extension, which tells the app that shared.
+        if shared {
+            pasteboard.clearContents()
+            if case .refused(let reason) = outcome { pasteboard.setString(reason, forType: Self.shareRefusalType) }
+        }
+        Log.services.notice(
+            "\(shared ? "Share" : "Service", privacy: .public) \(outcome.description, privacy: .public)")
         return outcome
     }
 

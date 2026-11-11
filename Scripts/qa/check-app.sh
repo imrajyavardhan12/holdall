@@ -14,7 +14,7 @@ set -euo pipefail
 app=$1
 id=$2
 shift 2
-all="snapshot dock pin placement notch links services intents restore late promise memory stalls"
+all="snapshot dock pin placement notch links services share intents restore late promise memory stalls"
 checks=${*:-$all}
 
 # Each check's launch arguments, the log line it ends with, and how long it may take.
@@ -27,6 +27,7 @@ describe() {
 	notch) arguments="-HoldallDebugNotch YES" end="Notch check done" seconds=30 ;;
 	links) arguments="-HoldallDebugLinks YES" end="Link check done" seconds=90 ;;
 	services) arguments="-HoldallDebugServices YES" end="Service check done" seconds=60 ;;
+	share) arguments="-HoldallDebugShare YES" end="Share check done" seconds=60 ;;
 	intents) arguments="-HoldallDebugIntents YES" end="Intent check done" seconds=90 ;;
 	restore) arguments="-HoldallDebugRestore YES" end="Restore check done" seconds=120 ;;
 	late) arguments="-HoldallDebugLate YES" end="Late check done" seconds=90 ;;

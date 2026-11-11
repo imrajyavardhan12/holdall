@@ -46,7 +46,7 @@ elif [ -z "$team" ] && [ -n "$installed_team" ] && [ "$installed_team" != "not s
 fi
 make -C "$src" lint test release SIGNING_TEAM="$team"
 product="$src/.build/Release/Build/Products/Release/Holdall.app"
-codesign --verify --strict "$product"
+codesign --verify --deep --strict "$product"
 # What was built, not what was asked for: an older commit's Makefile doesn't pass the team on.
 built_team=$(codesign -dv "$product" 2>&1 | sed -n 's/^TeamIdentifier=//p' || true)
 if [ "$built_team" = "not set" ]; then built_team=""; fi
@@ -54,6 +54,23 @@ if [ "$built_team" != "$team" ]; then
 	echo "Asked for team '$team' but this commit built '$built_team'. Nothing was installed." >&2
 	echo "To install it as it built, if that is ad-hoc: HOLDALL_INSTALL_ADHOC=1 make install" >&2
 	exit 1
+fi
+# The share extension inside it (ADR 0019) is signed as the app is, and sandboxed: macOS won't run one that isn't.
+# An older commit has none.
+share="$product/Contents/PlugIns/HoldallShare.appex"
+if [ -d "$share" ]; then
+	share_team=$(codesign -dv "$share" 2>&1 | sed -n 's/^TeamIdentifier=//p' || true)
+	if [ "$share_team" = "not set" ]; then share_team=""; fi
+	if [ "$share_team" != "$built_team" ]; then
+		echo "The app built for team '$built_team' but its share extension for '$share_team'. Nothing was installed." >&2
+		exit 1
+	fi
+	sandboxed=$(codesign -d --entitlements - --xml "$share" 2>/dev/null |
+		plutil -extract 'com\.apple\.security\.app-sandbox' raw - 2>/dev/null || true)
+	if [ "$sandboxed" != "true" ]; then
+		echo "The share extension isn't sandboxed, so macOS wouldn't run it. Nothing was installed." >&2
+		exit 1
+	fi
 fi
 # Only the installed copy should carry the release bundle ID, or LaunchServices may open another one instead. The
 # product is registered only when Xcode chose to, so not finding it is fine.
@@ -93,3 +110,7 @@ rm -rf "$app.old"
 open "$app"
 if [ -n "$built_team" ]; then signature="signed for team $built_team"; else signature="ad-hoc signed"; fi
 echo "Installed $(git -C "$repo" rev-parse --short HEAD) at $app, $signature."
+# macOS lists a new share extension turned off; "+" in pluginkit's list means the user turned it on.
+if [ -d "$app/Contents/PlugIns/HoldallShare.appex" ] && ! pluginkit -m -i "$id.Share" 2>/dev/null | grep -q "^+"; then
+	echo "To see Holdall in Share menus, turn it on once: System Settings › General › Login Items & Extensions › Sharing."
+fi

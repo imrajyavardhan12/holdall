@@ -40,8 +40,10 @@ help:
 project:
 	xcodegen generate --quiet
 
+# The rescan is for the Services menu: macOS keeps sending a service to the bundle ID it first saw declare it.
 build: project
 	$(XCODEBUILD) -configuration Debug -derivedDataPath $(DERIVED_DATA) build
+	-/System/Library/CoreServices/pbs -update
 
 release: project
 	$(XCODEBUILD) -configuration Release -derivedDataPath .build/Release build \
@@ -63,10 +65,10 @@ install:
 	Scripts/install.sh
 
 lint:
-	swift format lint --strict --recursive App/Sources $(PACKAGE)/Sources $(PACKAGE)/Tests Scripts
+	swift format lint --strict --recursive App/Sources App/ShareExtension $(PACKAGE)/Sources $(PACKAGE)/Tests Scripts
 
 format:
-	swift format --in-place --recursive App/Sources $(PACKAGE)/Sources $(PACKAGE)/Tests Scripts
+	swift format --in-place --recursive App/Sources App/ShareExtension $(PACKAGE)/Sources $(PACKAGE)/Tests Scripts
 
 # Shelves open on screen and it beeps; the installed copy keeps running.
 check-app: build
@@ -81,7 +83,7 @@ qa-signed: project
 	@team=$$(Scripts/signing-team.sh); \
 	if [ -z "$$team" ]; then echo "No single Apple Development identity in the keychain."; exit 1; fi; \
 	$(XCODEBUILD) -configuration Debug -derivedDataPath .build/QASigned build \
-		PRODUCT_BUNDLE_IDENTIFIER=$(QA_SIGNED_ID) APP_URL_SCHEME=holdall-qa-signed \
+		HOLDALL_APP_ID=$(QA_SIGNED_ID) APP_URL_SCHEME=holdall-qa-signed \
 		"APP_DISPLAY_NAME=Holdall QA Signed" "CODE_SIGN_IDENTITY=Apple Development" DEVELOPMENT_TEAM=$$team
 
 icon:

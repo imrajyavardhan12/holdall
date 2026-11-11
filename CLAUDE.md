@@ -16,7 +16,7 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
 - Debug builds are "Holdall Debug" (`HoldallDebug`, bundle ID `io.github.imrajyavardhan12.Holdall.dev`): their own
   sandbox container, defaults and logs, so they never see the installed copy's shelves (ADR 0008)
 - `make check-app`: build the Debug app and run its scripted checks one after another (snapshot, dock, pin, placement,
-  notch, links, services, intents, restore, late, promise, memory `many`, stalls; `CHECKS="pin links"` for some). It fails on
+  notch, links, services, share, intents, restore, late, promise, memory `many`, stalls; `CHECKS="pin links"` for some). It fails on
   an `UNEXPECTED` line, a crash, or a check that never logs its `… check done` line. It takes about five minutes, opens
   shelves on screen and beeps; don't click while `memory` runs
 - `make qa-tools`: build the scripted-input tools into `.build/qa/`
@@ -60,6 +60,11 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
   link, a file, an image, nothing and promises, up to its rate limit, and logs `Service check ok` or `UNEXPECTED`
   lines. End to end, as another app would: `.build/qa/holdall-qa-input service "Add to Holdall Debug Shelf" <files or
   text>`.
+- Share menu: `-HoldallDebugShare YES` checks the share extension's declaration against the app's, sends the service
+  provider what the extension sends, then shares a file through the extension itself, and logs `Share check ok` or
+  `UNEXPECTED` lines (ADR 0019). macOS lists a share extension turned off: until "Holdall Debug" is ticked in System
+  Settings › General › Login Items & Extensions › Sharing, the last step logs `Share check skipped`. The extension
+  (`App/ShareExtension`, process `HoldallShare`) logs `Share …` lines under the app's subsystem.
 - Shortcuts actions: `-HoldallDebugIntents YES` runs each action's `perform` in the app, needing no team, and logs `Intent
   check ok` or `UNEXPECTED` lines. End to end needs a team: `make qa-signed` builds `.build/QASigned/.../HoldallDebug.app`
   under its own bundle ID, and `Scripts/qa/shortcuts.py <bundle ID> .build/qa/shortcuts` writes shortcuts for it (the user
@@ -86,7 +91,7 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
   hiding, showing, closing and reopening, and logs `Stall check` lines: the longest the main thread went without
   answering in each step, against 100 ms. File work that can block belongs off the main thread (`BlockingIO`); a
   shelf's bookmarks and names are made ahead as items arrive (`ShelfController.bookmarksMadeAhead`).
-- Snapshot, drop, dock-check, pin-check, link, service, restore, late, promise, memory and intent runs leave the installed copy running.
+- Snapshot, drop, dock-check, pin-check, link, service, share, restore, late, promise, memory and intent runs leave the installed copy running.
   `make run`, and drag and shake tests, need it quit: it would open shelves for the same shakes. For tests, quit it
   normally (`make quit-installed`) so its shelves are archived, and relaunch it afterwards
   (`open ~/Applications/Holdall.app`). Force-quit only debug instances, by their own name: `pkill -9 -x HoldallDebug`.

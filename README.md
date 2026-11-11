@@ -17,6 +17,8 @@ there, go wherever you need it, and drag it back out. Shelves hold files, images
 - **Keyboard shortcuts.** New shelf, new shelf from the clipboard, reopen the last shelf, close all shelves; each can
   be changed or turned off.
 - **Services menu.** "Add to Holdall Shelf" for selected files, text, links and pictures in other apps.
+- **Share menu.** "Holdall" in other apps' Share menus opens a shelf with what was shared. Turn it on once in System
+  Settings › General › Login Items & Extensions › Sharing.
 - **Shortcuts actions.** New shelf, add files or links, show a pinned shelf, reopen the last one, close all.
 - **`holdall://` links.** Open, reopen and show shelves, and add text and web links, from scripts and other apps.
   Links can only add and show, never read or remove.
@@ -75,6 +77,7 @@ make qa-tools  # input driver and drag source for scripted QA (see CLAUDE.md)
 
 ```
 App/                      macOS app target (AppKit): menu bar item, shelf windows, wiring
+App/ShareExtension/       the Share menu extension, embedded in the app
 Packages/HoldallKit/
   ShakeDetection/         pure, deterministic shake gesture recognizer
   ShelfCore/              shelf items, pasteboard decoding, item storage, recent-shelf archive
