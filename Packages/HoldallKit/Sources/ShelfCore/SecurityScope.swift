@@ -20,6 +20,30 @@ public struct BookmarkPolicy: Sendable {
         resolutionOptions: [.withoutUI],
         startsSecurityScope: false
     )
+
+    /// The ways to ask for a bookmark, in order. A security-scoped bookmark asks to read and write by default, and
+    /// the system refuses that ("Could not open() the item") for a file Holdall may only read: one the user can't
+    /// write, or one that came through the Share menu. Such a file is bookmarked for reading, which is all a shelf
+    /// needs to show it, hand it on and find it again.
+    var creationAttempts: [URL.BookmarkCreationOptions] {
+        creationOptions.contains(.withSecurityScope)
+            ? [creationOptions, creationOptions.union(.securityScopeAllowOnlyReadAccess)]
+            : [creationOptions]
+    }
+
+    /// A bookmark for `url`, or `nil` when it can't be bookmarked in any of `creationAttempts`. A round trip to the
+    /// system, which blocks on a drive that doesn't answer: off the main thread (`BlockingIO`).
+    public func bookmark(
+        for url: URL,
+        make: (URL, URL.BookmarkCreationOptions) throws -> Data = {
+            try $0.bookmarkData(options: $1, includingResourceValuesForKeys: nil, relativeTo: nil)
+        }
+    ) -> Data? {
+        for options in creationAttempts {
+            if let bookmark = try? make(url, options) { return bookmark }
+        }
+        return nil
+    }
 }
 
 /// Keeps a security-scoped resource accessible for as long as this object lives.

@@ -22,10 +22,7 @@ public struct ArchivedShelf: Codable, Identifiable, Equatable, Sendable {
 extension ArchivedShelf.Item {
     /// `item` saved as a bookmark, or `nil` when its file can't be bookmarked any more.
     static func bookmarking(_ item: ShelfItem, policy: BookmarkPolicy) -> Self? {
-        guard
-            let bookmark = try? item.url.bookmarkData(
-                options: policy.creationOptions, includingResourceValuesForKeys: nil, relativeTo: nil)
-        else { return nil }
+        guard let bookmark = policy.bookmark(for: item.url) else { return nil }
         return Self(bookmark: bookmark, origin: item.origin, displayName: item.displayName, id: item.id)
     }
 
