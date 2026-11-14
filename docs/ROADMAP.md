@@ -44,7 +44,8 @@ Built. Two checks need doing by hand before it counts as done, marked below.
 - [x] `holdall://` links: open, reopen and show shelves, add text and web links; Copy Link for pinned shelves (ADR 0016)
 - [x] "Add to Holdall Shelf" in the Services menu: files, text, links and images (ADR 0017)
 - [x] Shortcuts actions: new, add (files, folders, text, pictures), add links, show pinned, reopen, close all (ADR 0018)
-- Share extension
+- [x] "Holdall" in the Share menu: files, pictures, links and text (ADR 0019). Checked with scripted shares; shares
+  from Finder, Safari, Photos and selected text still need a pass by hand
 - Folder monitoring with rules (name, extension, kind, size)
 - Screenshot shelf: new screenshots appear on a shelf automatically
 
