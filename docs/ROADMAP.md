@@ -52,10 +52,12 @@ Built. Two checks need doing by hand before it counts as done, marked below.
 
 ## v0.4 — Actions
 
-- Command palette over shelf items
+- [x] Command palette over shelf items (⌘K), and an Actions submenu in the item and shelf menus (ADR 0021)
+- [x] Files: compress (zip), copy/move to a saved folder, move to Trash, copy path/text (ADR 0021). Moving real
+  files to the Trash, and Put Back, still need a check by hand
+- Files: batch rename
 - Image: resize, convert, compress, stitch, to PDF, strip metadata, extract text (OCR)
 - PDF: merge, password-protect
-- Files: zip, batch rename, copy/move to a saved folder, trash, copy path/text
 - User scripts (sandbox-approved script folder), saved presets and chained actions
 
 ## v0.5 — Sharing

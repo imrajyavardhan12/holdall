@@ -33,6 +33,29 @@ struct BlockingIOTests {
         #expect(try await BlockingIO(name: "test", limit: 1).run { 6 * 7 } == 42)
     }
 
+    @Test func runToEndWaitsForWorkAfterTheCallerStops() async throws {
+        let io = BlockingIO(name: "test", limit: 1)
+        let state = OSAllocatedUnfairLock(initialState: (started: false, sawStop: false, ended: false))
+        let task = Task {
+            try await io.runToEnd { cancellation in
+                state.withLock { $0.started = true }
+                while !cancellation.isCancelled { usleep(1000) }
+                state.withLock { $0.sawStop = true }
+                usleep(50_000)
+                state.withLock { $0.ended = true }
+            }
+        }
+        try await waitUntil("work never started") { state.withLock { $0.started } }
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+        // Returned only once the work had: what it did is over.
+        #expect(state.withLock { $0.sawStop && $0.ended })
+    }
+
+    @Test func runToEndReturnsTheResult() async throws {
+        #expect(try await BlockingIO(name: "test", limit: 1).runToEnd { _ in 6 * 7 } == 42)
+    }
+
     @Test func rethrowsTheError() async {
         await #expect(throws: Refused.self) {
             try await BlockingIO(name: "test", limit: 1).run { () throws -> Int in throw Refused() }

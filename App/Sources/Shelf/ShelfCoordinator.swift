@@ -60,6 +60,9 @@ final class ShelfCoordinator {
         didSet { shelves.forEach { $0.docksAtEdges = docksShelves } }
     }
 
+    /// Folders actions copy and move items to (ADR 0021), shared by every shelf. Set before shelves are made.
+    var savedFolders: SavedFolders?
+
     /// Whether dropped links fetch their page title and preview image.
     var fetchesLinkPreviews: Bool {
         get { ingestor.fetchesLinkPreviews }
@@ -416,7 +419,8 @@ final class ShelfCoordinator {
         }
         // Closing mutates `shelves` through `onClose`, so iterate over a copy.
         for shelf in shelves {
-            shelf.close()
+            // Quitting can't wait for an action: the shelf is saved as it is (`ShelfController.close`).
+            shelf.close(waitingForActions: !quitting)
         }
     }
 
@@ -429,7 +433,7 @@ final class ShelfCoordinator {
             bookmarkPolicy: archive?.bookmarkPolicy ?? pinned?.bookmarkPolicy, appearance: appearance,
             docksAtEdges: docksShelves,
             ingestor: ingestor,
-            storage: storage, preferences: preferences, thumbnails: thumbnails)
+            storage: storage, preferences: preferences, thumbnails: thumbnails, savedFolders: savedFolders)
     }
 
     /// Shows a new shelf centered on `point`, or where Settings says new shelves open (ADR 0013). A shelf there
@@ -664,7 +668,8 @@ final class ShelfCoordinator {
         }
         // What every shelf holds, as of now; which files that makes is worked out off the main thread, since reading
         // a full archive's bookmarks takes long enough to feel.
-        let open = shelves.flatMap { $0.items.map(\.url) }
+        // Archives still being made are on no shelf yet (ADR 0021).
+        let open = shelves.flatMap { $0.items.map(\.url) } + ActionRunner.archivesInProgress
         // `nil` for a list that failed to load: what it holds is unknown, and `cleanupReferences` then allows nothing.
         let recent = archive.map { (shelves: $0.shelves, policy: $0.bookmarkPolicy) }
         let kept = pinned.map { (shelves: $0.shelves, policy: $0.bookmarkPolicy) }
@@ -691,7 +696,9 @@ final class ShelfCoordinator {
         case .success(nil):
             Log.shelf.notice("Storage cleanup skipped: recent or pinned shelves unavailable")
         case .failure(let error):
-            Log.shelf.error("Storage cleanup failed: \(error.localizedDescription, privacy: .public)")
+            Log.shelf.error(
+                "Storage cleanup failed: \((error as NSError).domain, privacy: .public) \((error as NSError).code, privacy: .public)"
+            )
         }
     }
 }

@@ -214,9 +214,14 @@
                 WatchedFolders.Row(id: UUID(), name: "Scans", path: nil, state: .missing, rules: .everything),
             ])
             folders.expanded = downloads
+            savedFolders.debugSetRows([
+                SavedFolders.Row(id: UUID(), name: "Desktop", path: "/Users/someone/Desktop"),
+                SavedFolders.Row(id: UUID(), name: "Invoices 2026", path: "/Users/someone/Documents/Invoices 2026"),
+            ])
             defer {
                 folders.expanded = nil
                 folders.debugSetRows(nil)
+                savedFolders.debugSetRows(nil)
             }
             show()
             for pane in Pane.allCases {

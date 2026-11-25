@@ -82,6 +82,26 @@
                     Log.app.notice("Item grid routing: \(view.debugRoutingSummary, privacy: .public)")
                 }
 
+                // The command palette for a picture (Rename dimmed: it's the user's file), then searched.
+                if let picture = list.debugIndex(named: "Sample 4.png") { list.debugSelect([picture]) }
+                shelf.showActions()
+                if let palette = list.debugPalette {
+                    try? await Task.sleep(for: .seconds(0.3))
+                    // On the window: the search field's text is drawn by the window's field editor.
+                    let window = palette.window
+                    let shown = window?.appearance
+                    for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                        window?.appearance = NSAppearance(named: appearance)
+                        try? await Task.sleep(for: .seconds(0.2))
+                        palette.debugRenderView(to: directory.appendingPathComponent("palette-\(name).png"))
+                    }
+                    palette.debugType("re")
+                    palette.debugRenderView(to: directory.appendingPathComponent("palette-search.png"))
+                    window?.appearance = shown
+                    Log.app.notice("Palette: \(palette.debugTitles.joined(separator: " | "), privacy: .public)")
+                }
+                list.closeActions()
+
                 list.mode = .list
                 try? await Task.sleep(for: .seconds(1))
                 shelf.debugRender(to: directory.appendingPathComponent("shelf-list.png"), highlighted: false)
@@ -298,6 +318,32 @@
             else { return nil }
             let url = directory.appendingPathComponent("Sample \(index + 1).png")
             return (try? png.write(to: url)) == nil ? nil : url
+        }
+    }
+
+    extension NSView {
+        /// Draws the view as AppKit does into a PNG at 2x, over the window background. Vibrancy doesn't show.
+        func debugRenderView(to url: URL) {
+            layoutSubtreeIfNeeded()
+            guard let drawn = bitmapImageRepForCachingDisplay(in: bounds) else { return }
+            cacheDisplay(in: bounds, to: drawn)
+            let size = NSSize(width: drawn.pixelsWide, height: drawn.pixelsHigh)
+            guard
+                let rep = NSBitmapImageRep(
+                    bitmapDataPlanes: nil, pixelsWide: drawn.pixelsWide, pixelsHigh: drawn.pixelsHigh,
+                    bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                    bytesPerRow: 0, bitsPerPixel: 0),
+                let context = NSGraphicsContext(bitmapImageRep: rep)
+            else { return }
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = context
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                NSColor.windowBackgroundColor.setFill()
+                NSRect(origin: .zero, size: size).fill()
+            }
+            drawn.draw(in: NSRect(origin: .zero, size: size))
+            NSGraphicsContext.restoreGraphicsState()
+            try? rep.representation(using: .png, properties: [:])?.write(to: url)
         }
     }
 

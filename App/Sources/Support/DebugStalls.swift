@@ -115,6 +115,18 @@
                 await measure("remove one item", settling: 1) { list.debugRemoveFirstItem() }
                 await measure("switch to list view", settling: 1) { list.mode = .list }
                 await measure("switch to grid view", settling: 1) { list.mode = .grid }
+                // Compressing every picture (ADR 0021): staging clones and `ditto` run off the main thread.
+                await measure("compress every item", settling: 4) {
+                    shelf.debugActions.run(
+                        .compress, on: shelf.items.map { ActionRunner.Target(url: $0.url, item: $0) })
+                }
+                for _ in 0..<300 where shelf.debugActions.isRunning {
+                    try? await Task.sleep(for: .seconds(0.1))
+                }
+                let archive = shelf.items.first { $0.url.lastPathComponent == "Archive.zip" }
+                Log.app.notice(
+                    "Stall check \(archive == nil ? "UNEXPECTED" : "ok", privacy: .public) compress made an archive: \(archive != nil, privacy: .public)"
+                )
                 await measure("close the list") { shelf.collapse() }
 
                 await measure("pin") { shelf.onPinChange?(shelf, true) }

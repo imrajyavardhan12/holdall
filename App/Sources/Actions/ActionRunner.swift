@@ -1,0 +1,312 @@
+import AppKit
+import ShelfCore
+import os
+
+/// Runs actions on one shelf's items (ADR 0021): one at a time, with file work off the main thread, and the result
+/// applied to the shelf. Quick Look, Rename and Remove from Shelf belong to the item list and are run there.
+@MainActor
+final class ActionRunner {
+    /// An item an action is for: a shelf item, or a file inside a folder opened from one.
+    struct Target {
+        let url: URL
+        let item: ShelfItem?
+    }
+
+    /// An action as the palette and menus show it.
+    struct Choice {
+        let action: ShelfAction
+        let title: String
+        let availability: ActionAvailability
+
+        var isEnabled: Bool { availability.isAvailable }
+        /// Why it's dimmed.
+        var refusal: String? {
+            if case .refused(let reason) = availability { reason } else { nil }
+        }
+    }
+
+    /// What running actions does to the shelf, set by its controller.
+    var addItems: ([ShelfItem]) -> Void = { _ in }
+    var removeItems: (Set<UUID>) -> Void = { _ in }
+    var replaceItem: (UUID, URL, ShelfItem.Origin) -> Void = { _, _, _ in }
+    /// A message while an action runs (`nil` once it ended), and the line it leaves when done.
+    var onActivity: (String?) -> Void = { _ in }
+    var onReport: (_ message: String, _ isError: Bool) -> Void = { _, _ in }
+
+    private let storage: ItemStorage
+    private let savedFolders: SavedFolders?
+    private var running: Task<Void, Never>?
+    /// Tells file work in progress to stop after the item it's on: waiting for it isn't abandoned, so the shelf
+    /// learns what was done.
+    private var stopFlag: OSAllocatedUnfairLock<Bool>?
+    /// Whether stopping cancels the running task: only for work that cleans up after itself when cancelled
+    /// (compressing). Copies, moves and the Trash are waited for, so their results reach the shelf.
+    private var cancelsTask = false
+
+    /// Actions run lately, most recent first, across shelves: the palette ranks them first among equal matches.
+    private(set) static var recent: [ShelfAction] = []
+
+    init(storage: ItemStorage, savedFolders: SavedFolders?) {
+        self.storage = storage
+        self.savedFolders = savedFolders
+    }
+
+    var isRunning: Bool { running != nil }
+
+    /// The actions offered for `targets`, in catalog order, hidden ones left out.
+    func choices(for targets: [Target]) -> [Choice] {
+        let subjects = targets.map {
+            ActionSubject(url: $0.url, isOwned: $0.item?.origin == .materialized, isOnShelf: $0.item != nil)
+        }
+        return ShelfAction.catalog(savedFolders: savedFolders?.ids ?? []).compactMap { action in
+            let availability = ActionAvailability.of(action, for: subjects)
+            guard availability != .hidden else { return nil }
+            return Choice(action: action, title: title(of: action), availability: availability)
+        }
+    }
+
+    func title(of action: ShelfAction) -> String {
+        action.title { [savedFolders] in savedFolders?.name(of: $0) }
+    }
+
+    /// Runs `action` on `targets`. Refused while another action runs on this shelf.
+    func run(_ action: ShelfAction, on targets: [Target]) {
+        guard !isRunning else {
+            NSSound.beep()
+            onReport("Another action is still running. Press Esc to stop it.", true)
+            return
+        }
+        let subjects = targets.map {
+            ActionSubject(url: $0.url, isOwned: $0.item?.origin == .materialized, isOnShelf: $0.item != nil)
+        }
+        guard case .available(let eligible, let skipped) = ActionAvailability.of(action, for: subjects) else {
+            NSSound.beep()
+            return
+        }
+        Self.recent = [action] + Self.recent.filter { $0 != action }.prefix(19)
+        let chosen = eligible.map { targets[$0] }
+        let skippedOutcomes = skipped.map { FileTransfer.Outcome.skipped($0.reason) }
+        Log.actions.notice("Running \(action.logName, privacy: .public) on \(chosen.count, privacy: .public) item(s)")
+        switch action {
+        case .open:
+            chosen.forEach { NSWorkspace.shared.open($0.url) }
+        case .showInFinder:
+            NSWorkspace.shared.activateFileViewerSelecting(chosen.map(\.url))
+        case .copyPath:
+            copyToClipboard(ActionText.paths(of: chosen.map(\.url)))
+            onReport(chosen.count == 1 ? "Copied the path" : "Copied \(chosen.count) paths", false)
+        case .copyText:
+            start("Copying text…", cancelsTask: true) { [weak self] in await self?.copyText(of: chosen.map(\.url)) }
+        case .compress:
+            start("Compressing \(Self.count(chosen.count))… Esc stops", cancelsTask: true) { [weak self] in
+                await self?.compress(chosen.map(\.url))
+            }
+        case .moveToTrash:
+            start("Moving \(Self.count(chosen.count)) to the Trash…") { [weak self] in
+                await self?.trash(chosen, skipped: skippedOutcomes)
+            }
+        case .copy(let destination), .move(let destination):
+            let mode: FileTransfer.Mode = if case .copy = action { .copy } else { .move }
+            start(nil) { [weak self] in
+                await self?.transfer(chosen, skipped: skippedOutcomes, to: destination, mode: mode)
+            }
+        case .quickLook, .rename, .removeFromShelf:
+            // The item list's own.
+            break
+        }
+    }
+
+    /// Stops the action running, if any: compressing at once, copies and moves after the item they're on.
+    func cancel() {
+        guard let running else { return }
+        stopFlag?.withLock { $0 = true }
+        if cancelsTask { running.cancel() }
+    }
+
+    // MARK: Running
+
+    private func start(
+        _ activity: String?, cancelsTask: Bool = false, _ work: @escaping @MainActor () async -> Void
+    ) {
+        let flag = OSAllocatedUnfairLock(initialState: false)
+        stopFlag = flag
+        self.cancelsTask = cancelsTask
+        if let activity { onActivity(activity) }
+        running = Task { [weak self] in
+            await work()
+            guard let self else { return }
+            running = nil
+            stopFlag = nil
+            onActivity(nil)
+        }
+    }
+
+    /// For file work that must be waited for to the end: it stops between items when asked (`cancel`).
+    private var stopping: Cancellation {
+        let flag = stopFlag
+        return Cancellation { flag?.withLock { $0 } ?? false }
+    }
+
+    private func copyText(of urls: [URL]) async {
+        let text = try? await BlockingIO.fileSystem.run(until: .now + .seconds(10)) { ActionText.text(of: urls) }
+        // Stopped: nothing is copied, and nothing needs saying.
+        guard !Task.isCancelled else { return }
+        guard let text, !text.isEmpty else {
+            NSSound.beep()
+            onReport("There was no text to copy.", true)
+            return
+        }
+        copyToClipboard(text)
+        onReport("Copied the text", false)
+    }
+
+    /// Archives being made, kept out of storage cleanup until they're on their shelf: until then nothing refers to
+    /// them, and a long one would outlast cleanup's grace period.
+    private(set) static var archivesInProgress: Set<URL> = []
+
+    private func compress(_ urls: [URL]) async {
+        let storage = storage
+        let name = Archiver.archiveName(for: urls)
+        let staging = FileManager.default.temporaryDirectory.appendingPathComponent("Compress-\(UUID().uuidString)")
+        let io = BlockingIO.fileSystem
+        // Waited for to its end, even if stopped meanwhile, so that the folder is known and can be removed.
+        let made = await Task { try? await io.run(until: .now + .seconds(20)) { try storage.makeItemDirectory() } }
+            .value
+        guard let directory = made else {
+            NSSound.beep()
+            onReport("The archive couldn't be made.", true)
+            Log.actions.error("Compressing: no item directory")
+            return
+        }
+        let archive = directory.appendingPathComponent(name)
+        Self.archivesInProgress.insert(archive)
+        defer { Self.archivesInProgress.remove(archive) }
+        do {
+            try Task.checkCancellation()
+            try await Archiver.archive(urls, to: archive, staging: staging)
+            addItems([ShelfItem(url: archive, origin: .materialized)])
+            onReport("Made “\(name)”", false)
+            Log.actions.notice("Compressed \(urls.count, privacy: .public) item(s)")
+        } catch {
+            // To its end even though stopped: cancelled, `run` would stop waiting before removing anything.
+            _ = try? await io.runToEnd { _ in try FileManager.default.removeItem(at: directory) }
+            if error is CancellationError {
+                onReport("Stopped compressing", false)
+                Log.actions.notice("Compressing stopped")
+            } else {
+                failed("The archive couldn't be made.", error)
+            }
+        }
+    }
+
+    private func trash(_ targets: [Target], skipped: [FileTransfer.Outcome]) async {
+        let urls = targets.map(\.url)
+        let stopping = stopping
+        let trash = Self.trash
+        // Waited for to the end, even when stopped: the shelf must learn what went.
+        guard
+            let outcomes = try? await BlockingIO.fileSystem.run({
+                FileTransfer.trash(urls, cancellation: stopping, with: trash)
+            })
+        else { return }
+        var gone: Set<UUID> = []
+        for (target, outcome) in zip(targets, outcomes) {
+            if case .done = outcome, let id = target.item?.id { gone.insert(id) }
+        }
+        removeItems(gone)
+        report(ActionReport(verb: "Moved", place: "to the Trash", outcomes: outcomes + skipped))
+    }
+
+    private func transfer(
+        _ targets: [Target], skipped: [FileTransfer.Outcome], to destination: ShelfAction.Destination,
+        mode: FileTransfer.Mode
+    ) async {
+        guard let savedFolders else { return }
+        let folder: URL
+        let place: String
+        switch destination {
+        case .choose:
+            guard let chosen = await savedFolders.choose(prompt: mode == .copy ? "Copy Here" : "Move Here") else {
+                return
+            }
+            folder = chosen.url
+            place = "to “\(chosen.name)”"
+        case .saved(let id):
+            let name = savedFolders.name(of: id) ?? "Folder"
+            // A network volume that doesn't answer can take a while to say so.
+            onActivity("Opening “\(name)”…")
+            guard let opened = await savedFolders.open(id) else {
+                NSSound.beep()
+                onReport(
+                    "“\(name)” can't be found. Choose it again with \(mode == .copy ? "Copy" : "Move") to Folder…", true
+                )
+                return
+            }
+            folder = opened
+            place = "to “\(name)”"
+        }
+        onActivity("\(mode == .copy ? "Copying" : "Moving") \(Self.count(targets.count))… Esc stops")
+        let urls = targets.map(\.url)
+        let stopping = stopping
+        // Waited for to the end, even when stopped: the shelf must learn what moved.
+        guard
+            let outcomes = try? await BlockingIO.fileSystem.run({
+                FileTransfer.transfer(urls, to: folder, mode: mode, cancellation: stopping)
+            })
+        else { return }
+        if mode == .move {
+            for (target, outcome) in zip(targets, outcomes) {
+                guard case .done(let moved?) = outcome, let item = target.item, moved != target.url else { continue }
+                // Out of Holdall's storage, it's the user's file from now on. A folder chosen for it is the user's,
+                // never inside Holdall's container, so no path needs comparing.
+                replaceItem(item.id, moved, .userFile)
+            }
+        }
+        report(ActionReport(verb: mode == .copy ? "Copied" : "Moved", place: place, outcomes: outcomes + skipped))
+    }
+
+    // MARK: Helpers
+
+    private func report(_ report: ActionReport) {
+        if report.isPartial { NSSound.beep() }
+        onReport(report.message, report.isPartial)
+        Log.actions.notice("Action ended: partial=\(report.isPartial, privacy: .public)")
+    }
+
+    private func failed(_ message: String, _ error: Error) {
+        NSSound.beep()
+        onReport(message, true)
+        // The domain and code only: a description names the file.
+        let code = (error as NSError).code
+        Log.actions.error("Action failed: \((error as NSError).domain, privacy: .public) \(code, privacy: .public)")
+    }
+
+    private func copyToClipboard(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    private static func count(_ number: Int) -> String {
+        number == 1 ? "1 item" : "\(number) items"
+    }
+
+    /// How items go to the Trash. The QA hook swaps it for a folder of its own, so checks don't fill the user's Trash.
+    static var trash: @Sendable (URL) throws -> URL? = { url in
+        var result: NSURL?
+        try FileManager.default.trashItem(at: url, resultingItemURL: &result)
+        return result as URL?
+    }
+}
+
+extension ShelfAction {
+    /// For logs: no folder names.
+    var logName: String {
+        switch self {
+        case .copy(to: .choose): "copy to chosen folder"
+        case .copy(to: .saved): "copy to saved folder"
+        case .move(to: .choose): "move to chosen folder"
+        case .move(to: .saved): "move to saved folder"
+        default: title { _ in nil }
+        }
+    }
+}

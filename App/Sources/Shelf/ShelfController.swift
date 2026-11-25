@@ -101,6 +101,10 @@ final class ShelfController {
     private var pendingDeliveries = 0 {
         didSet { shelfView.isReceiving = pendingDeliveries > 0 }
     }
+    /// Runs actions on the items (ADR 0021).
+    private let actions: ActionRunner
+    /// Closing waits for an action that changes files to stop, so the shelf is saved with where its items went.
+    private var closesWhenActionEnds = false
 
     init(
         id: UUID = UUID(),
@@ -113,9 +117,11 @@ final class ShelfController {
         ingestor: DropIngestor,
         storage: ItemStorage,
         preferences: Preferences,
-        thumbnails: ThumbnailProvider
+        thumbnails: ThumbnailProvider,
+        savedFolders: SavedFolders? = nil
     ) {
         self.id = id
+        actions = ActionRunner(storage: storage, savedFolders: savedFolders)
         self.ingestor = ingestor
         self.storage = storage
         self.preferences = preferences
@@ -134,6 +140,7 @@ final class ShelfController {
         shelfView.delegate = self
         itemList.delegate = self
         add(items)
+        configureActions()
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -216,8 +223,18 @@ final class ShelfController {
         }
     }
 
-    func close() {
+    /// Closes the shelf. An action running is stopped first: compressing at once; copies, moves and the Trash after
+    /// the item they're on, the shelf closing once they have, so it's saved with where its items went. Quitting
+    /// can't wait, so a move then may leave an item saved where it was.
+    func close(waitingForActions: Bool = true) {
         guard !isClosed else { return }
+        if actions.isRunning {
+            actions.cancel()
+            if waitingForActions {
+                closesWhenActionEnds = true
+                return
+            }
+        }
         // A name being typed is kept, and saved with the rest.
         shelfView.finishRenaming()
         guard shouldClose?(self) ?? true else { return }
@@ -557,6 +574,16 @@ final class ShelfController {
         noteChange()
     }
 
+    /// Points an item at where its file is now, after an action moved it (ADR 0021).
+    private func replaceItem(_ id: UUID, with url: URL, origin: ShelfItem.Origin) {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        items[index] = ShelfItem(id: id, url: url, origin: origin)
+        // Its bookmark follows the file, made through the destination folder's access.
+        bookmarkAhead([items[index]])
+        shelfView.setItems(items)
+        noteChange()
+    }
+
     /// Removes items from the shelf. Their files stay where they are.
     private func remove(_ ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
@@ -747,8 +774,16 @@ extension ShelfController: ShelfViewDelegate {
         updateReveal()
     }
 
+    func shelfViewDidRequestActions(_ view: ShelfView) {
+        showActions()
+    }
+
     func shelfViewMenu(_ view: ShelfView) -> NSMenu? {
         let menu = NSMenu()
+        if let actions = actionsMenu() {
+            menu.addItem(actions)
+            menu.addItem(.separator())
+        }
         menu.addItem(ActionMenuItem("Rename Shelf…") { [weak self] in self?.beginRenaming() })
         let colors = NSMenu()
         let none = ActionMenuItem("None") { [weak self] in self?.setColor(nil) }
@@ -791,6 +826,67 @@ extension ShelfController: ShelfViewDelegate {
         menu.addItem(ActionMenuItem(isPinned ? "Hide Shelf" : "Close Shelf") { [weak self] in self?.close() })
         return menu
     }
+
+    // MARK: Actions (ADR 0021)
+
+    private func configureActions() {
+        actions.addItems = { [weak self] items in self?.add(items) }
+        actions.removeItems = { [weak self] ids in
+            guard let self else { return }
+            remove(ids)
+            if items.isEmpty, !isPinned { close() }
+        }
+        actions.replaceItem = { [weak self] id, url, origin in self?.replaceItem(id, with: url, origin: origin) }
+        actions.onActivity = { [weak self] message in
+            guard let self else { return }
+            itemList.setActivity(message)
+            if message == nil, closesWhenActionEnds {
+                closesWhenActionEnds = false
+                close()
+            }
+        }
+        actions.onReport = { [weak self] message, isError in
+            guard let self, !isClosed else { return }
+            if isExpanded {
+                itemList.showReport(message, isError: isError)
+            } else {
+                shelfView.showNotice(message)
+            }
+        }
+    }
+
+    /// The pile's Actions submenu: for every item. Quick Look, Rename and Remove belong to the open list.
+    private func actionsMenu() -> NSMenuItem? {
+        let targets = items.map { ActionRunner.Target(url: $0.url, item: $0) }
+        let choices = actions.choices(for: targets).filter {
+            ![.quickLook, .rename, .removeFromShelf].contains($0.action)
+        }
+        guard !choices.isEmpty else { return nil }
+        let submenu = NSMenu()
+        submenu.autoenablesItems = false
+        for choice in choices {
+            let item = ActionMenuItem(choice.title, enabled: choice.isEnabled) { [weak self] in
+                guard let self else { return }
+                actions.run(choice.action, on: items.map { ActionRunner.Target(url: $0.url, item: $0) })
+            }
+            item.toolTip = choice.refusal
+            submenu.addItem(item)
+        }
+        let parent = NSMenuItem(title: "Actions for All Items", action: nil, keyEquivalent: "")
+        parent.submenu = submenu
+        return parent
+    }
+
+    /// ⌘K on the pile: the list opens with the palette, for every item.
+    func showActions() {
+        guard !isClosed, !items.isEmpty else { return }
+        if !isExpanded { expand() }
+        itemList.showActions()
+    }
+
+    #if DEBUG
+        var debugActions: ActionRunner { actions }
+    #endif
 
     /// Puts a link on the clipboard as a link, and as text for apps that only paste text.
     private static func copy(_ link: URL) {
@@ -863,6 +959,20 @@ extension ShelfController: ItemListViewDelegate {
 
     func itemListViewDidRequestCollapse(_ view: ItemListView) {
         collapse()
+    }
+
+    func itemListView(_ view: ItemListView, actionChoicesFor entries: [ItemListEntry]) -> [ActionRunner.Choice] {
+        actions.choices(for: entries.map { ActionRunner.Target(url: $0.url, item: $0.item) })
+    }
+
+    func itemListView(_ view: ItemListView, run action: ShelfAction, on entries: [ItemListEntry]) {
+        actions.run(action, on: entries.map { ActionRunner.Target(url: $0.url, item: $0.item) })
+    }
+
+    func itemListViewStopAction(_ view: ItemListView) -> Bool {
+        guard actions.isRunning else { return false }
+        actions.cancel()
+        return true
     }
 }
 

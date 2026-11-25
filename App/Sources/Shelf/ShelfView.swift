@@ -20,6 +20,8 @@ protocol ShelfViewDelegate: AnyObject {
     func shelfViewDidChangeInUse(_ view: ShelfView)
     /// The shelf's own menu, for a right-click on it.
     func shelfViewMenu(_ view: ShelfView) -> NSMenu?
+    /// ⌘K: the command palette (ADR 0021).
+    func shelfViewDidRequestActions(_ view: ShelfView)
 }
 
 /// Content of a shelf: the item pile and caption, a drop target, and a drag source.
@@ -494,6 +496,15 @@ final class ShelfView: NSView {
     // MARK: Mouse handling
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// ⌘K opens the command palette, from the pile or the open list.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        guard event.type == .keyDown, modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "k"
+        else { return super.performKeyEquivalent(with: event) }
+        delegate?.shelfViewDidRequestActions(self)
+        return true
+    }
 
     /// Collapsed, routes every click to this view except clicks on the close and expand buttons, so
     /// subviews never swallow the press that starts a drag. Expanded, the item list handles its own clicks;

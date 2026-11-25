@@ -189,6 +189,33 @@ public final class BlockingIO: Sendable {
     }
 }
 
+extension BlockingIO {
+    /// Runs `work` and waits for it to end, even when the calling task is cancelled meanwhile: `work` is then told to
+    /// stop through its ``Cancellation``, and this throws `CancellationError` once it has returned. For work whose
+    /// end must be known, such as cleaning up, or a copy whose results must not be lost; `run` stops waiting at once.
+    public func runToEnd<T: Sendable>(_ work: @escaping @Sendable (Cancellation) throws -> T) async throws -> T {
+        let stopped = OSAllocatedUnfairLock(initialState: false)
+        let result: Result<T, any Error> = await withTaskCancellationHandler {
+            // Not a child task: it isn't cancelled with the caller, so the wait lasts until `work` returns.
+            await Task {
+                do {
+                    return .success(
+                        try await self.run { cancellation in
+                            try work(Cancellation { cancellation.isCancelled || stopped.withLock { $0 } })
+                        })
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+        } onCancel: {
+            stopped.withLock { $0 = true }
+        }
+        let value = try result.get()
+        try Task.checkCancellation()
+        return value
+    }
+}
+
 extension ContinuousClock.Instant {
     /// Seconds from `now` until this instant, or `nil` once it has passed.
     public func secondsLeft(from now: ContinuousClock.Instant = .now) -> Double? {

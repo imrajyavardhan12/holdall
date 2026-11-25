@@ -16,7 +16,7 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
 - Debug builds are "Holdall Debug" (`HoldallDebug`, bundle ID `io.github.imrajyavardhan12.Holdall.dev`): their own
   sandbox container, defaults and logs, so they never see the installed copy's shelves (ADR 0008)
 - `make check-app`: build the Debug app and run its scripted checks one after another (snapshot, dock, pin, placement,
-  notch, links, services, share, intents, restore, late, promise, memory `many`, stalls, watch; `CHECKS="pin links"` for some). It fails on
+  notch, links, services, share, intents, restore, late, promise, memory `many`, stalls, watch, actions; `CHECKS="pin links"` for some). It fails on
   an `UNEXPECTED` line, a crash, or a check that never logs its `… check done` line. It takes about five minutes, opens
   shelves on screen and beeps; don't click while `memory` runs
 - `make qa-tools`: build the scripted-input tools into `.build/qa/`
@@ -96,7 +96,13 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
   it off and on, hides and unpins its shelf, moves and deletes the folder, and logs `Watch check ok` or `UNEXPECTED`
   lines (ADR 0020). `-HoldallDebugWatch relaunch`, launched twice with a normal quit between, checks that watching and
   the folder's shelf come back. Real folders need the user's open panel: Settings › Folders.
-- Snapshot, drop, dock-check, pin-check, link, service, share, watch, restore, late, promise, memory and intent runs leave the installed copy running.
+- Actions and the palette: `-HoldallDebugActions YES` puts files from a scratch folder on a shelf, saves a folder there
+  as a destination, and runs every file action through the shelf's runner and palette (⌘K, typing, Return), and logs
+  `Actions check ok` or `UNEXPECTED` lines (ADR 0021): the clipboard (put back afterwards), the archive's contents, a
+  stopped Compress leaving nothing, copies and moves with name clashes, a tool skipped. Move to Trash goes to a folder
+  of the check's own (`ActionRunner.trash`), never the user's Trash. The snapshot run renders the palette
+  (`palette-*.png`).
+- Snapshot, drop, dock-check, pin-check, link, service, share, watch, actions, restore, late, promise, memory and intent runs leave the installed copy running.
   `make run`, and drag and shake tests, need it quit: it would open shelves for the same shakes. For tests, quit it
   normally (`make quit-installed`) so its shelves are archived, and relaunch it afterwards
   (`open ~/Applications/Holdall.app`). Force-quit only debug instances, by their own name: `pkill -9 -x HoldallDebug`.

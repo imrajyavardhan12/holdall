@@ -19,9 +19,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let tabs = NSTabViewController()
 
     let folders: WatchedFolders
+    let savedFolders: SavedFolders
 
-    init(model: SettingsModel, folders: WatchedFolders) {
+    init(model: SettingsModel, folders: WatchedFolders, savedFolders: SavedFolders) {
         self.folders = folders
+        self.savedFolders = savedFolders
         self.model = model
         let preferences = model.preferences
         tabs.tabStyle = .toolbar
@@ -29,7 +31,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         Self.add(GeneralSettingsView(model: model, preferences: preferences), "General", "gearshape", to: tabs)
         Self.add(ShelvesSettingsView(preferences: preferences), "Shelves", "tray.2", to: tabs)
         Self.add(ShortcutsSettingsView(model: model, preferences: preferences), "Shortcuts", "keyboard", to: tabs)
-        Self.add(FoldersSettingsView(folders: folders), "Folders", "folder.badge.gearshape", to: tabs)
+        Self.add(
+            FoldersSettingsView(folders: folders, savedFolders: savedFolders), "Folders", "folder.badge.gearshape",
+            to: tabs)
 
         let window = SettingsWindow(contentViewController: tabs)
         window.styleMask = [.titled, .closable]

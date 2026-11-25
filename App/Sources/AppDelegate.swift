@@ -14,6 +14,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var serviceProvider: ServiceProvider?
     /// Made at launch, once pinned shelves are back (ADR 0020).
     private var watchedFolders: WatchedFolders?
+    /// Where actions copy and move items to (ADR 0021).
+    private let savedFolders = SavedFolders(store: SavedFolders.load())
     /// Links that arrived while launching, before there was anything to carry them out.
     private var linksBeforeLaunch: [URL] = []
     private lazy var settingsModel = SettingsModel(preferences: preferences)
@@ -33,6 +35,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let coordinator = ShelfCoordinator(
             storage: makeItemStorage(), archive: loadArchive(), pinned: loadPinnedShelves(), preferences: preferences)
         self.coordinator = coordinator
+        // Before any shelf is made: each shelf's actions offer them.
+        coordinator.savedFolders = savedFolders
         statusItemController = StatusItemController(
             coordinator: coordinator, preferences: preferences, hotKeys: hotKeys,
             openSettings: { [weak self] in self?.showSettings() })
@@ -95,6 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DebugMemory.performIfRequested(coordinator: coordinator)
             DebugStalls.performIfRequested(coordinator: coordinator)
             DebugWatch.performIfRequested(folders: watchedFolders, coordinator: coordinator)
+            DebugActions.performIfRequested(savedFolders: savedFolders, coordinator: coordinator)
             DebugIntents.performIfRequested(coordinator: coordinator)
         #endif
     }
@@ -118,7 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let settingsWindow { return settingsWindow }
         // Settings opens from the menu bar, made after launch, so there are folders to show; empty ones otherwise.
         let folders = watchedFolders ?? WatchedFolders(store: nil, coordinator: coordinator)
-        let settings = SettingsWindowController(model: settingsModel, folders: folders)
+        let settings = SettingsWindowController(model: settingsModel, folders: folders, savedFolders: savedFolders)
         // Opening Settings tries again for shortcuts another app held, so it shows how things are now.
         settings.willShow = { [weak self] in self?.applyKeyboardShortcuts() }
         settingsWindow = settings

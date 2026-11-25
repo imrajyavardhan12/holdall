@@ -1,9 +1,11 @@
 import ShelfCore
 import SwiftUI
 
-/// Watched folders (ADR 0020): each with its state, an on/off switch, and the rules for what it takes.
+/// Watched folders (ADR 0020): each with its state, an on/off switch, and the rules for what it takes. Then the folders
+/// actions copy and move items to (ADR 0021).
 struct FoldersSettingsView: View {
     @ObservedObject var folders: WatchedFolders
+    @ObservedObject var savedFolders: SavedFolders
 
     var body: some View {
         Form {
@@ -35,6 +37,46 @@ struct FoldersSettingsView: View {
             } footer: {
                 if let problem = folders.problem {
                     Text(problem).settingsFootnote().foregroundStyle(.red)
+                }
+            }
+            Section {
+                if !savedFolders.isAvailable {
+                    Text("Holdall couldn't read its list of saved folders, so it asks each time.")
+                        .foregroundStyle(.secondary)
+                } else if savedFolders.rows.isEmpty {
+                    Text("No folders yet.").foregroundStyle(.secondary)
+                }
+                ForEach(savedFolders.rows) { row in
+                    HStack(spacing: 8) {
+                        Image(systemName: "folder").foregroundStyle(.secondary).frame(width: 18)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(row.name)
+                            Text((row.path as NSString).abbreviatingWithTildeInPath)
+                                .font(.caption).foregroundStyle(.secondary)
+                                .lineLimit(1).truncationMode(.middle)
+                        }
+                        Spacer()
+                        Button {
+                            savedFolders.remove(row.id)
+                        } label: {
+                            Image(systemName: "minus.circle")
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Forget “\(row.name)”")
+                        .accessibilityLabel("Forget \(row.name)")
+                    }
+                }
+            } header: {
+                Text("Saved Folders")
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(
+                        "Folders you copied or moved items to with Copy to Folder… or Move to Folder… (⌘K on a shelf). They're offered by name after the first time, most recent first."
+                    )
+                    .settingsFootnote()
+                    if let problem = savedFolders.problem {
+                        Text(problem).settingsFootnote().foregroundStyle(.red)
+                    }
                 }
             }
         }

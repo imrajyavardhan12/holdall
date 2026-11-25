@@ -21,6 +21,8 @@ there, go wherever you need it, and drag it back out. Shelves hold files, images
   Settings › General › Login Items & Extensions › Sharing.
 - **Watched folders.** New files in a folder you choose appear on a shelf of their own, filtered by name, extension,
   kind or size. "Watch Screenshots…" puts new screenshots on a shelf as you take them.
+- **Actions.** ⌘K on a shelf opens a command palette for the selected items: copy their paths or text, compress
+  them, move them to the Trash, or copy or move them to a folder, which is offered by name after the first time.
 - **Shortcuts actions.** New shelf, add files or links, show a pinned shelf, reopen the last one, close all.
 - **`holdall://` links.** Open, reopen and show shelves, and add text and web links, from scripts and other apps.
   Links can only add and show, never read or remove.

@@ -10,6 +10,11 @@ protocol ItemListViewDelegate: AnyObject {
     func itemListView(_ view: ItemListView, didDragOutItemsWithIDs ids: Set<UUID>, operation: NSDragOperation)
     func itemListView(_ view: ItemListView, didSwitchTo mode: ItemListMode)
     func itemListViewDidRequestCollapse(_ view: ItemListView)
+    /// The actions offered for `entries` (ADR 0021).
+    func itemListView(_ view: ItemListView, actionChoicesFor entries: [ItemListEntry]) -> [ActionRunner.Choice]
+    func itemListView(_ view: ItemListView, run action: ShelfAction, on entries: [ItemListEntry])
+    /// Stops the action running on the shelf; `false` when none was.
+    func itemListViewStopAction(_ view: ItemListView) -> Bool
 }
 
 /// A shelf's expanded state: every item as a grid or list, with Quick Look, rename, remove, reveal and
@@ -76,6 +81,10 @@ final class ItemListView: NSView {
     /// Whether the status message reports a failure (red) or is just informative.
     private var statusIsError = true
     private var statusResetTask: Task<Void, Never>?
+    /// What an action running on the shelf is doing, shown in the footer until it ends.
+    private var activityMessage: String?
+    /// The command palette, while it's open, and the entries it acts on.
+    private var palette: (view: CommandPaletteView, entries: [ItemListEntry])?
 
     private let header = NSView()
     private let backButton = NSButton()
@@ -186,6 +195,7 @@ final class ItemListView: NSView {
     func reset() {
         finishRename()
         endQuickLook()
+        closeActions()
         for task in imageLoads.values { task.cancel() }
         for task in factsLoads.values { task.cancel() }
         imageLoads = [:]
@@ -209,6 +219,8 @@ final class ItemListView: NSView {
     }
 
     #if DEBUG
+        var debugPalette: CommandPaletteView? { palette?.view }
+
         var debugSummary: String {
             "mode=\(mode) entries=\(entries.count) visible=\(browser.visibleIndexes.count) images=\(images.count) "
                 + "facts=\(facts.count) "
@@ -650,6 +662,11 @@ final class ItemListView: NSView {
     }
 
     private func renderFooter() {
+        if let activityMessage {
+            footerField.stringValue = activityMessage
+            footerField.textColor = .labelColor
+            return
+        }
         if let statusMessage {
             footerField.stringValue = statusMessage
             footerField.textColor = statusIsError ? .systemRed : .labelColor
@@ -797,6 +814,103 @@ final class ItemListView: NSView {
         }
     }
 
+    // MARK: Actions (ADR 0021)
+
+    /// The actions this list runs itself; the rest go to the delegate.
+    private static let ownActions: Set<ShelfAction> = [.open, .quickLook, .showInFinder, .rename, .removeFromShelf]
+
+    /// Opens the command palette for the selection, or for every entry when nothing is selected.
+    func showActions() {
+        guard renameEditor == nil, palette == nil else { return }
+        let targets = selectedEntries.isEmpty ? entries : selectedEntries
+        guard !targets.isEmpty, let choices = delegate?.itemListView(self, actionChoicesFor: targets) else {
+            NSSound.beep()
+            return
+        }
+        endQuickLook()
+        let view = CommandPaletteView()
+        view.onRun = { [weak self] action in self?.runFromPalette(action) }
+        view.onClose = { [weak self] in self?.closeActions() }
+        view.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(view)
+        NSLayoutConstraint.activate([
+            view.topAnchor.constraint(equalTo: browserContainer.topAnchor, constant: 4),
+            view.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            view.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            view.bottomAnchor.constraint(equalTo: browserContainer.bottomAnchor, constant: -4),
+        ])
+        palette = (view, targets)
+        let subject = targets.count == 1 ? "“\(targets[0].displayName)”" : "\(targets.count) items"
+        view.show(choices, for: subject)
+        view.focus()
+    }
+
+    /// Closes the palette, if open, giving the keyboard back to the list.
+    func closeActions() {
+        guard let palette else { return }
+        self.palette = nil
+        palette.view.removeFromSuperview()
+        focus()
+    }
+
+    var isShowingActions: Bool { palette != nil }
+
+    private func runFromPalette(_ action: ShelfAction) {
+        guard let targets = palette?.entries else { return }
+        closeActions()
+        run(action, on: targets)
+    }
+
+    private func run(_ action: ShelfAction, on targets: [ItemListEntry]) {
+        guard Self.ownActions.contains(action) else {
+            delegate?.itemListView(self, run: action, on: targets)
+            return
+        }
+        // The list's own act on the selection: with none, the palette was for every entry.
+        if selectedEntries.isEmpty {
+            browser.selectedIndexes = IndexSet(
+                targets.compactMap { target in entries.firstIndex { $0.id == target.id } })
+        }
+        switch action {
+        case .open: openSelection(nil)
+        case .quickLook: quickLookSelection(nil)
+        case .showInFinder: revealSelection(nil)
+        case .rename: renameSelection(nil)
+        case .removeFromShelf: removeSelection(nil)
+        default: break
+        }
+    }
+
+    /// An "Actions" submenu for the item menu: the actions the list doesn't list already.
+    private func actionsMenu(for selection: [ItemListEntry]) -> NSMenuItem? {
+        let choices = (delegate?.itemListView(self, actionChoicesFor: selection) ?? [])
+            .filter { !Self.ownActions.contains($0.action) }
+        guard !choices.isEmpty else { return nil }
+        let submenu = NSMenu()
+        submenu.autoenablesItems = false
+        for choice in choices {
+            let item = ActionMenuItem(choice.title, enabled: choice.isEnabled) { [weak self] in
+                self?.run(choice.action, on: selection)
+            }
+            item.toolTip = choice.refusal
+            submenu.addItem(item)
+        }
+        let parent = NSMenuItem(title: "Actions", action: nil, keyEquivalent: "")
+        parent.submenu = submenu
+        return parent
+    }
+
+    /// Shows what a running action is doing in the footer; `nil` once it ended.
+    func setActivity(_ message: String?) {
+        activityMessage = message
+        renderFooter()
+    }
+
+    /// Shows how an action went.
+    func showReport(_ message: String, isError: Bool) {
+        flashStatus(message, isError: isError)
+    }
+
     // MARK: Quick Look
 
     private var controlsQuickLook: Bool {
@@ -872,6 +986,8 @@ extension ItemListView: ItemBrowserHost {
     }
 
     func browserSelectionDidChange() {
+        // A click in the list while the palette is open: the palette was for what was selected before.
+        closeActions()
         renderFooter()
         if controlsQuickLook {
             QLPreviewPanel.shared()?.reloadData()
@@ -895,8 +1011,10 @@ extension ItemListView: ItemBrowserHost {
             renameSelection(nil)
         case (51, []), (51, .command), (117, []):  // Delete, Command-Delete, Forward Delete
             removeSelection(nil)
-        case (53, []):  // Escape: the preview first, then the folder, then the list
-            if controlsQuickLook, QLPreviewPanel.shared()?.isVisible == true {
+        case (53, []):  // Escape: an action running first, then the preview, then the folder, then the list
+            if delegate?.itemListViewStopAction(self) == true {
+                return true
+            } else if controlsQuickLook, QLPreviewPanel.shared()?.isVisible == true {
                 endQuickLook()
             } else {
                 navigation.isAtTop ? collapse() : goBack()
@@ -935,6 +1053,10 @@ extension ItemListView: ItemBrowserHost {
         menu.addItem(.separator())
         add("Rename", #selector(renameSelection(_:)), enabled: selection.count == 1 && selection[0].canRename)
         add("Copy", #selector(copy(_:)))
+        if let actions = actionsMenu(for: selection) {
+            menu.addItem(.separator())
+            menu.addItem(actions)
+        }
         if navigation.isAtTop {
             menu.addItem(.separator())
             add("Remove from Shelf", #selector(removeSelection(_:)), enabled: selection.allSatisfy(\.canRemove))
