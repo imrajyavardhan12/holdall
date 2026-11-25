@@ -46,8 +46,9 @@ Built. Two checks need doing by hand before it counts as done, marked below.
 - [x] Shortcuts actions: new, add (files, folders, text, pictures), add links, show pinned, reopen, close all (ADR 0018)
 - [x] "Holdall" in the Share menu: files, pictures, links and text (ADR 0019). Checked with scripted shares; shares
   from Finder, Safari, Photos and selected text still need a pass by hand
-- Folder monitoring with rules (name, extension, kind, size)
-- Screenshot shelf: new screenshots appear on a shelf automatically
+- [x] Watched folders with rules (name, extension, kind, size, screenshot); each fills a pinned shelf of its own (ADR 0020)
+- [x] Screenshot shelf: "Watch Screenshots…" in Settings › Folders (ADR 0020). A real screenshot and a real browser
+  download still need a check by hand
 
 ## v0.4 — Actions
 

@@ -12,6 +12,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItemController: StatusItemController?
     private var linkReceiver: LinkReceiver?
     private var serviceProvider: ServiceProvider?
+    /// Made at launch, once pinned shelves are back (ADR 0020).
+    private var watchedFolders: WatchedFolders?
     /// Links that arrived while launching, before there was anything to carry them out.
     private var linksBeforeLaunch: [URL] = []
     private lazy var settingsModel = SettingsModel(preferences: preferences)
@@ -46,6 +48,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         applyPreferences()
 
         coordinator.reopenPinnedShelves()
+        // After pinned shelves are back: a watched folder's shelf is one of them (ADR 0020).
+        let watchedFolders = WatchedFolders(store: WatchedFolders.load(), coordinator: coordinator)
+        self.watchedFolders = watchedFolders
+        watchedFolders.start()
         // Leftovers from earlier sessions: shelves that fell out of the archive, items removed from shelves.
         coordinator.scheduleStorageCleanup(after: .seconds(10))
 
@@ -88,6 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DebugShare.performIfRequested(provider: serviceProvider, coordinator: coordinator)
             DebugMemory.performIfRequested(coordinator: coordinator)
             DebugStalls.performIfRequested(coordinator: coordinator)
+            DebugWatch.performIfRequested(folders: watchedFolders, coordinator: coordinator)
             DebugIntents.performIfRequested(coordinator: coordinator)
         #endif
     }
@@ -109,7 +116,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var settings: SettingsWindowController {
         if let settingsWindow { return settingsWindow }
-        let settings = SettingsWindowController(model: settingsModel)
+        // Settings opens from the menu bar, made after launch, so there are folders to show; empty ones otherwise.
+        let folders = watchedFolders ?? WatchedFolders(store: nil, coordinator: coordinator)
+        let settings = SettingsWindowController(model: settingsModel, folders: folders)
         // Opening Settings tries again for shortcuts another app held, so it shows how things are now.
         settings.willShow = { [weak self] in self?.applyKeyboardShortcuts() }
         settingsWindow = settings
@@ -153,6 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Open shelves are archived on quit so they can be restored next time; pinned ones show again at launch.
     func applicationWillTerminate(_ notification: Notification) {
         activationMonitor.stop()
+        watchedFolders?.saveRules()
         coordinator?.closeAll(quitting: true)
     }
 

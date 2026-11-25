@@ -418,14 +418,14 @@ extension DragActivationMonitor.Sensitivity {
 }
 
 extension View {
-    fileprivate func settingsPane() -> some View {
+    func settingsPane() -> some View {
         formStyle(.grouped)
             .scrollDisabled(true)
             .frame(width: SettingsWindowController.paneWidth)
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    fileprivate func settingsFootnote() -> some View {
+    func settingsFootnote() -> some View {
         font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 }

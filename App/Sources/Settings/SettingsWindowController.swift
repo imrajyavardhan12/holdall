@@ -8,6 +8,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         case general
         case shelves
         case shortcuts
+        case folders
     }
 
     static let paneWidth: CGFloat = 480
@@ -17,7 +18,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     var willShow: (() -> Void)?
     private let tabs = NSTabViewController()
 
-    init(model: SettingsModel) {
+    let folders: WatchedFolders
+
+    init(model: SettingsModel, folders: WatchedFolders) {
+        self.folders = folders
         self.model = model
         let preferences = model.preferences
         tabs.tabStyle = .toolbar
@@ -25,6 +29,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         Self.add(GeneralSettingsView(model: model, preferences: preferences), "General", "gearshape", to: tabs)
         Self.add(ShelvesSettingsView(preferences: preferences), "Shelves", "tray.2", to: tabs)
         Self.add(ShortcutsSettingsView(model: model, preferences: preferences), "Shortcuts", "keyboard", to: tabs)
+        Self.add(FoldersSettingsView(folders: folders), "Folders", "folder.badge.gearshape", to: tabs)
 
         let window = SettingsWindow(contentViewController: tabs)
         window.styleMask = [.titled, .closable]

@@ -138,7 +138,7 @@
     }
 
     /// The longest the main thread took to answer, asked every few milliseconds from a thread of its own.
-    private final class StallMeter: Sendable {
+    final class StallMeter: Sendable {
         private let longest = OSAllocatedUnfairLock(initialState: Duration.zero)
         private let running = OSAllocatedUnfairLock(initialState: true)
 

@@ -1,6 +1,7 @@
 #if DEBUG
     import Activation
     import AppKit
+    import ShelfCore
 
     /// QA hook, Debug builds only: records shortcuts in the settings window by sending it key events, the way a
     /// user's key presses arrive, and logs what was taken, saved and registered at each step (ADR 0012). Restores
@@ -197,6 +198,26 @@
             sample.add(IgnoredApps.App(bundleID: "com.apple.Safari", name: "Safari"))
             preferences.ignoredApps = sample
             defer { preferences.ignoredApps = ignored }
+            // Three watched folders, one with its rules open, one missing; put back afterwards.
+            let downloads = UUID()
+            folders.debugSetRows([
+                WatchedFolders.Row(
+                    id: downloads, name: "Downloads", path: "/Users/someone/Downloads", state: .watching,
+                    rules: WatchRules(
+                        match: .any,
+                        criteria: [
+                            .kind(is: true, .pdf), .name(.contains, "invoice"), .size(larger: true, bytes: 50_000_000),
+                        ])),
+                WatchedFolders.Row(
+                    id: UUID(), name: "Screenshots", path: "/Users/someone/Desktop", state: .watching,
+                    rules: .screenshots),
+                WatchedFolders.Row(id: UUID(), name: "Scans", path: nil, state: .missing, rules: .everything),
+            ])
+            folders.expanded = downloads
+            defer {
+                folders.expanded = nil
+                folders.debugSetRows(nil)
+            }
             show()
             for pane in Pane.allCases {
                 self.pane = pane

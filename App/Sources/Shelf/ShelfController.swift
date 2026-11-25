@@ -20,6 +20,8 @@ final class ShelfController {
     /// Called with items that arrived after the shelf closed (a file promise, a link preview), for whichever shelf now
     /// holds them: open again, pinned and hidden, or in Recent.
     var onLateItems: ((ShelfController, [ShelfItem]) -> Void)?
+    /// Called when the bookmarks being made ahead are all made, or given up on.
+    var onBookmarksMadeAhead: ((ShelfController) -> Void)?
     /// Asked before the shelf closes; `false` keeps it open (it couldn't be saved: as hidden, pinned, or to Recent).
     var shouldClose: ((ShelfController) -> Bool)?
     /// Called when the user forgets the pinned items that were out of reach (`unavailableItemCount`).
@@ -57,6 +59,9 @@ final class ShelfController {
     /// of a second, during which nothing answered. Whatever isn't here yet when the shelf is saved is bookmarked
     /// then, as before.
     private(set) var bookmarksMadeAhead: [UUID: ItemBookmark] = [:]
+    /// Bookmark batches still being made (`bookmarkAhead`). A pinned shelf's save waits for them.
+    private var bookmarkingAhead = 0
+    var isBookmarkingAhead: Bool { bookmarkingAhead > 0 }
     /// Previews being made for the pile, by item.
     private var pileLoads: [UUID: Task<Void, Never>] = [:]
     /// Items the pile shows whose files have no preview to make: asked once, not on every change.
@@ -606,7 +611,9 @@ final class ShelfController {
         // One made where the item no longer is (renamed) would have its name read again at every save.
         let missing = newItems.filter { bookmarksMadeAhead[$0.id]?.url != $0.url }
         guard let policy = bookmarkPolicy, !missing.isEmpty else { return }
+        bookmarkingAhead += 1
         Task { [weak self] in
+            defer { self?.finishedBookmarkingAhead() }
             for start in stride(from: 0, to: missing.count, by: Self.bookmarkBatch) {
                 let batch = Array(missing[start..<min(start + Self.bookmarkBatch, missing.count)])
                 // A drive that doesn't answer: the rest is left for the save, rather than taking turn after turn.
@@ -620,6 +627,11 @@ final class ShelfController {
                 bookmarksMadeAhead.merge(ItemBookmark.current(made, for: items)) { _, new in new }
             }
         }
+    }
+
+    private func finishedBookmarkingAhead() {
+        bookmarkingAhead -= 1
+        if bookmarkingAhead == 0 { onBookmarksMadeAhead?(self) }
     }
 
     /// Shows that dropped items were already on the shelf: the list selects them, the pile says so.

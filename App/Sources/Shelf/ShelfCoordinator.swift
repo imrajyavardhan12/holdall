@@ -313,6 +313,27 @@ final class ShelfCoordinator {
         return true
     }
 
+    /// Puts files found in a watched folder on that folder's pinned shelf (ADR 0020), showing it if it is hidden, or on
+    /// a new pinned shelf named after the folder when it has none: it never had one, or it was unpinned. Returns the
+    /// shelf's id, or `nil` when shelves can't be pinned; the files then open on a shelf that isn't.
+    func addWatchedFiles(_ urls: [URL], toShelf id: UUID?, named name: String) -> UUID? {
+        let content = DroppedContent.files(urls)
+        if let id, pinned?.shelf(id: id) != nil {
+            add(content, toPinned: id)
+            return id
+        }
+        guard pinned != nil else {
+            openShelf(holding: content, at: nil)
+            return nil
+        }
+        // Pinned while empty, which saves at once; the files then save as their bookmarks are made.
+        let shelf = makeShelf(label: ShelfLabel().renamed(name))
+        present(shelf, at: nil)
+        setPinned(shelf, true)
+        shelf.ingest(content)
+        return shelf.isPinned ? shelf.id : nil
+    }
+
     /// How long showing a pinned shelf, or reopening a recent one, may wait on its files.
     private static let showDeadline: Duration = .seconds(20)
     /// How long a shortcut's files may take to read.
@@ -444,6 +465,10 @@ final class ShelfCoordinator {
             guard changed.isPinned else { return }
             self?.scheduleSave(of: changed)
         }
+        shelf.onBookmarksMadeAhead = { [weak self] shelf in
+            guard let self, unsavedShelves.contains(shelf.id) else { return }
+            scheduleSave(of: shelf)
+        }
         shelf.onLateItems = { [weak self] closed, items in
             self?.deliverLate(items, to: closed)
         }
@@ -537,6 +562,12 @@ final class ShelfCoordinator {
         let changed = unsavedShelves
         unsavedShelves = []
         for shelf in shelves where changed.contains(shelf.id) {
+            // Its new items' bookmarks are still being made off the main thread: saving now would make them here,
+            // a pause the user feels (300 files from a watched folder took 215 ms). Saved once they are made.
+            if shelf.isBookmarkingAhead {
+                unsavedShelves.insert(shelf.id)
+                continue
+            }
             save(shelf)
         }
     }

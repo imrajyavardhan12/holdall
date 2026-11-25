@@ -10,4 +10,5 @@ enum Log {
     static let activation = Logger(subsystem: subsystem, category: "activation")
     static let links = Logger(subsystem: subsystem, category: "links")
     static let services = Logger(subsystem: subsystem, category: "services")
+    static let watch = Logger(subsystem: subsystem, category: "watch")
 }
