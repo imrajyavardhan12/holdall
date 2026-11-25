@@ -193,7 +193,7 @@ final class FolderWatcher {
         // A file made between the listing and the source starting sent no event the source could see.
         scheduleLook(after: .zero)
         Log.watch.notice(
-            "Watching \(opened.url.lastPathComponent, privacy: .public): \(opened.listing.count, privacy: .public) entries already there, left alone"
+            "Watching folder \(self.id, privacy: .public): \(opened.listing.count, privacy: .public) entries already there, left alone"
         )
     }
 
@@ -251,7 +251,7 @@ final class FolderWatcher {
                     urls.filter { url in WatchedFile.read(url).map(rules.matches) ?? false }
                 }) ?? []
             Log.watch.notice(
-                "Watched folder \(location.lastPathComponent, privacy: .public): \(settled.count, privacy: .public) new, \(taken.count, privacy: .public) meet its rules"
+                "Watched folder \(self.id, privacy: .public): \(settled.count, privacy: .public) new, \(taken.count, privacy: .public) meet its rules"
             )
             // Paused or stopped meanwhile: left alone. Moved: carried over, and taken where the folder went.
             guard generation == self.generation else { return }

@@ -81,7 +81,7 @@ final class WatchedFolders: ObservableObject {
             change(id) { $0.shelfID = shelf }
         }
         Log.watch.notice(
-            "Watched folder \(folder.name, privacy: .public) put \(urls.count, privacy: .public) file(s) on its shelf")
+            "Watched folder \(id, privacy: .public) put \(urls.count, privacy: .public) file(s) on its shelf")
     }
 
     // MARK: Changes from Settings
