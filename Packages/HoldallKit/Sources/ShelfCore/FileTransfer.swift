@@ -29,6 +29,7 @@ public enum FileTransfer {
     ) -> [Outcome] {
         sources.map { source in
             guard !cancellation.isCancelled else { return .stopped }
+            if isInside(folder, source) { return .skipped("A folder can't go inside itself") }
             // Between volumes a move is a copy (and a delete): every file in a folder is written anew, and marked.
             let checkedAs = mode == .move && !isOnSameVolume(source, folder) ? Mode.copy : mode
             if let refusal = programRefusal(for: source, mode: checkedAs, cancellation: cancellation) {
@@ -36,11 +37,7 @@ public enum FileTransfer {
             }
             // Looking into a large folder can be stopped part-way, saying nothing about it.
             guard !cancellation.isCancelled else { return .stopped }
-            if mode == .move,
-                source.deletingLastPathComponent().standardizedFileURL.path == folder.standardizedFileURL.path
-            {
-                return .done(source)
-            }
+            if mode == .move, isSameFolder(source.deletingLastPathComponent(), folder) { return .done(source) }
             return place(source, in: folder, mode: mode, fileManager: fileManager)
         }
     }
@@ -64,10 +61,10 @@ public enum FileTransfer {
         }
     }
 
-    /// Places `source` in `folder` under a free name. A copy is written under a hidden name of its own first, then
-    /// renamed to a free name only if that is still free (`RENAME_EXCL`), so nothing is replaced, and what a copy
-    /// that failed leaves behind is certainly its own. A move is a rename, which `FileManager` refuses over an
-    /// existing file. Another app can take a name between looking and placing: the next free one is tried.
+    /// Places `source` in `folder` under a free name. A copy is written under a hidden name of its own first, so what
+    /// a copy that failed leaves behind is certainly its own. Either is then renamed to a free name only if that name
+    /// is still free (`rename(_:to:)`), so nothing is replaced. Another app can take a name between looking and
+    /// placing: the next free one is tried.
     private static func place(_ source: URL, in folder: URL, mode: Mode, fileManager: FileManager) -> Outcome {
         let verb = mode == .copy ? "copied" : "moved"
         let placed: URL
@@ -90,11 +87,7 @@ public enum FileTransfer {
             }
             let target = folder.appendingPathComponent(name)
             do {
-                if mode == .copy {
-                    try rename(placed, to: target, fileManager: fileManager)
-                } else {
-                    try fileManager.moveItem(at: source, to: target)
-                }
+                try rename(placed, to: target, fileManager: fileManager)
                 return .done(target)
             } catch let error as CocoaError where error.code == .fileWriteFileExists {
                 taken.insert(name)
@@ -107,16 +100,48 @@ public enum FileTransfer {
         return .failed("Its name kept being taken")
     }
 
-    /// Renames `from` to `to` only if nothing is at `to`. `RENAME_EXCL` does that in one step where the volume
-    /// supports it; where it doesn't (FAT and exFAT drives, some network shares), `FileManager`'s move, which looks
-    /// first and refuses an existing file, leaves only a moment for another app to take the name.
+    /// Renames `from` to `to` only if nothing is at `to`: a copy into place, or a move. `RENAME_EXCL` does that in one
+    /// step where the volume supports it. Otherwise `FileManager`'s move takes over: it looks first and refuses an
+    /// existing file, leaving only a moment for another app to take the name, and it moves between volumes (by
+    /// copying) and says why a move can't be made.
     private static func rename(_ from: URL, to: URL, fileManager: FileManager) throws {
         guard renamex_np(from.path, to.path, UInt32(RENAME_EXCL)) != 0 else { return }
-        switch errno {
-        case EEXIST: throw CocoaError(.fileWriteFileExists)
-        case ENOTSUP, EINVAL: try fileManager.moveItem(at: from, to: to)
-        default: throw CocoaError(.fileWriteUnknown)
+        // FAT and exFAT drives and some network shares refuse the flag; another volume, or no permission, can't rename.
+        guard errno != EEXIST else { throw CocoaError(.fileWriteFileExists) }
+        try fileManager.moveItem(at: from, to: to)
+    }
+
+    /// Whether `folder` is `item` or inside it: copying or moving a folder there would never end, or fail. Compared by
+    /// file identity, walking up from `folder`, so the letter case of a path or another way to the same folder
+    /// (`/System/Volumes/Data/…`) doesn't hide it. A symbolic link is copied or moved as a link, never into itself.
+    static func isInside(_ folder: URL, _ item: URL) -> Bool {
+        // Only a folder holds anything: a file needs no walk up (each step asks the disk, slow on a network volume).
+        let keys: Set<URLResourceKey> = [.fileResourceIdentifierKey, .isSymbolicLinkKey, .isDirectoryKey]
+        guard let values = try? item.resourceValues(forKeys: keys), values.isSymbolicLink != true,
+            values.isDirectory == true, let identity = values.fileResourceIdentifier
+        else { return false }
+        // The folder and each folder above it, from its own path's components: as many as it has, no more. (Walking up
+        // with `deletingLastPathComponent` never ends: above "/" it gives "/..", "/../..", …)
+        let components = folder.standardizedFileURL.resolvingSymlinksInPath().pathComponents
+        for count in stride(from: components.count, through: 1, by: -1) {
+            let ancestor = URL(fileURLWithPath: NSString.path(withComponents: Array(components.prefix(count))))
+            if let other = try? ancestor.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier,
+                other.isEqual(identity)
+            {
+                return true
+            }
         }
+        return false
+    }
+
+    /// Whether `a` and `b` are one folder, by file identity: one path may differ in case, or go through
+    /// `/System/Volumes/Data`. By path when either can't be looked at.
+    static func isSameFolder(_ a: URL, _ b: URL) -> Bool {
+        let key: Set<URLResourceKey> = [.fileResourceIdentifierKey]
+        guard let first = try? a.resourceValues(forKeys: key).fileResourceIdentifier,
+            let second = try? b.resourceValues(forKeys: key).fileResourceIdentifier
+        else { return a.standardizedFileURL.path == b.standardizedFileURL.path }
+        return first.isEqual(second)
     }
 
     /// Whether `a` and `b` are on the same volume. Unknown counts as not, which only means a closer look.

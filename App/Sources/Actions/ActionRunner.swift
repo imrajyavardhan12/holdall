@@ -28,7 +28,8 @@ final class ActionRunner {
     /// What running actions does to the shelf, set by its controller.
     var addItems: ([ShelfItem]) -> Void = { _ in }
     var removeItems: (Set<UUID>) -> Void = { _ in }
-    var replaceItem: (UUID, URL, ShelfItem.Origin) -> Void = { _, _, _ in }
+    /// Points moved items at where they are now, all at once.
+    var replaceItems: ([(id: UUID, url: URL, origin: ShelfItem.Origin)]) -> Void = { _ in }
     /// A message while an action runs (`nil` once it ended), and the line it leaves when done.
     var onActivity: (String?) -> Void = { _ in }
     var onReport: (_ message: String, _ isError: Bool) -> Void = { _, _ in }
@@ -42,6 +43,8 @@ final class ActionRunner {
     /// Whether stopping cancels the running task: only for work that cleans up after itself when cancelled
     /// (compressing). Copies, moves and the Trash are waited for, so their results reach the shelf.
     private var cancelsTask = false
+    /// Whether the action running was asked to stop.
+    private var stopRequested = false
 
     /// Actions run lately, most recent first, across shelves: the palette ranks them first among equal matches.
     private(set) static var recent: [ShelfAction] = []
@@ -117,10 +120,25 @@ final class ActionRunner {
     }
 
     /// Stops the action running, if any: compressing at once, copies and moves after the item they're on.
-    func cancel() {
-        guard let running else { return }
+    /// Returns whether this asked it to stop: `false` when nothing runs or it was asked already, so a second Esc
+    /// does what Esc otherwise does.
+    @discardableResult
+    func cancel() -> Bool {
+        guard let running, !stopRequested else { return false }
+        stopRequested = true
         stopFlag?.withLock { $0 = true }
         if cancelsTask { running.cancel() }
+        // Copies, moves and the Trash end after the item they're on, which can take a while; cleaning up after a
+        // stopped Compress can too. Until the action ends, `show` keeps this.
+        onActivity(cancelsTask ? "Stopping…" : "Stopping after this item…")
+        return true
+    }
+
+    /// Shows what the running action is doing, unless it was asked to stop: then the shelf keeps saying so, and never
+    /// again "Esc stops", which a second Esc wouldn't.
+    private func show(_ activity: String) {
+        guard !stopRequested else { return }
+        onActivity(activity)
     }
 
     // MARK: Running
@@ -130,6 +148,7 @@ final class ActionRunner {
     ) {
         let flag = OSAllocatedUnfairLock(initialState: false)
         stopFlag = flag
+        stopRequested = false
         self.cancelsTask = cancelsTask
         if let activity { onActivity(activity) }
         running = Task { [weak self] in
@@ -148,16 +167,31 @@ final class ActionRunner {
     }
 
     private func copyText(of urls: [URL]) async {
-        let text = try? await BlockingIO.fileSystem.run(until: .now + .seconds(10)) { ActionText.text(of: urls) }
+        let read: Result<ActionText.Copied, any Error>
+        do {
+            // Stopped or past its time, the reading stops after the file it's on, giving its turn back.
+            read = .success(
+                try await BlockingIO.fileSystem.run(until: .now + .seconds(10)) { cancellation in
+                    ActionText.text(of: urls, cancellation: cancellation)
+                })
+        } catch {
+            read = .failure(error)
+        }
         // Stopped: nothing is copied, and nothing needs saying.
         guard !Task.isCancelled else { return }
-        guard let text, !text.isEmpty else {
+        if case .failure(let error) = read, error is BlockingIO.TimedOut {
+            NSSound.beep()
+            onReport("The text took too long to read.", true)
+            return
+        }
+        guard case .success(let copied) = read, !copied.text.isEmpty else {
             NSSound.beep()
             onReport("There was no text to copy.", true)
             return
         }
-        copyToClipboard(text)
-        onReport("Copied the text", false)
+        copyToClipboard(copied.text)
+        onReport(
+            copied.isCut ? "Copied the text, cut at 1 MB a file and 10 MB in all" : "Copied the text", copied.isCut)
     }
 
     /// Archives being made, kept out of storage cleanup until they're on their shelf: until then nothing refers to
@@ -203,11 +237,12 @@ final class ActionRunner {
         let urls = targets.map(\.url)
         let stopping = stopping
         let trash = Self.trash
-        // Waited for to the end, even when stopped: the shelf must learn what went.
+        // Waited for to the end, even if this task were cancelled (an unstructured task isn't): the shelf must learn
+        // what went. Stopping goes through `stopping`, between items.
         guard
-            let outcomes = try? await BlockingIO.fileSystem.run({
-                FileTransfer.trash(urls, cancellation: stopping, with: trash)
-            })
+            let outcomes = await Task(operation: {
+                try? await BlockingIO.fileSystem.run { FileTransfer.trash(urls, cancellation: stopping, with: trash) }
+            }).value
         else { return }
         var gone: Set<UUID> = []
         for (target, outcome) in zip(targets, outcomes) {
@@ -234,7 +269,7 @@ final class ActionRunner {
         case .saved(let id):
             let name = savedFolders.name(of: id) ?? "Folder"
             // A network volume that doesn't answer can take a while to say so.
-            onActivity("Opening “\(name)”…")
+            show("Opening “\(name)”…")
             guard let opened = await savedFolders.open(id) else {
                 NSSound.beep()
                 onReport(
@@ -245,22 +280,26 @@ final class ActionRunner {
             folder = opened
             place = "to “\(name)”"
         }
-        onActivity("\(mode == .copy ? "Copying" : "Moving") \(Self.count(targets.count))… Esc stops")
+        show("\(mode == .copy ? "Copying" : "Moving") \(Self.count(targets.count))… Esc stops")
         let urls = targets.map(\.url)
         let stopping = stopping
-        // Waited for to the end, even when stopped: the shelf must learn what moved.
+        // Waited for to the end, even if this task were cancelled (an unstructured task isn't): the shelf must learn
+        // what moved. Stopping goes through `stopping`, between items.
         guard
-            let outcomes = try? await BlockingIO.fileSystem.run({
-                FileTransfer.transfer(urls, to: folder, mode: mode, cancellation: stopping)
-            })
+            let outcomes = await Task(operation: {
+                try? await BlockingIO.fileSystem.run {
+                    FileTransfer.transfer(urls, to: folder, mode: mode, cancellation: stopping)
+                }
+            }).value
         else { return }
         if mode == .move {
-            for (target, outcome) in zip(targets, outcomes) {
-                guard case .done(let moved?) = outcome, let item = target.item, moved != target.url else { continue }
-                // Out of Holdall's storage, it's the user's file from now on. A folder chosen for it is the user's,
-                // never inside Holdall's container, so no path needs comparing.
-                replaceItem(item.id, moved, .userFile)
+            // Out of Holdall's storage, it's the user's file from now on. A folder chosen for it is the user's, never
+            // inside Holdall's container, so no path needs comparing.
+            let moved = zip(targets, outcomes).compactMap { target, outcome -> (UUID, URL, ShelfItem.Origin)? in
+                guard case .done(let url?) = outcome, let item = target.item, url != target.url else { return nil }
+                return (item.id, url, .userFile)
             }
+            if !moved.isEmpty { replaceItems(moved) }
         }
         report(ActionReport(verb: mode == .copy ? "Copied" : "Moved", place: place, outcomes: outcomes + skipped))
     }

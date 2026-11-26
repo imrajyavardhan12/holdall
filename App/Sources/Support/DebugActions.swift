@@ -194,7 +194,11 @@
                 shelf.debugActions.run(.compress, on: targets(shelf, named: ["big.bin"]))
                 try? await Task.sleep(for: .seconds(0.5))
                 let wasRunning = shelf.debugActions.isRunning
-                shelf.debugActions.cancel()
+                let firstStop = shelf.debugActions.cancel()
+                let secondStop = shelf.debugActions.cancel()
+                check(
+                    "Esc stops once; a second Esc does what Esc otherwise does", firstStop && !secondStop,
+                    "first \(firstStop), second \(secondStop)")
                 let ended = await wait(seconds: 5) { !shelf.debugActions.isRunning }
                 // Cleanup only removes, so anything new is what the stopped archive left.
                 let leftovers = itemDirectories().subtracting(directoriesBefore)

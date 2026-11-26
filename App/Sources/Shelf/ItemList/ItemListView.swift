@@ -195,7 +195,7 @@ final class ItemListView: NSView {
     func reset() {
         finishRename()
         endQuickLook()
-        closeActions()
+        closeActions(refocusing: false)
         for task in imageLoads.values { task.cancel() }
         for task in factsLoads.values { task.cancel() }
         imageLoads = [:]
@@ -845,12 +845,13 @@ final class ItemListView: NSView {
         view.focus()
     }
 
-    /// Closes the palette, if open, giving the keyboard back to the list.
-    func closeActions() {
+    /// Closes the palette, if open. `refocusing`: the keyboard goes back to the list, which stays open; not when the
+    /// list itself is going (`reset`).
+    func closeActions(refocusing: Bool = true) {
         guard let palette else { return }
         self.palette = nil
         palette.view.removeFromSuperview()
-        focus()
+        if refocusing { focus() }
     }
 
     var isShowingActions: Bool { palette != nil }

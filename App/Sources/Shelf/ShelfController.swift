@@ -574,13 +574,33 @@ final class ShelfController {
         noteChange()
     }
 
-    /// Points an item at where its file is now, after an action moved it (ADR 0021).
-    private func replaceItem(_ id: UUID, with url: URL, origin: ShelfItem.Origin) {
-        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
-        items[index] = ShelfItem(id: id, url: url, origin: origin)
-        // Its bookmark follows the file, made through the destination folder's access.
-        bookmarkAhead([items[index]])
+    /// Points items at where their files are now, after an action moved them (ADR 0021). All at once: a move of a
+    /// thousand items updates the shelf, its previews and its saved state once.
+    private func replaceItems(_ moved: [(id: UUID, url: URL, origin: ShelfItem.Origin)]) {
+        let newPlaces = Dictionary(moved.map { ($0.id, ($0.url, $0.origin)) }, uniquingKeysWith: { first, _ in first })
+        var oldPaths: Set<String> = []
+        var replaced: [ShelfItem] = []
+        for index in items.indices {
+            let item = items[index]
+            guard let (url, origin) = newPlaces[item.id] else { continue }
+            oldPaths.insert(item.url.path)
+            items[index] = ShelfItem(id: item.id, url: url, origin: origin)
+            replaced.append(items[index])
+            // A preview shown already is of the same file, so it stays. One still loading reads where the file was,
+            // and would find nothing and mark the item as having no preview for good: it starts again.
+            pileLoads.removeValue(forKey: item.id)?.cancel()
+            pileWithoutPreview.remove(item.id)
+        }
+        guard !replaced.isEmpty else { return }
+        // Access held for where they were is no use now: where they are is reached through the destination's. Paths
+        // compared as spelled (standardizing asks the disk); a token spelled otherwise is let go when the shelf closes.
+        if !accessTokens.isEmpty {
+            accessTokens.removeAll { oldPaths.contains($0.fileURL.path) }
+        }
+        // Their bookmarks follow the files, made through the destination folder's access.
+        bookmarkAhead(replaced)
         shelfView.setItems(items)
+        updatePilePreviews()
         noteChange()
     }
 
@@ -836,7 +856,7 @@ extension ShelfController: ShelfViewDelegate {
             remove(ids)
             if items.isEmpty, !isPinned { close() }
         }
-        actions.replaceItem = { [weak self] id, url, origin in self?.replaceItem(id, with: url, origin: origin) }
+        actions.replaceItems = { [weak self] moved in self?.replaceItems(moved) }
         actions.onActivity = { [weak self] message in
             guard let self else { return }
             itemList.setActivity(message)
@@ -970,9 +990,7 @@ extension ShelfController: ItemListViewDelegate {
     }
 
     func itemListViewStopAction(_ view: ItemListView) -> Bool {
-        guard actions.isRunning else { return false }
         actions.cancel()
-        return true
     }
 }
 

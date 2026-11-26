@@ -22,6 +22,12 @@ struct FileTransferTests {
         try String(contentsOf: url, encoding: .utf8)
     }
 
+    /// Whether the scratch volume tells names apart by case alone (case-sensitive APFS).
+    private func isCaseSensitive() throws -> Bool {
+        try scratch.url.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames
+            == true
+    }
+
     /// A copy of a system tool: a Mach-O file.
     private func tool(named name: String, in folder: URL) throws -> URL {
         let url = folder.appendingPathComponent(name)
@@ -58,6 +64,11 @@ struct FileTransferTests {
         let file = destination.appendingPathComponent("here.txt")
         try Data("x".utf8).write(to: file)
         #expect(FileTransfer.transfer([file], to: destination, mode: .move) == [.done(file)])
+        #expect(try contents(of: destination) == ["here.txt"])
+        // The same folder spelled in other case: still where it is, not renamed to "here 2.txt".
+        guard try !isCaseSensitive() else { return }
+        let shouted = scratch.url.appendingPathComponent("DESTINATION", isDirectory: true)
+        #expect(FileTransfer.transfer([file], to: shouted, mode: .move) == [.done(file)])
         #expect(try contents(of: destination) == ["here.txt"])
     }
 
@@ -133,6 +144,34 @@ struct FileTransferTests {
         _ = FileTransfer.transfer([file], to: destination, mode: .copy)
         // No hidden copy left beside it.
         #expect(try contents(of: destination) == ["f.txt"])
+    }
+
+    @Test func aFolderNeverGoesInsideItself() throws {
+        let folder = scratch.url.appendingPathComponent("Projects", isDirectory: true)
+        let inner = folder.appendingPathComponent("Archive", isDirectory: true)
+        try FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
+        let reason = FileTransfer.Outcome.skipped("A folder can't go inside itself")
+        #expect(FileTransfer.transfer([folder], to: inner, mode: .copy) == [reason])
+        #expect(FileTransfer.transfer([folder], to: folder, mode: .copy) == [reason])
+        #expect(FileTransfer.transfer([folder], to: inner, mode: .move) == [reason])
+        #expect(try contents(of: inner).isEmpty)
+        // A sibling whose name starts the same is not inside it.
+        let sibling = scratch.url.appendingPathComponent("Projects 2", isDirectory: true)
+        try FileManager.default.createDirectory(at: sibling, withIntermediateDirectories: true)
+        #expect(!FileTransfer.isInside(sibling, folder))
+        // The same folder spelled in other case is still the folder (where the volume ignores case).
+        if try !isCaseSensitive() {
+            let shouted = scratch.url.appendingPathComponent("PROJECTS/ARCHIVE", isDirectory: true)
+            #expect(FileTransfer.isInside(shouted, folder))
+        }
+        // A link to the folder is moved as a link: into the folder is fine.
+        let link = scratch.url.appendingPathComponent("Projects link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: folder)
+        #expect(!FileTransfer.isInside(folder, link))
+        #expect(
+            FileTransfer.transfer([link], to: folder, mode: .move).map(\.path) == [
+                folder.appendingPathComponent("Projects link").path
+            ])
     }
 
     @Test func volumesAreCompared() throws {
@@ -284,7 +323,92 @@ struct ActionTextTests {
         let storage = ItemStorage(rootDirectory: scratch.url)
         let link = try storage.writeWebLink(URL(string: "https://example.com/a")!)
         let picture = try scratch.makeFile(named: "p.png", contents: "")
-        #expect(ActionText.text(of: [note, link, picture]) == "Hello\n\nhttps://example.com/a")
+        #expect(
+            ActionText.text(of: [note, link, picture]) == .init(text: "Hello\n\nhttps://example.com/a", isCut: false))
+    }
+
+    @Test func otherEncodingsAndCutCharacters() throws {
+        let scratch = try TemporaryDirectory()
+        let utf16 = scratch.url.appendingPathComponent("utf16.txt")
+        try "Grüße".data(using: .utf16)!.write(to: utf16)
+        #expect(ActionText.text(of: [utf16]).text == "Grüße")
+        // Latin-1 and Windows Latin-1, ending in an accented letter: kept whole.
+        #expect(ActionText.decoded(Data([0x63, 0x61, 0x66, 0xE9])) == "café")
+        #expect(ActionText.decoded(Data([0x93, 0x48, 0x69, 0x94])) == "“Hi”")
+        // UTF-8 with one stray byte stays UTF-8.
+        var stray = Data("naïve ok ".utf8)
+        stray.append(0xFF)
+        stray.append(contentsOf: Data(" résumé".utf8))
+        #expect(ActionText.decoded(stray) == "naïve ok \u{FFFD} résumé")
+        // UTF-16 without a byte-order mark, both ways round.
+        #expect(ActionText.decoded(Data([0x48, 0x00, 0x69, 0x00])) == "Hi")
+        #expect(ActionText.decoded(Data([0x00, 0x48, 0x00, 0x69])) == "Hi")
+        // A read cut inside a character: UTF-8 drops the half character, only when cut.
+        #expect(ActionText.decoded(Data("abé".utf8).dropLast(), wasCut: true) == "ab")
+        // UTF-16 cut between the halves of a surrogate pair, or on an odd byte.
+        var emoji = Data([0xFF, 0xFE])
+        emoji.append("a😀".data(using: .utf16LittleEndian)!)
+        #expect(ActionText.decoded(emoji.dropLast(2), wasCut: true) == "a")
+        #expect(ActionText.decoded(emoji.dropLast(1), wasCut: true).hasPrefix("a"))
+        #expect(ActionText.decoded(Data("\u{FFFD}x".utf8)) == "\u{FFFD}x")
+        // Windows Latin 1 where "ß“" happens to look like one UTF-8 character: the rest of the file outvotes it.
+        #expect(ActionText.decoded(Data([0x47, 0x72, 0x75, 0xDF, 0x93, 0x20, 0x66, 0xFC, 0x72])) == "Gruß“ für")
+        // UTF-32 with its mark, both ways round.
+        #expect(ActionText.decoded("Hi".data(using: .utf32)!) == "Hi")
+        var bigEndian = Data([0x00, 0x00, 0xFE, 0xFF])
+        bigEndian.append("Hi".data(using: .utf32BigEndian)!)
+        #expect(ActionText.decoded(bigEndian) == "Hi")
+        // UTF-16 whose first character is U+0000 begins like UTF-32's mark; it isn't UTF-32, so it's read as UTF-16.
+        #expect(ActionText.decoded(Data([0xFF, 0xFE, 0x00, 0x00, 0x41, 0x00, 0x42, 0x00])) == "\u{0}AB")
+        // UTF-8 with a stray byte, cut inside its last character: the half character goes, no � at the end.
+        var strayCut = Data("naïve ok ".utf8)
+        strayCut.append(0xFF)
+        strayCut.append(contentsOf: Data(" résumé é".utf8).dropLast())
+        #expect(ActionText.decoded(strayCut, wasCut: true) == "naïve ok \u{FFFD} résumé ")
+    }
+
+    @Test func onlyWellFormedSequencesCountAsUTF8() {
+        // Overlong forms, surrogates and code points past U+10FFFF aren't UTF-8, though their bytes look like it.
+        for bytes: [UInt8] in [
+            [0xE0, 0x80, 0x84], [0xED, 0xA0, 0x80], [0xF0, 0x80, 0x80, 0x80], [0xF4, 0x90, 0x80, 0x80],
+        ] {
+            #expect(ActionText.utf8Evidence(bytes).valid == 0, "\(bytes)")
+        }
+        for bytes: [UInt8] in [
+            [0xC3, 0xA9], [0xE0, 0xA0, 0x80], [0xED, 0x9F, 0xBF], [0xF0, 0x90, 0x80, 0x80], [0xF4, 0x8F, 0xBF, 0xBF],
+        ] {
+            #expect(ActionText.utf8Evidence(bytes) == (valid: 1, invalid: 0), "\(bytes)")
+        }
+    }
+
+    @Test func aFullBudgetCutsOnlyWhatHasText() throws {
+        let scratch = try TemporaryDirectory()
+        let exact = scratch.url.appendingPathComponent("exact.txt")
+        try Data(repeating: 0x61, count: ActionText.textLimit).write(to: exact)
+        let empty = try scratch.makeFile(named: "empty.txt", contents: "")
+        let missing = scratch.url.appendingPathComponent("missing.txt")
+        let filling = Array(repeating: exact, count: ActionText.totalLimit / ActionText.textLimit)
+        // The budget is spent to the byte, nothing cut; an empty file and one that's gone have nothing to leave out.
+        #expect(!ActionText.text(of: filling + [empty, missing]).isCut)
+        #expect(ActionText.text(of: filling + [exact]).isCut)
+    }
+
+    @Test func limitsCutFilesButNeverLinks() throws {
+        let scratch = try TemporaryDirectory()
+        let big = scratch.url.appendingPathComponent("big.txt")
+        try Data(repeating: 0x61, count: ActionText.textLimit + 10).write(to: big)
+        let storage = ItemStorage(rootDirectory: scratch.url)
+        let link = try storage.writeWebLink(URL(string: "https://example.com/b")!)
+        let copied = ActionText.text(of: [big, link])
+        #expect(copied.isCut)
+        #expect(copied.text.hasSuffix("\n\nhttps://example.com/b"))
+        #expect(copied.text.count == ActionText.textLimit + "\n\nhttps://example.com/b".count)
+        // Enough big files to pass the total: the last ones are left out, the link still comes.
+        let many = Array(repeating: big, count: ActionText.totalLimit / ActionText.textLimit + 1)
+        let all = ActionText.text(of: many + [link])
+        #expect(all.isCut && all.text.hasSuffix("https://example.com/b"))
+        let stopped = ActionText.text(of: [big, link], cancellation: Cancellation { true })
+        #expect(stopped == .init(text: "", isCut: false))
     }
 }
 
