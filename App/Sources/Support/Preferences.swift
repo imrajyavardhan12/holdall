@@ -179,7 +179,7 @@ final class Preferences: ObservableObject {
             do {
                 try shortcuts.save(newValue)
             } catch {
-                Log.app.error("Keyboard shortcuts not saved: \(error.localizedDescription, privacy: .public)")
+                Log.app.error("Keyboard shortcuts not saved: \(error.logCode, privacy: .public)")
                 return
             }
             onChange?()
@@ -195,7 +195,7 @@ final class Preferences: ObservableObject {
             do {
                 try ignored.save(newValue)
             } catch {
-                Log.app.error("Ignored apps not saved: \(error.localizedDescription, privacy: .public)")
+                Log.app.error("Ignored apps not saved: \(error.logCode, privacy: .public)")
                 return
             }
             onChange?()

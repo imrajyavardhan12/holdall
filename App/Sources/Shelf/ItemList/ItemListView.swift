@@ -63,7 +63,9 @@ final class ItemListView: NSView {
     private let thumbnails: ThumbnailProvider
     private var images: [URL: (image: NSImage, isPreview: Bool)] = [:]
     private var facts: [URL: ItemFacts] = [:]
-    private var kinds: [URL: String] = [:]
+    /// `ItemFacts.guessedKind` by lowercased extension, "/" for folders ("" is a file without one): rows ask on every
+    /// refresh and scroll.
+    private var guessedKinds: [String: String] = [:]
     // Images and facts load separately: facts can wait long for a turn.
     private var imageLoads: [URL: Task<Void, Never>] = [:]
     /// What the browser last said it shows, for the moments it can't say (just after a reload).
@@ -214,7 +216,6 @@ final class ItemListView: NSView {
         let kept = Set(shelfItems.map(\.url))
         images = images.filter { kept.contains($0.key) }
         facts = facts.filter { kept.contains($0.key) }
-        kinds = kinds.filter { kept.contains($0.key) }
         browser.selectedIndexes = []
     }
 
@@ -582,7 +583,7 @@ final class ItemListView: NSView {
                     select(child)
                 }
             case .failure(let error):
-                Log.shelf.error("Could not list folder: \(error.localizedDescription, privacy: .public)")
+                Log.shelf.error("Could not list folder: \(error.logCode, privacy: .public)")
                 showEntries([])
                 flashStatus("This folder can't be opened.")
             }
@@ -809,7 +810,7 @@ final class ItemListView: NSView {
             flashStatus(failure.message)
         } catch {
             NSSound.beep()
-            Log.shelf.error("Rename failed: \(error.localizedDescription, privacy: .public)")
+            Log.shelf.error("Rename failed: \(error.logCode, privacy: .public)")
             flashStatus("The item couldn't be renamed.")
         }
     }
@@ -969,16 +970,11 @@ extension ItemListView: ItemBrowserHost {
     }
 
     func detail(for entry: ItemListEntry) -> String {
-        let kind: String
-        if let cached = kinds[entry.url] {
-            kind = cached
-        } else {
-            kind =
-                (try? entry.url.resourceValues(forKeys: [.localizedTypeDescriptionKey]))?.localizedTypeDescription
-                ?? ""
-            kinds[entry.url] = kind
-        }
-        return (facts[entry.url] ?? ItemFacts()).detail(kind: kind)
+        // The kind read with the other facts, off the main thread; until then, the one its name says.
+        let key = entry.isFolder ? "/" : entry.url.pathExtension.lowercased()
+        let guessed = guessedKinds[key] ?? ItemFacts.guessedKind(of: entry.url, isFolder: entry.isFolder)
+        guessedKinds[key] = guessed
+        return (facts[entry.url] ?? ItemFacts()).detail(kind: guessed)
     }
 
     func browserVisibleEntriesDidChange() {

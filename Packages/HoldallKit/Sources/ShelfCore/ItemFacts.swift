@@ -10,22 +10,33 @@ public struct ItemFacts: Equatable, Sendable {
     public var childCount: Int?
     /// Where a link file points.
     public var linkURL: URL?
+    /// What kind of item it is, as Finder says ("PDF document", "Folder"): the start of a list row's `detail`.
+    public var kind: String?
 
     public init(
-        byteCount: Int64? = nil, pixelSize: PixelSize? = nil, childCount: Int? = nil, linkURL: URL? = nil
+        byteCount: Int64? = nil, pixelSize: PixelSize? = nil, childCount: Int? = nil, linkURL: URL? = nil,
+        kind: String? = nil
     ) {
         self.byteCount = byteCount
         self.pixelSize = pixelSize
         self.childCount = childCount
         self.linkURL = linkURL
+        self.kind = kind
     }
 
     /// Reads everything known about `url`. Folder sizes take a while, and a volume that stops responding can
     /// block it indefinitely: call it on ``BlockingIO/itemFacts``. It stops with `CancellationError` once
     /// `cancellation` says so.
     public static func read(_ url: URL, cancellation: Cancellation) throws -> ItemFacts {
-        let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey, .contentTypeKey])
-        var facts = ItemFacts(byteCount: try FolderContents.totalSize(of: url, cancellation: cancellation))
+        // A URL of its own: the shelf's own URL may hold values it cached when asked before, and off the main thread
+        // nothing clears them, so an edited file would show its old size.
+        let url = URL(fileURLWithPath: url.path)
+        let values = try url.resourceValues(forKeys: [
+            .isDirectoryKey, .isPackageKey, .contentTypeKey, .localizedTypeDescriptionKey,
+        ])
+        var facts = ItemFacts(
+            byteCount: try FolderContents.totalSize(of: url, cancellation: cancellation),
+            kind: values.localizedTypeDescription)
         // A listing or an image read can't be interrupted once started, so don't start one nobody waits for.
         try cancellation.checkCancellation()
         if values.isDirectory == true, values.isPackage != true {
@@ -49,11 +60,32 @@ public struct ItemFacts: Equatable, Sendable {
         return join([pixelSize.map(Self.dimensions), byteCount.map(Self.bytes)])
     }
 
-    /// The line under a list row's name, starting with the item's kind.
-    public func detail(kind: String) -> String {
+    /// The line under a list row's name, starting with the item's kind: the one read with these facts, else `guessed`
+    /// (`guessedKind`).
+    public func detail(kind guessed: String) -> String {
         if let linkURL { return Self.address(of: linkURL) }
         let count = childCount.flatMap { $0 > 0 ? Self.itemCount($0) : nil }
-        return join([kind, count, pixelSize.map(Self.dimensions), byteCount.map(Self.bytes)])
+        return join([kind ?? guessed, count, pixelSize.map(Self.dimensions), byteCount.map(Self.bytes)])
+    }
+
+    /// The kind an item's name says it is ("PNG image", "Folder"), asking nothing of the disk: what a list row shows
+    /// until its facts are read, which for a large folder takes as long as adding up its size.
+    public static func guessedKind(of url: URL, isFolder: Bool) -> String {
+        // Finder's words where a type's own are generic and lowercase ("folder", "data").
+        if isFolder { return "Folder" }
+        let pathExtension = url.pathExtension
+        guard !pathExtension.isEmpty, let type = UTType(filenameExtension: pathExtension), !type.isDynamic,
+            let description = type.localizedDescription, !description.isEmpty
+        else { return "Document" }
+        return capitalized(description)
+    }
+
+    /// A type's description as the start of a line: "text" reads "Text", while a name written with its own capitals
+    /// ("iMovie project", "macOS disk image", "PNG image") stays as it is.
+    static func capitalized(_ description: String) -> String {
+        let firstWord = description.prefix { !$0.isWhitespace }
+        guard !firstWord.contains(where: \.isUppercase) else { return description }
+        return description.prefix(1).uppercased() + description.dropFirst()
     }
 
     private func join(_ parts: [String?]) -> String {

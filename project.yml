@@ -28,6 +28,10 @@ settings:
       HOLDALL_APP_ID: io.github.imrajyavardhan12.Holdall.dev
       APP_DISPLAY_NAME: Holdall Debug
       APP_URL_SCHEME: holdall-debug
+    Release:
+      # Xcode otherwise adds `get-task-allow` (a debugger may attach) to every build it signs, not only Debug ones.
+      # Notarization refuses it, and a copy people run every day has no use for it.
+      CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
 
 packages:
   HoldallKit:

@@ -130,7 +130,7 @@ final class SettingsModel: ObservableObject {
         do {
             try LaunchAtLogin.setEnabled(enabled)
         } catch {
-            Log.app.error("Launch at login change failed: \(error.localizedDescription, privacy: .public)")
+            Log.app.error("Launch at login change failed: \(error.logCode, privacy: .public)")
             NSAlert(error: error).runModal()
         }
         refresh()

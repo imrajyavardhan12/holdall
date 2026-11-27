@@ -40,7 +40,7 @@ final class WatchedFolders: ObservableObject {
             try store.load()
             return store
         } catch {
-            Log.watch.error("Watched folders unavailable: \(error.localizedDescription, privacy: .public)")
+            Log.watch.error("Watched folders unavailable: \(error.logCode, privacy: .public)")
             return nil
         }
     }
@@ -128,7 +128,7 @@ final class WatchedFolders: ObservableObject {
             problem = nil
         } catch {
             problem = "Holdall couldn't save the change."
-            Log.watch.error("Couldn't remove a watched folder: \(error.localizedDescription, privacy: .public)")
+            Log.watch.error("Couldn't remove a watched folder: \(error.logCode, privacy: .public)")
             return
         }
         if let watcher = watchers.removeValue(forKey: id) {
@@ -191,7 +191,7 @@ final class WatchedFolders: ObservableObject {
                 try store.add(folder)
             } catch {
                 problem = "Holdall couldn't save the change."
-                Log.watch.error("Couldn't add a watched folder: \(error.localizedDescription, privacy: .public)")
+                Log.watch.error("Couldn't add a watched folder: \(error.logCode, privacy: .public)")
                 return
             }
             startWatching(folder)
@@ -208,7 +208,7 @@ final class WatchedFolders: ObservableObject {
             try store.update(folder)
         } catch {
             problem = "Holdall couldn't save the change."
-            Log.watch.error("Couldn't save a watched folder: \(error.localizedDescription, privacy: .public)")
+            Log.watch.error("Couldn't save a watched folder: \(error.logCode, privacy: .public)")
             return false
         }
         refreshRows()

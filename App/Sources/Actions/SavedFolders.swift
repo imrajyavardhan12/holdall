@@ -37,7 +37,7 @@ final class SavedFolders: ObservableObject {
             return store
         } catch {
             // Never overwrite a file we failed to read; folders chosen meanwhile aren't remembered.
-            Log.actions.error("Saved folders unavailable: \(error.localizedDescription, privacy: .public)")
+            Log.actions.error("Saved folders unavailable: \(error.logCode, privacy: .public)")
             return nil
         }
     }

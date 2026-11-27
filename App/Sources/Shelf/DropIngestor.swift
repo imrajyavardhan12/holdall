@@ -70,7 +70,7 @@ final class DropIngestor {
                     immediate: [ShelfItem(url: try storage.writeText(text), origin: .materialized)], pendingCount: 0)
             }
         } catch {
-            Log.shelf.error("Could not store dropped content: \(error.localizedDescription, privacy: .public)")
+            Log.shelf.error("Could not store dropped content: \(error.logCode, privacy: .public)")
             return Ingestion(immediate: [], pendingCount: 0)
         }
     }
@@ -99,7 +99,7 @@ final class DropIngestor {
                 )
                 deliver([ShelfItem(url: file, origin: .materialized)], true)
             } catch {
-                Log.shelf.error("Could not store link: \(error.localizedDescription, privacy: .public)")
+                Log.shelf.error("Could not store link: \(error.logCode, privacy: .public)")
                 deliver([], true)
             }
         }
@@ -110,7 +110,7 @@ final class DropIngestor {
         do {
             try kind.record(on: file)
         } catch {
-            Log.shelf.error("Could not record icon kind: \(error.localizedDescription, privacy: .public)")
+            Log.shelf.error("Could not record icon kind: \(error.logCode, privacy: .public)")
         }
     }
 
@@ -159,7 +159,7 @@ final class DropIngestor {
         case .success(let url):
             destination = url
         case .failure(let error):
-            handle(promise.delivery.fileFailed(), "no destination: \(error.localizedDescription)")
+            handle(promise.delivery.fileFailed(), "no destination: \(error.logCode)")
             return
         }
 
@@ -167,7 +167,7 @@ final class DropIngestor {
         // main-actor isolated, and Swift 6 traps when it runs elsewhere: so it is `@Sendable`, and only hops back.
         receiver.receivePromisedFiles(atDestination: destination, options: [:], operationQueue: promiseQueue) {
             @Sendable url, error in
-            let outcome = error.map { "error: \($0.localizedDescription)" } ?? "ok"
+            let outcome = error.map { "error: \($0.logCode)" } ?? "ok"
             Task { @MainActor in
                 handle(error == nil ? promise.delivery.fileArrived(url) : promise.delivery.fileFailed(), outcome)
             }

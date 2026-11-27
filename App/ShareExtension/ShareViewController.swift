@@ -116,7 +116,7 @@ final class ShareViewController: NSViewController {
         configuration.addsToRecentItems = false
         log.notice("Share is opening the app")
         NSWorkspace.shared.openApplication(at: app, configuration: configuration) { [weak self] _, error in
-            let failure = error?.localizedDescription
+            let failure = error?.logCode
             Task { @MainActor in
                 if let failure {
                     self?.log.error("Share couldn't open the app: \(failure, privacy: .public)")

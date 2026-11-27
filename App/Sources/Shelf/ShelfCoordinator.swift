@@ -197,7 +197,7 @@ final class ShelfCoordinator {
         do {
             try archive.remove(id: saved.id)
         } catch {
-            Log.shelf.error("Not reopening a recent shelf: \(error.localizedDescription, privacy: .public)")
+            Log.shelf.error("Not reopening a recent shelf: \(error.logCode, privacy: .public)")
             NSSound.beep()
             return
         }
@@ -247,7 +247,7 @@ final class ShelfCoordinator {
             try archive.remove(id: saved.id)
         } catch {
             Log.shelf.error(
-                "Not reopening the last shelf for a link: \(error.localizedDescription, privacy: .public)")
+                "Not reopening the last shelf for a link: \(error.logCode, privacy: .public)")
             return
         }
         let shelf = makeShelf(
@@ -505,14 +505,14 @@ final class ShelfCoordinator {
             do {
                 unsaved = try pinned.add(items, toShelf: id)
             } catch {
-                Log.shelf.error("Could not save pinned shelf: \(error.localizedDescription, privacy: .public)")
+                Log.shelf.error("Could not save pinned shelf: \(error.logCode, privacy: .public)")
             }
         } else if let archive {
             // Not pinned: it went to Recent, or closed empty and wasn't kept; either way its items keep it there.
             do {
                 unsaved = try archive.add(items, toShelf: id, label: closed.label)
             } catch {
-                Log.shelf.error("Could not update recent shelves: \(error.localizedDescription, privacy: .public)")
+                Log.shelf.error("Could not update recent shelves: \(error.logCode, privacy: .public)")
             }
         }
         if !unsaved.isEmpty {
@@ -527,7 +527,7 @@ final class ShelfCoordinator {
             try pinned.forgetUnavailableItems(id: shelf.id)
             shelf.unavailableItemCount = 0
         } catch {
-            Log.shelf.error("Could not save pinned shelf: \(error.localizedDescription, privacy: .public)")
+            Log.shelf.error("Could not save pinned shelf: \(error.logCode, privacy: .public)")
             NSSound.beep()
         }
     }
@@ -546,7 +546,7 @@ final class ShelfCoordinator {
                 try pinned.remove(id: shelf.id)
                 shelf.isPinned = false
             } catch {
-                Log.shelf.error("Could not unpin shelf: \(error.localizedDescription, privacy: .public)")
+                Log.shelf.error("Could not unpin shelf: \(error.logCode, privacy: .public)")
                 NSSound.beep()
             }
         }
@@ -590,7 +590,7 @@ final class ShelfCoordinator {
             }
             return true
         } catch {
-            Log.shelf.error("Could not save pinned shelf: \(error.localizedDescription, privacy: .public)")
+            Log.shelf.error("Could not save pinned shelf: \(error.logCode, privacy: .public)")
             return false
         }
     }
@@ -617,7 +617,7 @@ final class ShelfCoordinator {
                 id: shelf.id, items: shelf.items, label: shelf.label, known: shelf.bookmarksMadeAhead)
             return true
         } catch {
-            Log.shelf.error("Could not remember closing shelf: \(error.localizedDescription, privacy: .public)")
+            Log.shelf.error("Could not remember closing shelf: \(error.logCode, privacy: .public)")
             guard isQuitting else {
                 NSSound.beep()
                 return false

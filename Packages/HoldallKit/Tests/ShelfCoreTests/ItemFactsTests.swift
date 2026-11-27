@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UniformTypeIdentifiers
 
 @testable import ShelfCore
 
@@ -15,7 +16,49 @@ struct ItemFactsTests {
         let directory = try TemporaryDirectory()
         let file = try directory.makeFile(named: "notes.txt", contents: "hello")
         let facts = try ItemFacts.read(file, cancellation: .never)
-        #expect(facts == ItemFacts(byteCount: 5))
+        #expect(facts.byteCount == 5)
+        #expect(facts.pixelSize == nil && facts.childCount == nil && facts.linkURL == nil)
+    }
+
+    @Test func aChangeIsSeenThroughAURLAskedBefore() throws {
+        // Values a URL cached when asked before aren't cleared off the main thread, where facts are read.
+        let directory = try TemporaryDirectory()
+        let file = try directory.makeFile(named: "grows.txt", contents: "hello")
+        _ = try file.resourceValues(forKeys: [.fileSizeKey, .totalFileAllocatedSizeKey, .fileAllocatedSizeKey])
+        _ = try ItemFacts.read(file, cancellation: .never)
+        try Data("hello, world".utf8).write(to: file)
+        #expect(try ItemFacts.read(file, cancellation: .never).byteCount == 12)
+    }
+
+    @Test func kindIsReadWithTheFacts() throws {
+        // The list's "kind" line asks the disk, so it comes with the other facts, off the main thread.
+        let directory = try TemporaryDirectory()
+        let file = try directory.makeFile(named: "notes.txt", contents: "hello")
+        let kind = try #require(try ItemFacts.read(file, cancellation: .never).kind)
+        #expect(!kind.isEmpty)
+        let folder = try ItemFacts.read(directory.url, cancellation: .never)
+        #expect(folder.kind?.isEmpty == false && folder.kind != kind)
+        // Read, it's preferred to the one guessed from the name; until then the guess shows.
+        #expect(ItemFacts(kind: "Read").detail(kind: "Guessed") == "Read")
+        #expect(ItemFacts().detail(kind: "Guessed") == "Guessed")
+    }
+
+    @Test func kindIsGuessedFromTheNameWithoutTheDisk() {
+        // Shown at once, before the facts: a folder's size can take minutes to add up.
+        let missing = URL(fileURLWithPath: "/nonexistent/Holiday.png")
+        #expect(ItemFacts.guessedKind(of: missing, isFolder: false) == UTType.png.localizedDescription)
+        #expect(ItemFacts.guessedKind(of: URL(fileURLWithPath: "/nonexistent/Projects"), isFolder: true) == "Folder")
+        #expect(ItemFacts.guessedKind(of: URL(fileURLWithPath: "/nonexistent/README"), isFolder: false) == "Document")
+        #expect(ItemFacts.guessedKind(of: URL(fileURLWithPath: "/nonexistent/a.zzqq"), isFolder: false) == "Document")
+        #expect(
+            ItemFacts.guessedKind(of: URL(fileURLWithPath: "/nonexistent/Tool.app"), isFolder: false) == "Application")
+        // The guess may be worded otherwise than Finder ("Text", then "Plain Text Document"), but never blank.
+        #expect(!ItemFacts.guessedKind(of: URL(fileURLWithPath: "/nonexistent/a.txt"), isFolder: false).isEmpty)
+        #expect(ItemFacts.capitalized("text") == "Text")
+        #expect(ItemFacts.capitalized("web internet location") == "Web internet location")
+        for kept in ["iMovie project", "macOS disk image", "tvOS app", "PNG image", ""] {
+            #expect(ItemFacts.capitalized(kept) == kept)
+        }
     }
 
     @Test func foldersReportVisibleChildrenAndTotalSize() throws {

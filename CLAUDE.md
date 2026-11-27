@@ -116,6 +116,9 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
 - Read `docs/adr/` before changing sandboxing, drag detection or the item model; record decisions of that weight
   as a new ADR. Tick `docs/ROADMAP.md` items off as they ship.
 - Never edit or commit `Holdall.xcodeproj`: change `project.yml` and run `make project`.
+- Logs never name the user's files, folders, pages or text: log ids, counts and `error.logCode` (domain and code),
+  never `localizedDescription`, which names the file. Holdall's own error types that carry no names may log their
+  `errorDescription`.
 - UI and AppKit types are `@MainActor`. Don't silence concurrency diagnostics with `@unchecked Sendable` or
   `nonisolated(unsafe)` without a comment or ADR explaining why it's safe.
 - Persisted formats are versioned. Never overwrite a file that failed to load.

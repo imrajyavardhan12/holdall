@@ -44,7 +44,9 @@ enum LinkPreviewFetcher {
             let metadata = LinkMetadataParser.parse(html: html, pageURL: response.url ?? url)
             return LinkPreview(title: metadata.title, artwork: await artwork(for: metadata))
         } catch {
-            Log.shelf.notice("Link preview unavailable: \(error.localizedDescription, privacy: .public)")
+            // Holdall's own reasons name no file or page ("HTTP status 404"); anything else gives only its code.
+            let reason = (error as? BoundedDownloader.Failure)?.errorDescription ?? error.logCode
+            Log.shelf.notice("Link preview unavailable: \(reason, privacy: .public)")
             return nil
         }
     }

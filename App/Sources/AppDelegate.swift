@@ -230,7 +230,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return try ItemStorage.applicationDefault()
         } catch {
             // Application Support should always exist; fall back to the temporary directory.
-            Log.app.fault("Application Support unavailable: \(error.localizedDescription, privacy: .public)")
+            Log.app.fault("Application Support unavailable: \(error.logCode, privacy: .public)")
             return ItemStorage(rootDirectory: FileManager.default.temporaryDirectory.appendingPathComponent("Items"))
         }
     }
@@ -242,7 +242,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return store
         } catch {
             // Never overwrite a file we failed to read; run without pinned shelves instead.
-            Log.app.error("Pinned shelves unavailable: \(error.localizedDescription, privacy: .public)")
+            Log.app.error("Pinned shelves unavailable: \(error.logCode, privacy: .public)")
             return nil
         }
     }
@@ -254,7 +254,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return archive
         } catch {
             // Never overwrite a file we failed to read; run without recent shelves instead.
-            Log.app.error("Recent shelves unavailable: \(error.localizedDescription, privacy: .public)")
+            Log.app.error("Recent shelves unavailable: \(error.logCode, privacy: .public)")
             return nil
         }
     }
