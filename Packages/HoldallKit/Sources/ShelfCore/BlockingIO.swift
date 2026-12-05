@@ -16,7 +16,7 @@ public final class BlockingIO: Sendable {
     public struct TimedOut: Error {}
 
     // Each limit trades threads against waiting: stuck calls pin up to `limit` threads until they return, and
-    // once that many are stuck every later call waits, even a healthy one. The three total 34, about half of the
+    // once that many are stuck every later call waits, even a healthy one. The four total 40, under two thirds of the
     // pool; a new lane, or other code that blocks Dispatch threads, eats into what remains.
 
     /// Folder listings. Twelve listings stuck on unresponsive volumes block the next one, even of a local folder.
@@ -30,6 +30,9 @@ public final class BlockingIO: Sendable {
     /// never more than this runs at once. A read the list stopped waiting for runs on until it notices, or until the
     /// system call it is stuck in returns.
     public static let itemFacts = BlockingIO(name: "item-facts", limit: 10, qos: .utility)
+    /// What shelves show of their items before previews (``FileLook``, file icons), read through ``VolumeReads``, which
+    /// lets a volume that stops answering hold at most two of these: six leave room for three such volumes.
+    public static let fileLooks = BlockingIO(name: "file-looks", limit: 6)
 
     /// Calls running and calls waiting, first come first served. A list can queue thousands of calls and cancel them
     /// all at once from the main thread, so joining, leaving and taking the next turn each cost O(1) on average.

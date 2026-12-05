@@ -24,9 +24,9 @@ struct ThumbnailCacheTests {
     private func kept(_ count: Int, of pixels: CGImage, limit: Int) -> Int {
         let cache = ThumbnailCache(byteLimit: limit)
         for index in 0..<count {
-            cache.insert(NSImage(), pixels: pixels, forKey: "\(index)")
+            cache.insert(.init(image: NSImage(), isPreview: true, changed: nil), pixels: pixels, forKey: "\(index)")
         }
-        return (0..<count).filter { cache.image(forKey: "\($0)") != nil }.count
+        return (0..<count).filter { cache.entry(forKey: "\($0)") != nil }.count
     }
 
     @Test func holdsWhatFits() throws {
@@ -61,11 +61,26 @@ struct ThumbnailCacheTests {
     }
 
     @Test func aThumbnailForAnotherScreenIsAnotherEntry() {
-        let retina = ThumbnailCache.key(path: "/a", modified: 1, side: 96, scale: 2)
-        #expect(retina != ThumbnailCache.key(path: "/a", modified: 1, side: 96, scale: 1))
-        #expect(retina != ThumbnailCache.key(path: "/a", modified: 2, side: 96, scale: 2))
-        #expect(retina != ThumbnailCache.key(path: "/b", modified: 1, side: 96, scale: 2))
-        #expect(retina != ThumbnailCache.key(path: "/a", modified: 1, side: 64, scale: 2))
-        #expect(retina == ThumbnailCache.key(path: "/a", modified: 1, side: 96, scale: 2))
+        let retina = ThumbnailCache.key(path: "/a", side: 96, scale: 2)
+        #expect(retina != ThumbnailCache.key(path: "/a", side: 96, scale: 1))
+        #expect(retina != ThumbnailCache.key(path: "/b", side: 96, scale: 2))
+        #expect(retina != ThumbnailCache.key(path: "/a", side: 64, scale: 2))
+        #expect(retina == ThumbnailCache.key(path: "/a", side: 96, scale: 2))
+    }
+
+    @Test func keepsWhenTheFileHadChangedWhenItWasMade() throws {
+        let cache = ThumbnailCache()
+        let changed = Date(timeIntervalSince1970: 1000)
+        cache.insert(
+            .init(image: NSImage(), isPreview: false, changed: changed), pixels: try picture(side: 8), forKey: "a")
+        #expect(cache.entry(forKey: "a")?.changed == changed)
+        #expect(cache.entry(forKey: "a")?.isPreview == false)
+    }
+
+    @Test func anEntryCanBeRemoved() throws {
+        let cache = ThumbnailCache()
+        cache.insert(.init(image: NSImage(), isPreview: true, changed: nil), pixels: try picture(side: 8), forKey: "a")
+        cache.removeEntry(forKey: "a")
+        #expect(cache.entry(forKey: "a") == nil)
     }
 }

@@ -33,8 +33,10 @@ final class ShelfView: NSView {
     weak var delegate: ShelfViewDelegate?
 
     private(set) var items: [ShelfItem] = []
-    /// Content previews keyed by item; items without one show their file icon.
-    private var thumbnails: [UUID: NSImage] = [:]
+    /// Pictures made for items the pile shows (`ShelfController.updatePilePreviews`), keyed by item. The rest show
+    /// what `pictures` has without asking the disk.
+    private var made: [UUID: ThumbnailProvider.Picture] = [:]
+    private let pictures: ThumbnailProvider
 
     var appearanceStyle: ShelfAppearance {
         didSet { backdrop.style = appearanceStyle }
@@ -140,9 +142,10 @@ final class ShelfView: NSView {
     /// Side length, in points, of the preview area; thumbnails are requested at this size.
     static var previewSide: CGFloat { pileSide }
 
-    init(frame frameRect: NSRect, appearance: ShelfAppearance, itemList: ItemListView) {
+    init(frame frameRect: NSRect, appearance: ShelfAppearance, itemList: ItemListView, pictures: ThumbnailProvider) {
         appearanceStyle = appearance
         self.itemList = itemList
+        self.pictures = pictures
         backdrop = ShelfBackdrop.make(cornerRadius: Self.cornerRadius)
         dropHighlight = DropHighlightView(cornerRadius: Self.cornerRadius)
         super.init(frame: frameRect)
@@ -167,7 +170,7 @@ final class ShelfView: NSView {
     func setItems(_ items: [ShelfItem]) {
         self.items = items
         let ids = Set(items.map(\.id))
-        thumbnails = thumbnails.filter { ids.contains($0.key) }
+        made = made.filter { ids.contains($0.key) }
         renderItems(animated: true)
         itemList.setShelfItems(items)
     }
@@ -216,18 +219,24 @@ final class ShelfView: NSView {
     }
 
     /// The items whose content previews the view holds.
-    var thumbnailIDs: Set<UUID> { Set(thumbnails.keys) }
+    var pictureIDs: Set<UUID> { Set(made.keys) }
 
     /// Lets go of previews the pile no longer keeps (`PileLayout.previewedItems`).
-    func dropThumbnails(_ itemIDs: Set<UUID>) {
+    func dropPictures(_ itemIDs: Set<UUID>) {
         for id in itemIDs {
-            thumbnails[id] = nil
+            made[id] = nil
         }
     }
 
-    func setThumbnail(_ image: NSImage, for itemID: UUID) {
+    /// The item's picture, asking nothing of the disk.
+    private func picture(for item: ShelfItem) -> ThumbnailProvider.Picture {
+        made[item.id]
+            ?? pictures.image(for: item.url, side: Self.previewSide, scale: window?.backingScaleFactor ?? 2)
+    }
+
+    func setPicture(_ picture: ThumbnailProvider.Picture, for itemID: UUID) {
         guard items.contains(where: { $0.id == itemID }) else { return }
-        thumbnails[itemID] = image
+        made[itemID] = picture
         renderItems(animated: false)
     }
 
@@ -242,7 +251,7 @@ final class ShelfView: NSView {
 
         var debugPileSummary: String { pileView.debugLayerSummary }
         /// Content previews the pile holds.
-        var debugThumbnailCount: Int { thumbnails.count }
+        var debugThumbnailCount: Int { made.count }
 
         /// Which views a click and a drop would reach at the center of the shelf.
         var debugRoutingSummary: String {
@@ -392,11 +401,8 @@ final class ShelfView: NSView {
     private func renderItems(animated: Bool) {
         // Newest item in front, and only those the pile shows: an icon each for a thousand items is work for nothing.
         let entries = PileLayout.shownItems(of: items).map { item in
-            ItemPileView.Entry(
-                id: item.id,
-                image: thumbnails[item.id] ?? ThumbnailProvider.icon(for: item.url, side: Self.pileSide),
-                isPreview: thumbnails[item.id] != nil
-            )
+            let picture = picture(for: item)
+            return ItemPileView.Entry(id: item.id, image: picture.image, isPreview: picture.isPreview)
         }
         pileView.setEntries(entries, animated: animated)
         renderChrome()
@@ -643,7 +649,7 @@ final class ShelfView: NSView {
         let draggingItems = items.reversed().enumerated().map { index, item in
             let draggingItem = NSDraggingItem(pasteboardWriter: item.url as NSURL)
             // Past the few under the front, items drag with their icons: the pile keeps only the previews it shows.
-            let image = thumbnails[item.id] ?? ThumbnailProvider.icon(for: item.url, side: Self.pileSide)
+            let image = picture(for: item).image
             let offset = CGFloat(min(index, 4)) * 3
             draggingItem.setDraggingFrame(frontFrame.offsetBy(dx: offset, dy: -offset), contents: image)
             return draggingItem

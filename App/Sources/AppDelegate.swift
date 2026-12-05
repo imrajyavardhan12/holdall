@@ -98,6 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DebugShare.performIfRequested(provider: serviceProvider, coordinator: coordinator)
             DebugMemory.performIfRequested(coordinator: coordinator)
             DebugStalls.performIfRequested(coordinator: coordinator)
+            DebugHung.performIfRequested(coordinator: coordinator)
             DebugWatch.performIfRequested(folders: watchedFolders, coordinator: coordinator)
             DebugActions.performIfRequested(savedFolders: savedFolders, coordinator: coordinator)
             DebugIntents.performIfRequested(coordinator: coordinator)

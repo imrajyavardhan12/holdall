@@ -16,7 +16,7 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
 - Debug builds are "Holdall Debug" (`HoldallDebug`, bundle ID `io.github.imrajyavardhan12.Holdall.dev`): their own
   sandbox container, defaults and logs, so they never see the installed copy's shelves (ADR 0008)
 - `make check-app`: build the Debug app and run its scripted checks one after another (snapshot, dock, pin, placement,
-  notch, links, services, share, intents, restore, late, promise, memory `many`, stalls, watch, actions; `CHECKS="pin links"` for some). It fails on
+  notch, links, services, share, intents, restore, late, promise, memory `many`, stalls, hung, watch, actions; `CHECKS="pin links"` for some). It fails on
   an `UNEXPECTED` line, a crash, or a check that never logs its `… check done` line. It takes about five minutes, opens
   shelves on screen and beeps; don't click while `memory` runs
 - `make qa-tools`: build the scripted-input tools into `.build/qa/`
@@ -91,6 +91,11 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
   hiding, showing, closing and reopening, and logs `Stall check` lines: the longest the main thread went without
   answering in each step, against 100 ms. File work that can block belongs off the main thread (`BlockingIO`); a
   shelf's bookmarks and names are made ahead as items arrive (`ShelfController.bookmarksMadeAhead`).
+- Volumes that stop answering: `-HoldallDebugHung YES` makes a folder's reads block, as a server's do when it goes
+  away, with that folder's files and others on one shelf, and logs `Hung check ok` or `UNEXPECTED` lines: the main
+  thread keeps answering, files elsewhere get pictures, at most two reads block, and everything arrives once it answers
+  (ADR 0022). Shelves never read an item's file on the main thread to draw it: pictures and looks come through
+  `ThumbnailProvider` (`VolumeReads`).
 - Watched folders: `-HoldallDebugWatch YES` watches a folder in the app's own storage, writes files into it the ways
   apps do (matching and not, slowly, a partial download renamed, a screenshot, 300 at once with the stall meter), turns
   it off and on, hides and unpins its shelf, moves and deletes the folder, and logs `Watch check ok` or `UNEXPECTED`
@@ -102,7 +107,7 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
   stopped Compress leaving nothing, copies and moves with name clashes, a tool skipped. Move to Trash goes to a folder
   of the check's own (`ActionRunner.trash`), never the user's Trash. The snapshot run renders the palette
   (`palette-*.png`).
-- Snapshot, drop, dock-check, pin-check, link, service, share, watch, actions, restore, late, promise, memory and intent runs leave the installed copy running.
+- Snapshot, drop, dock-check, pin-check, link, service, share, watch, actions, hung, restore, late, promise, memory and intent runs leave the installed copy running.
   `make run`, and drag and shake tests, need it quit: it would open shelves for the same shakes. For tests, quit it
   normally (`make quit-installed`) so its shelves are archived, and relaunch it afterwards
   (`open ~/Applications/Holdall.app`). Force-quit only debug instances, by their own name: `pkill -9 -x HoldallDebug`.

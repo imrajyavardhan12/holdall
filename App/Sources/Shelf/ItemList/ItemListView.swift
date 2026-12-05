@@ -68,6 +68,10 @@ final class ItemListView: NSView {
     private var guessedKinds: [String: String] = [:]
     // Images and facts load separately: facts can wait long for a turn.
     private var imageLoads: [URL: Task<Void, Never>] = [:]
+    /// Loads started for entries off screen, which wait behind those on screen: moved up when they come into view.
+    private var loadsAhead: Set<URL> = []
+    /// An open waiting to learn whether its entry is a folder (`openSelection`).
+    private var pendingOpen: (id: UUID, task: Task<Void, Never>)?
     /// What the browser last said it shows, for the moments it can't say (just after a reload).
     private var lastVisibleIndexes = IndexSet()
     private var factsLoads: [URL: Task<Void, Never>] = [:]
@@ -148,8 +152,7 @@ final class ItemListView: NSView {
             return
         }
         entriesAreStale = false
-        // Each item's entry is kept while the item is where it was: making one asks the disk whether it is a folder,
-        // and asking for a thousand items whenever one was added or removed was a pause each time.
+        // Each item's entry is kept while the item is where it was.
         var made: [UUID: ItemListEntry] = [:]
         made.reserveCapacity(shelfItems.count)
         let top = shelfItems.reversed().map { item in
@@ -198,9 +201,11 @@ final class ItemListView: NSView {
         finishRename()
         endQuickLook()
         closeActions(refocusing: false)
+        cancelPendingOpen()
         for task in imageLoads.values { task.cancel() }
         for task in factsLoads.values { task.cancel() }
         imageLoads = [:]
+        loadsAhead = []
         factsLoads = [:]
         factsOrder.restart()
         listingTask?.cancel()
@@ -241,13 +246,29 @@ final class ItemListView: NSView {
             entries.firstIndex { $0.url.lastPathComponent == name }
         }
 
+        /// Whether the entry named `name` shows a picture made for it, rather than one it showed while waiting.
+        func debugHasPicture(named name: String) -> Bool {
+            entries.first { $0.url.lastPathComponent == name }.map { images[$0.url] != nil } == true
+        }
+
+        /// Whether the entry named `name` is known to be a folder, or not, yet.
+        func debugKnowsIfFolder(named name: String) -> Bool {
+            entries.first { $0.url.lastPathComponent == name }.map { isFolder($0) != nil } == true
+        }
+
+        var debugCurrentFolder: URL? { navigation.current }
+
+        func debugIsHeldBack(_ url: URL) -> Bool {
+            thumbnails.isHeldBack(url)
+        }
+
         func debugSelect(_ indexes: IndexSet) {
             browser.selectedIndexes = indexes
         }
 
         /// Opens the first folder entry, as a double-click would.
         func debugOpenFirstFolder() {
-            guard let index = entries.firstIndex(where: \.isFolder) else { return }
+            guard let index = entries.firstIndex(where: { isFolder($0) == true }) else { return }
             browserDidDoubleClick(at: index)
         }
 
@@ -417,6 +438,7 @@ final class ItemListView: NSView {
         for (url, task) in imageLoads where !shown.contains(url) {
             task.cancel()
             imageLoads[url] = nil
+            loadsAhead.remove(url)
         }
         for (url, task) in factsLoads where !shown.contains(url) {
             task.cancel()
@@ -458,22 +480,38 @@ final class ItemListView: NSView {
         let plan = PreviewKeeping.plan(
             wanted: PreviewKeeping.wanted(visible: lastVisibleIndexes, count: entries.count).map { entries[$0].url },
             held: Set(images.keys), loading: Set(imageLoads.keys))
+        let onScreen = Set(lastVisibleIndexes.compactMap { entries.indices.contains($0) ? entries[$0].url : nil })
+        // A load that started off screen waits behind those on screen; once in view, it starts again among them.
+        var load = plan.load
+        for url in loadsAhead.intersection(onScreen) where imageLoads[url] != nil {
+            imageLoads.removeValue(forKey: url)?.cancel()
+            loadsAhead.remove(url)
+            load.insert(url, at: 0)
+        }
         if knowsWhatIsShown {
             for url in plan.stop {
                 imageLoads.removeValue(forKey: url)?.cancel()
+                loadsAhead.remove(url)
             }
             for url in plan.drop {
                 images[url] = nil
             }
         }
-        let scale = window?.backingScaleFactor ?? 2
-        for url in plan.load {
+        let scale = scale
+        for url in load {
+            let isOnScreen = onScreen.contains(url)
+            if !isOnScreen { loadsAhead.insert(url) }
+            // Each waits as long as its file's volume doesn't answer, showing what `image(for:)` has meanwhile.
             imageLoads[url] = Task { [weak self, thumbnails] in
-                let thumbnail = await thumbnails.thumbnail(for: url, side: Self.thumbnailSide, scale: scale)
-                guard let self, !Task.isCancelled else { return }
+                let picture = await thumbnails.load(
+                    url, side: Self.thumbnailSide, scale: scale, urgency: isOnScreen ? .now : .ahead)
+                guard let self, let picture, !Task.isCancelled else { return }
                 imageLoads[url] = nil
-                images[url] =
-                    thumbnail.map { ($0, true) } ?? (ThumbnailProvider.icon(for: url, side: Self.thumbnailSide), false)
+                loadsAhead.remove(url)
+                // A stand-in isn't held, so the next look at what is shown asks again.
+                if !picture.isStandIn {
+                    images[url] = (picture.image, picture.isPreview)
+                }
                 refresh(url)
             }
         }
@@ -526,6 +564,7 @@ final class ItemListView: NSView {
     // MARK: Folders
 
     private func enter(_ folder: URL) {
+        cancelPendingOpen()
         finishRename()
         // A preview of what was listed would outlive it: the folder's entries arrive later.
         endQuickLook()
@@ -535,6 +574,7 @@ final class ItemListView: NSView {
     }
 
     @objc private func goBack() {
+        cancelPendingOpen()
         guard !navigation.isAtTop else { return }
         finishRename()
         endQuickLook()
@@ -570,7 +610,7 @@ final class ItemListView: NSView {
             do {
                 listed = .success(
                     try await BlockingIO.fileSystem.run {
-                        try FolderContents.children(of: folder).map { ItemListEntry(url: $0, item: nil) }
+                        try FolderContents.children(of: folder).map(ItemListEntry.listed)
                     })
             } catch {
                 listed = .failure(error)
@@ -735,14 +775,62 @@ final class ItemListView: NSView {
 
     @objc func openSelection(_ sender: Any?) {
         let selection = selectedEntries
-        if selection.count == 1, let entry = selection.first, entry.isFolder {
-            enter(entry.url)
+        guard selection.count == 1, let entry = selection.first else {
+            selection.forEach { NSWorkspace.shared.open($0.url) }
             return
         }
-        for entry in selection {
+        switch isFolder(entry) {
+        case true?:
+            enter(entry.url)
+        case false?:
             NSWorkspace.shared.open(entry.url)
+        case nil:
+            // Not known yet: asking the disk could wait on a volume that doesn't answer, so it is asked off the main
+            // thread. Opened once it answers, unless the list moved on meanwhile.
+            // Given up once its volume is found not to answer, or when the selection or the list changes: opening it
+            // minutes later, once the volume answers, would surprise.
+            cancelPendingOpen()
+            let id = UUID()
+            let task = Task { [weak self, thumbnails] in
+                let look = await thumbnails.look(of: entry.url)
+                guard let self, !Task.isCancelled, pendingOpen?.id == id else { return }
+                pendingOpen = nil
+                if look?.isFolder == true {
+                    enter(entry.url)
+                } else {
+                    NSWorkspace.shared.open(entry.url)
+                }
+            }
+            pendingOpen = (id, task)
+            // A read only waiting its turn goes on; one whose volume stopped answering is given up.
+            Task { [weak self] in
+                while true {
+                    try? await Task.sleep(for: Self.openPatience)
+                    guard let self, pendingOpen?.id == id else { return }
+                    if thumbnails.isHeldBack(entry.url) {
+                        cancelPendingOpen()
+                        flashStatus("The disk it's on isn't answering.")
+                        return
+                    }
+                }
+            }
         }
     }
+
+    /// How long an open waits to learn whether its entry is a folder.
+    private static let openPatience: Duration = .seconds(5)
+
+    private func cancelPendingOpen() {
+        pendingOpen?.task.cancel()
+        pendingOpen = nil
+    }
+
+    /// Whether the entry is a folder the list opens, once known: a shelf item's is read with its picture.
+    func isFolder(_ entry: ItemListEntry) -> Bool? {
+        entry.isFolder ?? thumbnails.knownLook(of: entry.url)?.isFolder
+    }
+
+    private var scale: CGFloat { window?.backingScaleFactor ?? 2 }
 
     @objc func revealSelection(_ sender: Any?) {
         let urls = selectedEntries.map(\.url)
@@ -962,7 +1050,10 @@ final class ItemListView: NSView {
 
 extension ItemListView: ItemBrowserHost {
     func image(for entry: ItemListEntry) -> (image: NSImage, isPreview: Bool) {
-        images[entry.url] ?? (ThumbnailProvider.icon(for: entry.url, side: Self.thumbnailSide), false)
+        if let made = images[entry.url] { return made }
+        let shown = thumbnails.image(
+            for: entry.url, side: Self.thumbnailSide, scale: scale, isFolder: entry.isFolder)
+        return (shown.image, shown.isPreview)
     }
 
     func summary(for entry: ItemListEntry) -> String {
@@ -971,8 +1062,10 @@ extension ItemListView: ItemBrowserHost {
 
     func detail(for entry: ItemListEntry) -> String {
         // The kind read with the other facts, off the main thread; until then, the one its name says.
-        let key = entry.isFolder ? "/" : entry.url.pathExtension.lowercased()
-        let guessed = guessedKinds[key] ?? ItemFacts.guessedKind(of: entry.url, isFolder: entry.isFolder)
+        // Not known yet whether it's a folder, an item without an extension is taken for one, as its icon is.
+        let folder = isFolder(entry) ?? entry.url.pathExtension.isEmpty
+        let key = folder ? "/" : entry.url.pathExtension.lowercased()
+        let guessed = guessedKinds[key] ?? ItemFacts.guessedKind(of: entry.url, isFolder: folder)
         guessedKinds[key] = guessed
         return (facts[entry.url] ?? ItemFacts()).detail(kind: guessed)
     }
@@ -983,6 +1076,7 @@ extension ItemListView: ItemBrowserHost {
     }
 
     func browserSelectionDidChange() {
+        cancelPendingOpen()
         // A click in the list while the palette is open: the palette was for what was selected before.
         closeActions()
         renderFooter()

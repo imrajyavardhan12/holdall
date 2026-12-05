@@ -1,0 +1,159 @@
+#if DEBUG
+    import AppKit
+    import ShelfCore
+    import os
+
+    /// QA hook, Debug builds only: one shelf holding files in a folder made to stop answering (`DebugHangingVolume`),
+    /// as a server that went away does, and files elsewhere. Logs `Hung check ok` or `UNEXPECTED` lines (ADR 0022):
+    /// the main thread keeps answering, files elsewhere get their pictures, the hung folder holds at most two
+    /// threads, a folder not yet known to be one opens once its volume answers, and once it answers every picture
+    /// arrives.
+    ///
+    ///     open HoldallDebug.app --args -HoldallDebugHung YES
+    ///
+    /// Only reads through `VolumeReads` hang: a read of the folder on the main thread wouldn't, so this can't tell
+    /// one exists. Those are kept out by `ThumbnailProvider` asking nothing of the disk itself.
+    @MainActor
+    enum DebugHung {
+        static let argumentKey = "HoldallDebugHung"
+        private static let count = 20
+        private static let budget: Duration = .milliseconds(100)
+
+        static func performIfRequested(coordinator: ShelfCoordinator) {
+            guard UserDefaults.standard.bool(forKey: argumentKey), let screen = NSScreen.main else { return }
+            let center = CGPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.midY)
+            Task { @MainActor in
+                let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+                    "HungCheck-\(UUID().uuidString)")
+                var problems: [String] = []
+                await perform(in: root, at: center, coordinator: coordinator, problems: &problems)
+                DebugHangingVolume.forget()
+                try? FileManager.default.removeItem(at: root)
+                let verdict = problems.isEmpty ? "ok" : "UNEXPECTED"
+                Log.app.notice(
+                    "Hung check \(verdict, privacy: .public): \(problems.isEmpty ? "the shelf kept answering" : problems.joined(separator: "; "), privacy: .public)"
+                )
+                Log.app.notice("Hung check done")
+            }
+        }
+
+        private static func perform(
+            in root: URL, at center: CGPoint, coordinator: ShelfCoordinator, problems: inout [String]
+        ) async {
+            let hungFolder = root.appendingPathComponent("hung")
+            let localFolder = root.appendingPathComponent("local")
+            let folder = hungFolder.appendingPathComponent("Folder")
+            for url in [hungFolder, localFolder, folder] {
+                try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            }
+            let local = (1...count).compactMap { ManyPictures.makePicture(number: $0, in: localFolder) }
+            let hung = (101...100 + count).compactMap { ManyPictures.makePicture(number: $0, in: hungFolder) }
+            guard local.count == count, hung.count == count else {
+                problems.append("made \(local.count + hung.count) pictures")
+                return
+            }
+            DebugHangingVolume.hang(hungFolder)
+            let meter = StallMeter()
+            defer { meter.stop() }
+            var stalls: [(String, Duration)] = []
+            func step(_ name: String) { stalls.append((name, meter.take())) }
+            // The hung files last: the pile shows them in front, and the list at the top, with the others under them.
+            let shelf = coordinator.openShelf(holding: .files(local + hung + [folder]), at: center)
+            guard let view = shelf.debugShelfView else {
+                problems.append("no shelf")
+                return
+            }
+            try? await Task.sleep(for: .seconds(1))
+            step("open the shelf")
+            let list = shelf.debugItemList
+            if view.debugThumbnailCount != 0 {
+                problems.append("the pile has \(view.debugThumbnailCount) pictures of files that don't answer")
+            }
+
+            shelf.expand()
+            try? await Task.sleep(for: .seconds(1))
+            step("open the list")
+            // Files elsewhere get their pictures, read beside the hung ones' in the same lane: those on screen at the
+            // end of the list, under the hung ones.
+            list.debugScroll(to: list.debugEntryCount - 1)
+            let localNames = local.suffix(10).map(\.lastPathComponent)
+            for _ in 0..<50 where !localNames.allSatisfy(list.debugHasPicture(named:)) {
+                try? await Task.sleep(for: .seconds(0.1))
+            }
+            // A read stuck for `VolumeReads`' timeout marks the folder unresponsive; the pictures above came before.
+            for _ in 0..<60 where !list.debugIsHeldBack(hung[0]) {
+                try? await Task.sleep(for: .seconds(0.1))
+            }
+            step("scroll to the end")
+            let localShown = localNames.count(where: list.debugHasPicture(named:))
+            let hungShown = hung.count { list.debugHasPicture(named: $0.lastPathComponent) }
+            let heldBack = list.debugIsHeldBack(hung[0])
+            let blocked = DebugHangingVolume.blockedCount
+            Log.app.notice(
+                "Hung check while hung: local-pictures=\(localShown, privacy: .public)/\(localNames.count, privacy: .public) hung-pictures=\(hungShown, privacy: .public) (0) held-back=\(heldBack, privacy: .public) blocked-reads=\(blocked, privacy: .public) (at most \(VolumeHealth.callLimit, privacy: .public))"
+            )
+            if localShown < localNames.count {
+                problems.append("\(localNames.count - localShown) files elsewhere got no picture")
+            }
+            if hungShown > 0 { problems.append("\(hungShown) hung files got pictures") }
+            if !heldBack { problems.append("the hung folder isn't held back") }
+            if blocked > VolumeHealth.callLimit { problems.append("\(blocked) reads blocked in the hung folder") }
+
+            // Opening the folder waits for its volume to say it is one.
+            list.debugScroll(to: 0)
+            let folderName = folder.lastPathComponent
+            if let index = list.debugIndex(named: folderName) {
+                if list.debugKnowsIfFolder(named: folderName) { problems.append("the hung folder's kind is known") }
+                list.debugSelect([index])
+                list.openSelection(nil)
+            } else {
+                problems.append("the folder isn't listed")
+            }
+            try? await Task.sleep(for: .seconds(0.5))
+            if list.debugCurrentFolder != nil { problems.append("the folder opened before its volume answered") }
+
+            step("open the hung folder")
+            DebugHangingVolume.answer()
+            let answered = ContinuousClock.now
+            for _ in 0..<100 where list.debugCurrentFolder == nil || list.debugIsHeldBack(hung[0]) {
+                try? await Task.sleep(for: .seconds(0.1))
+            }
+            let entered = list.debugCurrentFolder?.lastPathComponent == folderName
+            let recovered = answered.duration(to: .now)
+            // Back at the top, the hung files' pictures arrive.
+            shelf.collapse()
+            try? await Task.sleep(for: .seconds(0.5))
+            shelf.expand()
+            let hungNames = hung.prefix(10).map(\.lastPathComponent)
+            for _ in 0..<50 where !hungNames.allSatisfy(list.debugHasPicture(named:)) {
+                try? await Task.sleep(for: .seconds(0.1))
+            }
+            step("the volume answers")
+            let hungAfter = hungNames.count(where: list.debugHasPicture(named:))
+            let pile = view.debugThumbnailCount
+            shelf.collapse()
+            for _ in 0..<30 where view.debugThumbnailCount < PileLayout.previewedItems(of: shelf.items).count {
+                try? await Task.sleep(for: .seconds(0.1))
+            }
+            let pileAfter = view.debugThumbnailCount
+            step("close the list")
+            let over = stalls.filter { $0.1 > budget }.map { "\($0.0) \(Int($0.1 / .milliseconds(1))) ms" }
+            Log.app.notice(
+                "Hung check stalls: \(stalls.map { "\($0.0) \(Int($0.1 / .milliseconds(1))) ms" }.joined(separator: ", "), privacy: .public)"
+            )
+            Log.app.notice(
+                "Hung check after it answers: entered-folder=\(entered, privacy: .public) held-back=\(list.debugIsHeldBack(hung[0]), privacy: .public) recovered-in=\(Int(recovered / .milliseconds(1)), privacy: .public) ms hung-pictures=\(hungAfter, privacy: .public)/\(hungNames.count, privacy: .public) pile-pictures=\(pileAfter, privacy: .public) (was \(pile, privacy: .public))"
+            )
+            if !entered { problems.append("the folder didn't open once its volume answered") }
+            if list.debugIsHeldBack(hung[0]) { problems.append("the folder is still held back") }
+            if hungAfter < hungNames.count {
+                problems.append("\(hungNames.count - hungAfter) hung files got no picture")
+            }
+            if pileAfter < PileLayout.previewedItems(of: shelf.items).count {
+                problems.append("the pile has \(pileAfter) pictures")
+            }
+            if !over.isEmpty { problems.append("the main thread stalled: " + over.joined(separator: ", ")) }
+            shelf.close()
+        }
+    }
+#endif

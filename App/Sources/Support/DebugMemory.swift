@@ -322,8 +322,15 @@
             }
             let provider = ThumbnailProvider()
             let cancelledBefore = ThumbnailProvider.debugRequestsCancelled
-            let load = Task { await provider.thumbnail(for: large, side: 64, scale: 2) }
-            try? await Task.sleep(for: .milliseconds(30))
+            let runningBefore = ThumbnailProvider.debugRequestsRunning
+            let load = Task { await provider.load(large, side: 64, scale: 2) }
+            // Cancelled once Quick Look was asked: the file's look is read first.
+            for _ in 0..<200 where ThumbnailProvider.debugRequestsRunning <= runningBefore {
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            if ThumbnailProvider.debugRequestsRunning <= runningBefore {
+                problems.append("the load never asked Quick Look within a second")
+            }
             load.cancel()
             let result = await load.value
             let cancelled = ThumbnailProvider.debugRequestsCancelled - cancelledBefore

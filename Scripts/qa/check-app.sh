@@ -14,7 +14,7 @@ set -euo pipefail
 app=$1
 id=$2
 shift 2
-all="snapshot dock pin placement notch links services share intents restore late promise memory stalls watch actions"
+all="snapshot dock pin placement notch links services share intents restore late promise memory stalls hung watch actions"
 checks=${*:-$all}
 
 # Each check's launch arguments, the log line it ends with, and how long it may take.
@@ -36,6 +36,7 @@ describe() {
 	watch) arguments="-HoldallDebugWatch YES" end="Watch check done" seconds=120 ;;
 	actions) arguments="-HoldallDebugActions YES" end="Actions check done" seconds=90 ;;
 	stalls) arguments="-HoldallDebugStalls YES" end="Stall check done" seconds=180 ;;
+	hung) arguments="-HoldallDebugHung YES" end="Hung check done" seconds=90 ;;
 	*)
 		echo "No check called $1. There are: $all" >&2
 		exit 2

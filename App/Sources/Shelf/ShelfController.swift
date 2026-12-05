@@ -62,10 +62,8 @@ final class ShelfController {
     /// Bookmark batches still being made (`bookmarkAhead`). A pinned shelf's save waits for them.
     private var bookmarkingAhead = 0
     var isBookmarkingAhead: Bool { bookmarkingAhead > 0 }
-    /// Previews being made for the pile, by item.
+    /// Pictures being made for the pile, by item.
     private var pileLoads: [UUID: Task<Void, Never>] = [:]
-    /// Items the pile shows whose files have no preview to make: asked once, not on every change.
-    private var pileWithoutPreview: Set<UUID> = []
     /// Mouse monitors that collapse the item list on a click outside the shelf; empty while collapsed.
     private var outsideClickMonitors: [Any] = []
     private var clickRecognizer = ClickRecognizer()
@@ -133,7 +131,8 @@ final class ShelfController {
         itemList = ItemListView(thumbnails: thumbnails)
         itemList.mode = preferences.itemListMode
         shelfView = ShelfView(
-            frame: NSRect(origin: .zero, size: Self.size), appearance: appearance, itemList: itemList)
+            frame: NSRect(origin: .zero, size: Self.size), appearance: appearance, itemList: itemList,
+            pictures: thumbnails)
         panel.contentView = shelfView
         panel.hasShadow = !shelfView.backdropDrawsOwnShadow
         shelfView.label = label
@@ -256,6 +255,9 @@ final class ShelfController {
         }
         itemList.didDisappear()
         itemList.reset()
+        // A picture waits as long as its file's volume doesn't answer: none is wanted any more.
+        pileLoads.values.forEach { $0.cancel() }
+        pileLoads = [:]
         // Saved (archived, or kept pinned) while the items are still within reach: a file reachable only through
         // these tokens can't be bookmarked once they are gone.
         onClose?(self)
@@ -586,10 +588,9 @@ final class ShelfController {
             oldPaths.insert(item.url.path)
             items[index] = ShelfItem(id: item.id, url: url, origin: origin)
             replaced.append(items[index])
-            // A preview shown already is of the same file, so it stays. One still loading reads where the file was,
-            // and would find nothing and mark the item as having no preview for good: it starts again.
+            // A picture shown already is of the same file, so it stays. One still loading reads where the file was,
+            // and would find nothing: it starts again.
             pileLoads.removeValue(forKey: item.id)?.cancel()
-            pileWithoutPreview.remove(item.id)
         }
         guard !replaced.isEmpty else { return }
         // Access held for where they were is no use now: where they are is reached through the destination's. Paths
@@ -691,28 +692,30 @@ final class ShelfController {
         }
     }
 
-    /// Has content previews made for the items the pile shows and the one under them, each appearing as soon as it is
-    /// ready, and lets go of the others (`PreviewKeeping`): a shelf of a thousand pictures shows four.
+    /// Has pictures made for the items the pile shows and the one under them (content previews, or the files' own
+    /// icons), each appearing as soon as it is ready, and lets go of the others (`PreviewKeeping`): a shelf of a thousand
+    /// pictures shows four.
     private func updatePilePreviews() {
+        // A closed shelf shows nothing: a picture started now would have no one to stop it.
+        guard !isClosed else { return }
         let plan = PreviewKeeping.plan(
             wanted: PileLayout.previewedItems(of: items).map(\.id),
-            held: shelfView.thumbnailIDs.union(pileWithoutPreview), loading: Set(pileLoads.keys))
+            held: shelfView.pictureIDs, loading: Set(pileLoads.keys))
         for id in plan.stop {
             pileLoads.removeValue(forKey: id)?.cancel()
         }
-        shelfView.dropThumbnails(plan.drop)
-        pileWithoutPreview.subtract(plan.drop)
+        shelfView.dropPictures(plan.drop)
         let scale = panel.backingScaleFactor
         for id in plan.load {
             guard let item = items.first(where: { $0.id == id }) else { continue }
             pileLoads[id] = Task { [weak self, thumbnails] in
-                let image = await thumbnails.thumbnail(for: item.url, side: ShelfView.previewSide, scale: scale)
-                guard let self, !Task.isCancelled else { return }
+                // Waits as long as the file's volume doesn't answer; the pile shows what it can meanwhile.
+                let picture = await thumbnails.load(item.url, side: ShelfView.previewSide, scale: scale)
+                guard let self, let picture, !Task.isCancelled else { return }
                 pileLoads[id] = nil
-                if let image {
-                    shelfView.setThumbnail(image, for: id)
-                } else {
-                    pileWithoutPreview.insert(id)
+                // A stand-in isn't held, so the next change asks again.
+                if !picture.isStandIn {
+                    shelfView.setPicture(picture, for: id)
                 }
             }
         }

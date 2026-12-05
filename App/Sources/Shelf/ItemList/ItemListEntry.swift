@@ -6,14 +6,22 @@ struct ItemListEntry: Equatable, Sendable {
     let url: URL
     /// The shelf item this entry shows; `nil` for the contents of a folder.
     let item: ShelfItem?
-    /// A folder that can be opened in the list (packages such as apps count as files).
-    let isFolder: Bool
+    /// A folder that can be opened in the list (packages such as apps count as files); `nil` until known. A shelf
+    /// item's is learned from the disk, off the main thread (`ThumbnailProvider.look`).
+    let isFolder: Bool?
 
-    init(url: URL, item: ShelfItem?) {
+    init(url: URL, item: ShelfItem?, isFolder: Bool? = nil) {
         self.url = url
         self.item = item
-        let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
-        isFolder = values?.isDirectory == true && values?.isPackage != true
+        self.isFolder = isFolder
+    }
+
+    /// The entry for `url` inside a folder being listed, which asks the disk whether it is a folder itself: call it
+    /// off the main thread.
+    static func listed(_ url: URL) -> ItemListEntry {
+        let values = try? URL(fileURLWithPath: url.path).resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+        return ItemListEntry(
+            url: url, item: nil, isFolder: values.map { $0.isDirectory == true && $0.isPackage != true })
     }
 
     /// Stable across renames for shelf items, so selection survives a reload.
