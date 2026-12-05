@@ -19,6 +19,8 @@ protocol ShelfViewDelegate: AnyObject {
     func shelfViewDidRequestCopyAll(_ view: ShelfView)
     /// Space on a collapsed shelf: expand and open Quick Look.
     func shelfViewDidRequestQuickLook(_ view: ShelfView)
+    /// ⌘F on a collapsed shelf: expand and open the filter bar.
+    func shelfViewDidRequestFilter(_ view: ShelfView)
     /// ⌘← / ⌘→ on a collapsed shelf: dock toward that edge, or undock from the opposite edge.
     func shelfView(_ view: ShelfView, didRequestDock edge: EdgeDock.Edge)
     /// The user started moving the shelf, with a press at `time` (event time).
@@ -611,6 +613,16 @@ final class ShelfView: NSView {
         if modifiers == .command, key == "k" {
             delegate?.shelfViewDidRequestActions(self)
             return true
+        }
+        if modifiers == .command, key == "f" {
+            if isExpanded {
+                itemList.openFilter()
+                return true
+            }
+            if !items.isEmpty, !isEditingText {
+                delegate?.shelfViewDidRequestFilter(self)
+                return true
+            }
         }
         guard !isEditingText else { return super.performKeyEquivalent(with: event) }
         if modifiers == .command {

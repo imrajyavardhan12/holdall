@@ -921,6 +921,12 @@ extension ShelfController: ShelfViewDelegate {
         itemList.quickLookSelection(nil)
     }
 
+    func shelfViewDidRequestFilter(_ view: ShelfView) {
+        guard !items.isEmpty else { return }
+        expand()
+        itemList.openFilter()
+    }
+
     func shelfView(_ view: ShelfView, didRequestDock edge: EdgeDock.Edge) {
         dock(toward: edge)
     }

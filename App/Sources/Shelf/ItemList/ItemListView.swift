@@ -52,9 +52,13 @@ final class ItemListView: NSView {
     }
 
     private(set) var entries: [ItemListEntry] = []
+    /// Full sorted entries of the current view (top-level shelf or open folder), before applying `filterQuery`.
+    private var unfilteredEntries: [ItemListEntry] = []
     /// Where each entry's file is in `entries`. Each file is listed once: a shelf holds each item once, and a folder
     /// lists each child once.
     private var entryIndexes: [URL: Int] = [:]
+    private var isFilterOpen = false
+    private var filterQuery = ""
     private var shelfItems: [ShelfItem] = []
     /// Original listing order of the currently open folder, so switching back to Date Added restores it.
     private var folderEntries: [ItemListEntry] = []
@@ -112,9 +116,15 @@ final class ItemListView: NSView {
     private lazy var header = NSView()
     private lazy var backButton = NSButton()
     private lazy var titleField = PassthroughLabel(labelWithString: "")
+    private lazy var filterButton = NSButton()
     private lazy var sortButton = NSButton()
     private lazy var modeToggle = ModeToggle()
     private lazy var collapseButton = NSButton()
+    private lazy var filterBar = NSView()
+    private lazy var filterIcon = NSImageView()
+    private lazy var filterField = NSTextField()
+    private lazy var filterClearButton = NSButton()
+    private var filterBarHeightConstraint: NSLayoutConstraint?
     private lazy var footerField = PassthroughLabel(labelWithString: "")
     private lazy var activityBar = NSStackView()
     private lazy var activitySpinner = NSProgressIndicator()
@@ -257,6 +267,7 @@ final class ItemListView: NSView {
         finishRename()
         endQuickLook()
         closeActions(refocusing: false)
+        closeFilter(refocusing: false)
         cancelPendingOpen()
         for task in imageLoads.values { task.cancel() }
         for task in factsLoads.values { task.cancel() }
@@ -378,13 +389,28 @@ final class ItemListView: NSView {
 
     // MARK: Layout
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        if hasConfiguredSubviews {
+            updateFilterBarAppearance()
+        }
+    }
+
     private func configureSubviewsIfNeeded() {
         guard !hasConfiguredSubviews else { return }
         hasConfiguredSubviews = true
         configureSubviews()
         modeToggle.mode = mode
         renderSortButton()
+        renderFilterButton()
         renderChrome()
+    }
+
+    private func updateFilterBarAppearance() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            filterBar.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.06).cgColor
+            filterBar.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.45).cgColor
+        }
     }
 
     private func configureSubviews() {
@@ -400,6 +426,50 @@ final class ItemListView: NSView {
         titleField.lineBreakMode = .byTruncatingMiddle
         titleField.font = .systemFont(ofSize: 13, weight: .semibold)
         titleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        filterButton.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Filter Items")?
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
+        filterButton.isBordered = false
+        filterButton.imagePosition = .imageOnly
+        filterButton.target = self
+        filterButton.action = #selector(toggleFilterClicked)
+        filterButton.toolTip = "Filter Items (⌘F)"
+        renderFilterButton()
+
+        filterBar.wantsLayer = true
+        filterBar.layer?.cornerRadius = 7
+        filterBar.layer?.borderWidth = 0.5
+        filterBar.isHidden = true
+        updateFilterBarAppearance()
+
+        filterIcon.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
+        filterIcon.contentTintColor = .secondaryLabelColor
+
+        filterField.isBordered = false
+        filterField.drawsBackground = false
+        filterField.focusRingType = .none
+        filterField.font = .systemFont(ofSize: 12)
+        filterField.textColor = .labelColor
+        filterField.placeholderString = "Filter items…"
+        filterField.lineBreakMode = .byTruncatingTail
+        filterField.delegate = self
+        filterField.setAccessibilityLabel("Filter items")
+
+        filterClearButton.image = NSImage(
+            systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Clear Filter"
+        )?.withSymbolConfiguration(.init(pointSize: 12, weight: .regular))
+        filterClearButton.isBordered = false
+        filterClearButton.imagePosition = .imageOnly
+        filterClearButton.contentTintColor = .tertiaryLabelColor
+        filterClearButton.target = self
+        filterClearButton.action = #selector(clearFilterClicked)
+        filterClearButton.isHidden = true
+
+        for subview in [filterIcon, filterField, filterClearButton] {
+            subview.translatesAutoresizingMaskIntoConstraints = false
+            filterBar.addSubview(subview)
+        }
 
         sortButton.image = NSImage(systemSymbolName: "arrow.up.arrow.down", accessibilityDescription: "Sort Items")?
             .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
@@ -454,14 +524,17 @@ final class ItemListView: NSView {
         emptyField.font = .systemFont(ofSize: 13, weight: .medium)
         emptyField.textColor = .secondaryLabelColor
 
-        for subview in [backButton, titleField, sortButton, modeToggle, collapseButton] {
+        for subview in [backButton, titleField, filterButton, sortButton, modeToggle, collapseButton] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             header.addSubview(subview)
         }
-        for subview in [header, browserContainer, footerField, activityBar, emptyField] {
+        for subview in [header, filterBar, browserContainer, footerField, activityBar, emptyField] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             addSubview(subview)
         }
+
+        let filterHeight = filterBar.heightAnchor.constraint(equalToConstant: 0)
+        filterBarHeightConstraint = filterHeight
 
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: topAnchor),
@@ -476,7 +549,12 @@ final class ItemListView: NSView {
             titleField.centerXAnchor.constraint(equalTo: header.centerXAnchor).withPriority(.defaultLow),
             titleField.centerYAnchor.constraint(equalTo: collapseButton.centerYAnchor),
             titleField.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 6),
-            titleField.trailingAnchor.constraint(lessThanOrEqualTo: sortButton.leadingAnchor, constant: -6),
+            titleField.trailingAnchor.constraint(lessThanOrEqualTo: filterButton.leadingAnchor, constant: -6),
+
+            filterButton.centerYAnchor.constraint(equalTo: collapseButton.centerYAnchor),
+            filterButton.trailingAnchor.constraint(equalTo: sortButton.leadingAnchor, constant: -2),
+            filterButton.widthAnchor.constraint(equalToConstant: 22),
+            filterButton.heightAnchor.constraint(equalToConstant: 22),
 
             sortButton.centerYAnchor.constraint(equalTo: collapseButton.centerYAnchor),
             sortButton.trailingAnchor.constraint(equalTo: modeToggle.leadingAnchor, constant: -4),
@@ -488,7 +566,24 @@ final class ItemListView: NSView {
             modeToggle.centerYAnchor.constraint(equalTo: collapseButton.centerYAnchor),
             modeToggle.trailingAnchor.constraint(equalTo: collapseButton.leadingAnchor, constant: -6),
 
-            browserContainer.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 2),
+            filterBar.topAnchor.constraint(equalTo: header.bottomAnchor),
+            filterBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            filterBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            filterHeight,
+
+            filterIcon.leadingAnchor.constraint(equalTo: filterBar.leadingAnchor, constant: 8),
+            filterIcon.centerYAnchor.constraint(equalTo: filterBar.centerYAnchor),
+
+            filterField.leadingAnchor.constraint(equalTo: filterIcon.trailingAnchor, constant: 6),
+            filterField.trailingAnchor.constraint(equalTo: filterClearButton.leadingAnchor, constant: -4),
+            filterField.centerYAnchor.constraint(equalTo: filterBar.centerYAnchor),
+
+            filterClearButton.trailingAnchor.constraint(equalTo: filterBar.trailingAnchor, constant: -6),
+            filterClearButton.centerYAnchor.constraint(equalTo: filterBar.centerYAnchor),
+            filterClearButton.widthAnchor.constraint(equalToConstant: 16),
+            filterClearButton.heightAnchor.constraint(equalToConstant: 16),
+
+            browserContainer.topAnchor.constraint(equalTo: filterBar.bottomAnchor, constant: 4),
             browserContainer.leadingAnchor.constraint(equalTo: leadingAnchor),
             browserContainer.trailingAnchor.constraint(equalTo: trailingAnchor),
             browserContainer.bottomAnchor.constraint(equalTo: footerField.topAnchor, constant: -4),
@@ -541,9 +636,18 @@ final class ItemListView: NSView {
 
     // MARK: Entries
 
-    private func showEntries(_ newEntries: [ItemListEntry]) {
+    private func showEntries(_ allEntries: [ItemListEntry]) {
+        unfilteredEntries = allEntries
+        displayEntries(ItemFilter.filter(allEntries, query: filterQuery, name: \.sortName))
+    }
+
+    private func applyFilter() {
+        displayEntries(ItemFilter.filter(unfilteredEntries, query: filterQuery, name: \.sortName))
+    }
+
+    private func displayEntries(_ newEntries: [ItemListEntry]) {
         let selectedIDs = Set(
-            browser.selectedIndexes.compactMap { entries.indices.contains($0) ? entries[$0].id : nil })
+            (activeBrowser?.selectedIndexes ?? []).compactMap { entries.indices.contains($0) ? entries[$0].id : nil })
         renameEditor?.cancel()
         // Work for entries that are no longer shown (a folder left behind) is stopped.
         let shown = Set(newEntries.map(\.url))
@@ -659,8 +763,8 @@ final class ItemListView: NSView {
                 if sort == .size, factsLoads.isEmpty, !factsOrder.hasMore(of: entries.count),
                     renameEditor == nil, draggedEntries.isEmpty, palette == nil
                 {
-                    let reordered = ordered(entries)
-                    if reordered.map(\.id) != entries.map(\.id) {
+                    let reordered = ordered(unfilteredEntries)
+                    if reordered.map(\.id) != unfilteredEntries.map(\.id) {
                         showEntries(reordered)
                     }
                 }
@@ -680,7 +784,7 @@ final class ItemListView: NSView {
     }
 
     private var selectedEntries: [ItemListEntry] {
-        browser.selectedIndexes.compactMap { entries.indices.contains($0) ? entries[$0] : nil }
+        (activeBrowser?.selectedIndexes ?? []).compactMap { entries.indices.contains($0) ? entries[$0] : nil }
     }
 
     // MARK: Folders
@@ -688,6 +792,7 @@ final class ItemListView: NSView {
     private func enter(_ folder: URL) {
         cancelPendingOpen()
         finishRename()
+        closeFilter(refocusing: false)
         // A preview of what was listed would outlive it: the folder's entries arrive later.
         endQuickLook()
         navigation.enter(folder)
@@ -699,6 +804,7 @@ final class ItemListView: NSView {
         cancelPendingOpen()
         guard !navigation.isAtTop else { return }
         finishRename()
+        closeFilter(refocusing: false)
         endQuickLook()
         guard let leaving = navigation.goBack() else { return }
         lastVisibleIndexes = []
@@ -760,7 +866,11 @@ final class ItemListView: NSView {
     func reveal(itemIDs: Set<UUID>, saying message: String) {
         // A repeat of a link still loading has nothing to point at; the selection stays as it is.
         if navigation.isAtTop, !itemIDs.isEmpty {
-            let indexes = IndexSet(entries.indices.filter { entries[$0].item.map { itemIDs.contains($0.id) } == true })
+            var indexes = IndexSet(entries.indices.filter { entries[$0].item.map { itemIDs.contains($0.id) } == true })
+            if indexes.isEmpty, ItemFilter.isActive(filterQuery) {
+                closeFilter(refocusing: false)
+                indexes = IndexSet(entries.indices.filter { entries[$0].item.map { itemIDs.contains($0.id) } == true })
+            }
             browser.selectedIndexes = indexes
             if let first = indexes.first {
                 browser.scrollToEntry(at: first)
@@ -770,7 +880,8 @@ final class ItemListView: NSView {
     }
 
     private func select(_ url: URL) {
-        guard let index = entries.firstIndex(where: { $0.url.standardizedFileURL == url.standardizedFileURL }) else {
+        let target = Duplicates.comparablePath(of: url)
+        guard let index = entries.firstIndex(where: { Duplicates.comparablePath(of: $0.url) == target }) else {
             return
         }
         browser.selectedIndexes = [index]
@@ -822,7 +933,11 @@ final class ItemListView: NSView {
         if navigation.isLoading {
             emptyField.stringValue = "Loading…"
         } else if entries.isEmpty {
-            emptyField.stringValue = navigation.isAtTop ? "No Items" : "Empty Folder"
+            if ItemFilter.isActive(filterQuery) {
+                emptyField.stringValue = "No Matching Items"
+            } else {
+                emptyField.stringValue = navigation.isAtTop ? "No Items" : "Empty Folder"
+            }
         }
         emptyField.isHidden = !entries.isEmpty && !navigation.isLoading
         renderFooter()
@@ -855,7 +970,11 @@ final class ItemListView: NSView {
         let counted = selection.isEmpty ? entries : selection
         var parts: [String] = []
         if selection.isEmpty {
-            parts.append(entries.count == 1 ? "1 item" : "\(entries.count) items")
+            if ItemFilter.isActive(filterQuery) {
+                parts.append("\(entries.count) of \(unfilteredEntries.count) items")
+            } else {
+                parts.append(entries.count == 1 ? "1 item" : "\(entries.count) items")
+            }
         } else {
             parts.append("\(selection.count) of \(entries.count) selected")
         }
@@ -883,6 +1002,66 @@ final class ItemListView: NSView {
     private func modeChosen(_ chosen: ItemListMode) {
         mode = chosen
         delegate?.itemListView(self, didSwitchTo: chosen)
+    }
+
+    /// Opens the inline filter bar (⌘F) and focuses its text field.
+    func openFilter() {
+        guard renameEditor == nil, shelfNameEditor == nil else { return }
+        configureSubviewsIfNeeded()
+        closeActions(refocusing: false)
+        if !isFilterOpen {
+            isFilterOpen = true
+            filterBar.isHidden = false
+            filterBarHeightConstraint?.constant = 28
+            renderFilterButton()
+        }
+        window?.makeKey()
+        window?.makeFirstResponder(filterField)
+        if !filterField.stringValue.isEmpty {
+            filterField.currentEditor()?.selectAll(nil)
+        }
+    }
+
+    /// Closes and clears the inline filter bar.
+    func closeFilter(refocusing: Bool) {
+        let hadActiveQuery = ItemFilter.isActive(filterQuery)
+        let wasOpen = isFilterOpen
+        isFilterOpen = false
+        filterQuery = ""
+        if hasConfiguredSubviews {
+            filterField.stringValue = ""
+            filterClearButton.isHidden = true
+            filterBar.isHidden = true
+            filterBarHeightConstraint?.constant = 0
+            renderFilterButton()
+        }
+        if hadActiveQuery {
+            applyFilter()
+        }
+        if wasOpen, refocusing {
+            focus()
+        }
+    }
+
+    private func renderFilterButton() {
+        guard hasConfiguredSubviews else { return }
+        filterButton.contentTintColor = isFilterOpen ? .controlAccentColor : .secondaryLabelColor
+    }
+
+    @objc private func toggleFilterClicked() {
+        if isFilterOpen {
+            closeFilter(refocusing: true)
+        } else {
+            openFilter()
+        }
+    }
+
+    @objc private func clearFilterClicked() {
+        filterField.stringValue = ""
+        filterQuery = ""
+        filterClearButton.isHidden = true
+        applyFilter()
+        window?.makeFirstResponder(filterField)
     }
 
     private func renderSortButton() {
@@ -1261,11 +1440,15 @@ extension ItemListView: ItemBrowserHost {
             renameSelection(nil)
         case (51, []), (51, .command), (117, []):  // Delete, Command-Delete, Forward Delete
             removeSelection(nil)
-        case (53, []):  // Escape: an action running first, then the preview, then the folder, then the list
+        case (53, []):  // Escape: action → preview → filter → selection → folder → collapse
             if delegate?.itemListViewStopAction(self) == true {
                 return true
             } else if controlsQuickLook, QLPreviewPanel.shared()?.isVisible == true {
                 endQuickLook()
+            } else if isFilterOpen {
+                closeFilter(refocusing: true)
+            } else if !browser.selectedIndexes.isEmpty {
+                browser.selectedIndexes = []
             } else {
                 navigation.isAtTop ? collapse() : goBack()
             }
@@ -1277,6 +1460,7 @@ extension ItemListView: ItemBrowserHost {
             guard modifiers == .command else { return false }
             switch key {
             case "a": browser.selectedIndexes = IndexSet(entries.indices)
+            case "f": openFilter()
             case "o": openSelection(nil)
             case "r": revealSelection(nil)
             case "c": copy(nil)
@@ -1372,6 +1556,32 @@ extension ItemListView: @preconcurrency QLPreviewPanelDataSource, @preconcurrenc
             return .zero
         }
         return browser.imageFrameOnScreen(at: index) ?? .zero
+    }
+}
+
+extension ItemListView: NSTextFieldDelegate {
+    func controlTextDidChange(_ obj: Notification) {
+        guard (obj.object as? NSTextField) === filterField else { return }
+        filterQuery = filterField.stringValue
+        filterClearButton.isHidden = filterQuery.isEmpty
+        applyFilter()
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard control === filterField else { return false }
+        switch commandSelector {
+        case #selector(NSResponder.cancelOperation(_:)):
+            closeFilter(refocusing: true)
+            return true
+        case #selector(NSResponder.moveDown(_:)), #selector(NSResponder.insertNewline(_:)):
+            focus()
+            if selectedEntries.isEmpty, !entries.isEmpty {
+                browser.selectedIndexes = [0]
+            }
+            return true
+        default:
+            return false
+        }
     }
 }
 
