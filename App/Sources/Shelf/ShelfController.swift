@@ -102,6 +102,10 @@ final class ShelfController {
     private var pendingSlide: Bool?
     private var screenObserver: NSObjectProtocol?
     private var accessTokens: [SecurityScopedAccess]
+    /// Access tokens held for items removed by the user while they stay undoable (⌘Z); released on close.
+    private var undoAccessTokens: [SecurityScopedAccess] = []
+    private var removedLinkKeys: [UUID: String] = [:]
+    private var removalHistory = RemovalHistory()
     /// The address (`LinkIdentity` key) of each link item, and of links still being fetched, so a shelf
     /// holds each link once.
     private var itemForLink: [String: UUID] = [:]
@@ -141,6 +145,7 @@ final class ShelfController {
         panel = ShelfPanel(contentRect: NSRect(origin: .zero, size: Self.size))
         itemList = ItemListView(thumbnails: thumbnails)
         itemList.mode = preferences.itemListMode
+        itemList.sort = preferences.itemListSort
         shelfView = ShelfView(
             frame: NSRect(origin: .zero, size: Self.size), appearance: appearance, itemList: itemList,
             pictures: thumbnails)
@@ -274,6 +279,9 @@ final class ShelfController {
         // these tokens can't be bookmarked once they are gone.
         onClose?(self)
         accessTokens.removeAll()
+        undoAccessTokens.removeAll()
+        removedLinkKeys.removeAll()
+        removalHistory.removeAll()
     }
 
     /// Tells the coordinator something a pinned shelf saves changed. Not once closed: the shelf as it was then
@@ -302,6 +310,7 @@ final class ShelfController {
     func expand() {
         guard !isClosed, !isExpanded, !items.isEmpty else { return }
         itemList.mode = preferences.itemListMode
+        itemList.sort = preferences.itemListSort
         // Reopened while closing: start from where the panel is heading, not from a frame in between. A docked
         // shelf opens from where it shows slid out.
         var from = animatingTo ?? panel.frame
@@ -622,8 +631,16 @@ final class ShelfController {
     }
 
     /// Removes items from the shelf. Their files stay where they are.
-    private func remove(_ ids: Set<UUID>) {
+    /// - Parameter recordUndo: `true` for user-initiated removals ("Remove from Shelf", Delete), so ⌘Z can put them
+    ///   back along with their security-scoped access; `false` when items were moved away or trashed.
+    private func remove(_ ids: Set<UUID>, recordUndo: Bool = false) {
         guard !ids.isEmpty else { return }
+        if recordUndo {
+            removalHistory.record(removing: ids, from: items)
+            for (key, id) in itemForLink where ids.contains(id) {
+                removedLinkKeys[id] = key
+            }
+        }
         items.removeAll { ids.contains($0.id) }
         for id in ids {
             bookmarksMadeAhead[id] = nil
@@ -632,6 +649,10 @@ final class ShelfController {
         // Standardizing a path asks the disk: not for a thousand items when no access is held, as after most drops.
         if !accessTokens.isEmpty {
             let remaining = Set(items.map(\.url.standardizedFileURL))
+            if recordUndo {
+                let removedTokens = accessTokens.filter { !remaining.contains($0.fileURL.standardizedFileURL) }
+                undoAccessTokens.append(contentsOf: removedTokens)
+            }
             accessTokens.removeAll { !remaining.contains($0.fileURL.standardizedFileURL) }
         }
         shelfView.setItems(items)
@@ -641,6 +662,66 @@ final class ShelfController {
             collapse()
         }
         noteChange()
+    }
+
+    /// Restores the most recent user removal from this shelf (⌘Z).
+    func undoLastRemoval() {
+        guard !isClosed else { return }
+        while let batch = removalHistory.pop() {
+            let outcome = RemovalHistory.restore(batch, into: items)
+            guard !outcome.restored.isEmpty else { continue }
+            items = outcome.items
+            for restored in outcome.restored {
+                if let key = removedLinkKeys.removeValue(forKey: restored.id) {
+                    itemForLink[key] = restored.id
+                }
+            }
+            shelfView.setItems(items)
+            updatePilePreviews()
+            bookmarkAhead(outcome.restored)
+            noteChange()
+            let count = outcome.restored.count
+            let message = count == 1 ? "Restored 1 item" : "Restored \(count) items"
+            if isExpanded {
+                itemList.showReport(message, isError: false)
+            } else {
+                shelfView.showNotice(message)
+            }
+            return
+        }
+        NSSound.beep()
+    }
+
+    /// Pastes the clipboard's content onto this shelf (⌘V).
+    func pasteFromClipboard() {
+        guard !isClosed else { return }
+        guard let content = DroppedContent.read(from: .general) else {
+            NSSound.beep()
+            return
+        }
+        ingest(content)
+        shelfView.confirmDrop()
+    }
+
+    /// Docks the shelf toward `edge` (⌘← / ⌘→), or undocks if already docked on the opposite edge.
+    func dock(toward edge: EdgeDock.Edge) {
+        guard !isClosed, !isExpanded else { return }
+        if let current = dockedEdge, current != edge {
+            undock()
+            Haptics.align()
+            return
+        }
+        guard allowsDocking else {
+            NSSound.beep()
+            return
+        }
+        let currentFrame = animatingTo ?? panel.frame
+        if case .dock(let resolvedEdge, let docked) = EdgeDock.redocked(currentFrame, at: edge, screens: Self.screens) {
+            place(.dock(resolvedEdge, docked))
+            Haptics.align()
+        } else {
+            NSSound.beep()
+        }
     }
 
     /// Adds items that aren't on the shelf yet. The same file, or a link to the same address, is pointed
@@ -768,6 +849,34 @@ extension ShelfController: ShelfViewDelegate {
     func shelfViewDidTogglePin(_ view: ShelfView) {
         guard isPinned || canPin else { return }
         onPinChange?(self, !isPinned)
+    }
+
+    func shelfViewDidRequestPaste(_ view: ShelfView) {
+        pasteFromClipboard()
+    }
+
+    func shelfViewDidRequestUndo(_ view: ShelfView) {
+        undoLastRemoval()
+    }
+
+    func shelfViewDidRequestCopyAll(_ view: ShelfView) {
+        guard !items.isEmpty else {
+            NSSound.beep()
+            return
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects(items.map { $0.url as NSURL })
+        shelfView.showNotice(items.count == 1 ? "Copied 1 Item" : "Copied \(items.count) Items")
+    }
+
+    func shelfViewDidRequestQuickLook(_ view: ShelfView) {
+        guard !items.isEmpty else { return }
+        expand()
+        itemList.quickLookSelection(nil)
+    }
+
+    func shelfView(_ view: ShelfView, didRequestDock edge: EdgeDock.Edge) {
+        dock(toward: edge)
     }
 
     func shelfViewDidBeginMoving(_ view: ShelfView, time: TimeInterval) {
@@ -989,7 +1098,7 @@ extension ShelfController: ShelfViewDelegate {
 
 extension ShelfController: ItemListViewDelegate {
     func itemListView(_ view: ItemListView, removeItemsWithIDs ids: Set<UUID>) {
-        remove(ids)
+        remove(ids, recordUndo: true)
     }
 
     func itemListView(_ view: ItemListView, renameItemWithID id: UUID, to name: String) throws {
@@ -1017,6 +1126,10 @@ extension ShelfController: ItemListViewDelegate {
 
     func itemListView(_ view: ItemListView, didSwitchTo mode: ItemListMode) {
         preferences.itemListMode = mode
+    }
+
+    func itemListView(_ view: ItemListView, didSwitchSortTo sort: ItemSort) {
+        preferences.itemListSort = sort
     }
 
     func itemListViewDidRequestCollapse(_ view: ItemListView) {

@@ -9,6 +9,7 @@ protocol ItemListViewDelegate: AnyObject {
     func itemListView(_ view: ItemListView, renameItemWithID id: UUID, to name: String) throws
     func itemListView(_ view: ItemListView, didDragOutItemsWithIDs ids: Set<UUID>, operation: NSDragOperation)
     func itemListView(_ view: ItemListView, didSwitchTo mode: ItemListMode)
+    func itemListView(_ view: ItemListView, didSwitchSortTo sort: ItemSort)
     func itemListViewDidRequestCollapse(_ view: ItemListView)
     /// The actions offered for `entries` (ADR 0021).
     func itemListView(_ view: ItemListView, actionChoicesFor entries: [ItemListEntry]) -> [ActionRunner.Choice]
@@ -30,6 +31,14 @@ final class ItemListView: NSView {
             guard mode != oldValue else { return }
             installBrowser(keepingSelection: true)
             modeToggle.mode = mode
+        }
+    }
+
+    var sort: ItemSort = .added {
+        didSet {
+            guard sort != oldValue else { return }
+            renderSortButton()
+            reapplySort()
         }
     }
 
@@ -95,6 +104,7 @@ final class ItemListView: NSView {
     private let header = NSView()
     private let backButton = NSButton()
     private let titleField = PassthroughLabel(labelWithString: "")
+    private let sortButton = NSButton()
     private let modeToggle = ModeToggle()
     private let collapseButton = NSButton()
     private let footerField = PassthroughLabel(labelWithString: "")
@@ -165,8 +175,32 @@ final class ItemListView: NSView {
         shelfEntries = made
         if navigation.isAtTop {
             listingTask?.cancel()
-            showEntries(top)
+            showEntries(ordered(top))
         }
+    }
+
+    private func reapplySort() {
+        guard isShowing else { return }
+        if navigation.isAtTop {
+            applyShelfItems()
+        } else {
+            showEntries(ordered(entries))
+        }
+    }
+
+    private func ordered(_ items: [ItemListEntry]) -> [ItemListEntry] {
+        sort.ordered(
+            items,
+            name: \.displayName,
+            kind: { entry in
+                if let known = facts[entry.url]?.kind { return known }
+                let folder = isFolder(entry) ?? entry.url.pathExtension.isEmpty
+                let key = folder ? "/" : entry.url.pathExtension.lowercased()
+                let guessed = guessedKinds[key] ?? ItemFacts.guessedKind(of: entry.url, isFolder: folder)
+                guessedKinds[key] = guessed
+                return guessed
+            },
+            byteCount: { facts[$0.url]?.byteCount })
     }
 
     /// Call when the list comes into view: resumes loading previews and sizes that `reset` stopped.
@@ -333,6 +367,14 @@ final class ItemListView: NSView {
         titleField.font = .systemFont(ofSize: 13, weight: .semibold)
         titleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
+        sortButton.image = NSImage(systemSymbolName: "arrow.up.arrow.down", accessibilityDescription: "Sort Items")?
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
+        sortButton.isBordered = false
+        sortButton.imagePosition = .imageOnly
+        sortButton.target = self
+        sortButton.action = #selector(showSortMenu)
+        renderSortButton()
+
         modeToggle.onChange = { [weak self] mode in self?.modeChosen(mode) }
 
         collapseButton.image = NSImage(
@@ -354,7 +396,7 @@ final class ItemListView: NSView {
         emptyField.font = .systemFont(ofSize: 13, weight: .medium)
         emptyField.textColor = .secondaryLabelColor
 
-        for subview in [backButton, titleField, modeToggle, collapseButton] {
+        for subview in [backButton, titleField, sortButton, modeToggle, collapseButton] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             header.addSubview(subview)
         }
@@ -376,7 +418,12 @@ final class ItemListView: NSView {
             titleField.centerXAnchor.constraint(equalTo: header.centerXAnchor).withPriority(.defaultLow),
             titleField.centerYAnchor.constraint(equalTo: collapseButton.centerYAnchor),
             titleField.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 6),
-            titleField.trailingAnchor.constraint(lessThanOrEqualTo: modeToggle.leadingAnchor, constant: -6),
+            titleField.trailingAnchor.constraint(lessThanOrEqualTo: sortButton.leadingAnchor, constant: -6),
+
+            sortButton.centerYAnchor.constraint(equalTo: collapseButton.centerYAnchor),
+            sortButton.trailingAnchor.constraint(equalTo: modeToggle.leadingAnchor, constant: -4),
+            sortButton.widthAnchor.constraint(equalToConstant: 22),
+            sortButton.heightAnchor.constraint(equalToConstant: 22),
 
             collapseButton.topAnchor.constraint(equalTo: header.topAnchor, constant: 10),
             collapseButton.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -10),
@@ -618,7 +665,7 @@ final class ItemListView: NSView {
             guard let self, navigation.finishListing(listing) else { return }
             switch listed {
             case .success(let children):
-                showEntries(children)
+                showEntries(ordered(children))
                 if let child {
                     select(child)
                 }
@@ -750,6 +797,26 @@ final class ItemListView: NSView {
     private func modeChosen(_ chosen: ItemListMode) {
         mode = chosen
         delegate?.itemListView(self, didSwitchTo: chosen)
+    }
+
+    private func renderSortButton() {
+        sortButton.contentTintColor = sort == .added ? .secondaryLabelColor : .controlAccentColor
+        sortButton.toolTip = "Sort by \(sort.title)"
+        sortButton.setAccessibilityValue(sort.title)
+    }
+
+    @objc private func showSortMenu() {
+        let menu = NSMenu()
+        for option in ItemSort.allCases {
+            let item = ActionMenuItem(option.title) { [weak self] in
+                guard let self, option != sort else { return }
+                sort = option
+                delegate?.itemListView(self, didSwitchSortTo: option)
+            }
+            item.state = option == sort ? .on : .off
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sortButton.bounds.minY - 4), in: sortButton)
     }
 
     @objc private func collapse() {
@@ -1117,6 +1184,7 @@ extension ItemListView: ItemBrowserHost {
         default:
             guard modifiers == .command else { return false }
             switch key {
+            case "a": browser.selectedIndexes = IndexSet(entries.indices)
             case "o": openSelection(nil)
             case "r": revealSelection(nil)
             case "c": copy(nil)

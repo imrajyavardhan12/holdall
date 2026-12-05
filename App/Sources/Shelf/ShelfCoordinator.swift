@@ -87,6 +87,36 @@ final class ShelfCoordinator {
     /// Recently closed shelves, newest first.
     var recentShelves: [ArchivedShelf] { archive?.shelves ?? [] }
 
+    /// Removes one shelf from Recent Shelves and schedules storage cleanup for any files only it held.
+    @discardableResult
+    func removeRecent(id: UUID) -> Bool {
+        guard let archive else { return false }
+        do {
+            try archive.remove(id: id)
+            scheduleStorageCleanup()
+            return true
+        } catch {
+            Log.shelf.error("Could not remove recent shelf: \(error.logCode, privacy: .public)")
+            NSSound.beep()
+            return false
+        }
+    }
+
+    /// Clears all Recent Shelves and schedules storage cleanup for files no open or pinned shelf holds.
+    @discardableResult
+    func clearRecent() -> Bool {
+        guard let archive else { return false }
+        do {
+            try archive.removeAll()
+            scheduleStorageCleanup()
+            return true
+        } catch {
+            Log.shelf.error("Could not clear recent shelves: \(error.logCode, privacy: .public)")
+            NSSound.beep()
+            return false
+        }
+    }
+
     /// Pinned shelves in the order they were pinned, and whether each is showing. `nil` when they are unavailable.
     var pinnedShelves: [(shelf: PinnedShelf, isOpen: Bool)]? {
         pinned.map { store in

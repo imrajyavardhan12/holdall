@@ -70,6 +70,7 @@ final class Preferences: ObservableObject {
         static let shelfAppearance = "shelfAppearance"
         static let fetchesLinkPreviews = "fetchesLinkPreviews"
         static let itemListMode = "itemListMode"
+        static let itemListSort = "itemListSort"
         static let collapsesItemListOnOutsideClick = "collapsesItemListOnOutsideClick"
         static let usesKeyboardShortcuts = "usesKeyboardShortcuts"
         static let docksShelves = "docksShelves"
@@ -146,6 +147,12 @@ final class Preferences: ObservableObject {
     var itemListMode: ItemListMode {
         get { defaults.string(forKey: Key.itemListMode).flatMap(ItemListMode.init) ?? .grid }
         set { defaults.set(newValue.rawValue, forKey: Key.itemListMode) }
+    }
+
+    /// How the item list orders entries, shared across shelves.
+    var itemListSort: ItemSort {
+        get { defaults.string(forKey: Key.itemListSort).flatMap(ItemSort.init) ?? .added }
+        set { defaults.set(newValue.rawValue, forKey: Key.itemListSort) }
     }
 
     /// Collapse an open item list when the user clicks anywhere outside its shelf. On by default.

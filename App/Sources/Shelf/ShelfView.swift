@@ -11,6 +11,16 @@ protocol ShelfViewDelegate: AnyObject {
     func shelfViewDidRequestExpand(_ view: ShelfView)
     /// The pin button on the collapsed shelf was clicked.
     func shelfViewDidTogglePin(_ view: ShelfView)
+    /// ⌘V: paste the clipboard's content onto this shelf.
+    func shelfViewDidRequestPaste(_ view: ShelfView)
+    /// ⌘Z: restore items last removed from this shelf.
+    func shelfViewDidRequestUndo(_ view: ShelfView)
+    /// ⌘C on a collapsed shelf: copy every item on it.
+    func shelfViewDidRequestCopyAll(_ view: ShelfView)
+    /// Space on a collapsed shelf: expand and open Quick Look.
+    func shelfViewDidRequestQuickLook(_ view: ShelfView)
+    /// ⌘← / ⌘→ on a collapsed shelf: dock toward that edge, or undock from the opposite edge.
+    func shelfView(_ view: ShelfView, didRequestDock edge: EdgeDock.Edge)
     /// The user started moving the shelf, with a press at `time` (event time).
     func shelfViewDidBeginMoving(_ view: ShelfView, time: TimeInterval)
     /// The pointer has traveled `translation` (screen points, y up) since the press. It keeps counting while the
@@ -584,13 +594,74 @@ final class ShelfView: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    /// ⌘K opens the command palette, from the pile or the open list.
+    override var acceptsFirstResponder: Bool { !isExpanded }
+
+    /// Whether a text field editor (rename, command palette search) currently owns keyboard focus.
+    private var isEditingText: Bool {
+        window?.firstResponder is NSTextView
+    }
+
+    /// Keyboard shortcuts that work on the shelf: ⌘K (palette), ⌘V (paste), ⌘Z (undo remove), plus ⌘C and ⌘←/⌘→
+    /// while collapsed. Never intercepts text editing in a rename field or the palette search box.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard event.type == .keyDown else { return super.performKeyEquivalent(with: event) }
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        guard event.type == .keyDown, modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "k"
-        else { return super.performKeyEquivalent(with: event) }
-        delegate?.shelfViewDidRequestActions(self)
-        return true
+        let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        if modifiers == .command, key == "k" {
+            delegate?.shelfViewDidRequestActions(self)
+            return true
+        }
+        guard !isEditingText else { return super.performKeyEquivalent(with: event) }
+        if modifiers == .command {
+            switch key {
+            case "v":
+                delegate?.shelfViewDidRequestPaste(self)
+                return true
+            case "z":
+                delegate?.shelfViewDidRequestUndo(self)
+                return true
+            case "c" where !isExpanded:
+                delegate?.shelfViewDidRequestCopyAll(self)
+                return true
+            default:
+                break
+            }
+            if !isExpanded {
+                switch Int(event.keyCode) {
+                case 123:  // Command-Left
+                    delegate?.shelfView(self, didRequestDock: .left)
+                    return true
+                case 124:  // Command-Right
+                    delegate?.shelfView(self, didRequestDock: .right)
+                    return true
+                default:
+                    break
+                }
+            }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard !isExpanded, captionEditor == nil, !isEditingText else {
+            super.keyDown(with: event)
+            return
+        }
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        guard modifiers.isEmpty else {
+            super.keyDown(with: event)
+            return
+        }
+        switch Int(event.keyCode) {
+        case 49:  // Space
+            delegate?.shelfViewDidRequestQuickLook(self)
+        case 36, 76:  // Return, Enter
+            delegate?.shelfViewDidRequestExpand(self)
+        case 53:  // Escape
+            delegate?.shelfViewDidRequestClose(self)
+        default:
+            super.keyDown(with: event)
+        }
     }
 
     /// Collapsed, routes every click to this view except clicks on the close and expand buttons, so
@@ -614,6 +685,10 @@ final class ShelfView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         cancelMoving(at: event.timestamp)
+        if !isExpanded, captionEditor == nil {
+            window?.makeKey()
+            window?.makeFirstResponder(self)
+        }
         mouseDownEvent = event
         dragHasStarted = false
         travel = .zero
@@ -653,9 +728,13 @@ final class ShelfView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        let shouldExpand = !isExpanded && !dragHasStarted && !isMovingWindow && event.clickCount == 2 && !items.isEmpty
         mouseDownEvent = nil
         dragHasStarted = false
         endMoving(at: event.timestamp, freely: event.modifierFlags.contains(.command))
+        if shouldExpand {
+            delegate?.shelfViewDidRequestExpand(self)
+        }
     }
 
     /// Where the pointer was when `event` happened, in screen coordinates (origin at the bottom left of the main

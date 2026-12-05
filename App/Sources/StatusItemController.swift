@@ -24,6 +24,17 @@ final class StatusItemController: NSObject {
 
         updateIcon()
         coordinator.onOpenShelvesChange = { [weak self] in self?.updateIcon() }
+        if let button = statusItem.button {
+            let dropView = StatusDropView(frame: button.bounds)
+            dropView.autoresizingMask = [.width, .height]
+            dropView.onHighlightChange = { [weak button] highlighted in
+                button?.highlight(highlighted)
+            }
+            dropView.onDrop = { [weak coordinator] content in
+                coordinator?.openShelf(holding: content, at: nil)
+            }
+            button.addSubview(dropView)
+        }
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
@@ -83,7 +94,7 @@ final class StatusItemController: NSObject {
         }
     }
 
-    /// The most recently closed shelves; choosing one reopens it.
+    /// The most recently closed shelves; choosing one reopens it, Option-clicking forgets it.
     private func recentItems() -> [NSMenuItem] {
         let recent = coordinator.recentShelves.prefix(Self.recentLimit)
         guard !recent.isEmpty else {
@@ -91,15 +102,28 @@ final class StatusItemController: NSObject {
         }
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .short
-        return recent.map { shelf in
+        var items: [NSMenuItem] = []
+        for shelf in recent {
             let label = shelf.label ?? ShelfLabel()
-            let entry = item(
-                label.title(forItemsNamed: shelf.items.map(\.displayName)), action: #selector(restoreRecentShelf(_:)))
+            let baseTitle = label.title(forItemsNamed: shelf.items.map(\.displayName))
+            let title =
+                label.name != nil && shelf.items.count > 1 ? "\(baseTitle) (\(shelf.items.count))" : baseTitle
+            let entry = item(title, action: #selector(restoreRecentShelf(_:)))
             entry.representedObject = shelf.id
-            entry.toolTip = "Closed \(formatter.localizedString(for: shelf.closedAt, relativeTo: Date()))"
+            entry.toolTip =
+                "Closed \(formatter.localizedString(for: shelf.closedAt, relativeTo: Date())) — hold ⌥ to remove"
             entry.image = label.color.map(ShelfController.swatch(for:))
-            return entry
+            items.append(entry)
+
+            let remove = item("Remove “\(baseTitle)”", action: #selector(removeRecentShelf(_:)))
+            remove.representedObject = shelf.id
+            remove.isAlternate = true
+            remove.keyEquivalentModifierMask = .option
+            items.append(remove)
         }
+        items.append(.separator())
+        items.append(item("Clear Recent Shelves", action: #selector(clearRecentShelves)))
+        return items
     }
 
     private static let recentLimit = 10
@@ -165,6 +189,15 @@ final class StatusItemController: NSObject {
         }
     }
 
+    @objc private func removeRecentShelf(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID else { return }
+        coordinator.removeRecent(id: id)
+    }
+
+    @objc private func clearRecentShelves() {
+        coordinator.clearRecent()
+    }
+
     @objc private func closeAllShelves() {
         coordinator.closeAll()
     }
@@ -193,5 +226,62 @@ extension KeyboardShortcut.Modifiers {
         if contains(.shift) { flags.insert(.shift) }
         if contains(.command) { flags.insert(.command) }
         return flags
+    }
+}
+
+/// Overlay on the menu-bar button that accepts dragged content and opens a shelf with it, while passing clicks
+/// straight through to the button so the menu opens normally.
+@MainActor
+private final class StatusDropView: NSView {
+    var onHighlightChange: ((Bool) -> Void)?
+    var onDrop: ((DroppedContent) -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        registerForDraggedTypes(DroppedContent.acceptedTypes)
+        setAccessibilityElement(false)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        superview?.mouseDown(with: event)
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        superview?.rightMouseDown(with: event)
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let operation = DroppedContent.dropOperation(allowedBySource: sender.draggingSourceOperationMask)
+        if operation != [] {
+            Haptics.align()
+            onHighlightChange?(true)
+        }
+        return operation
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        DroppedContent.dropOperation(allowedBySource: sender.draggingSourceOperationMask)
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        onHighlightChange?(false)
+    }
+
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        onHighlightChange?(false)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        onHighlightChange?(false)
+        guard let content = DroppedContent.read(from: sender.draggingPasteboard) else { return false }
+        Log.shelf.notice("Menu-bar drop accepted as \(content.kind, privacy: .public)")
+        Haptics.confirm()
+        onDrop?(content)
+        return true
     }
 }
