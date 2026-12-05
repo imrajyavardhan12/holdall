@@ -108,6 +108,10 @@ final class ItemListView: NSView {
     private let modeToggle = ModeToggle()
     private let collapseButton = NSButton()
     private let footerField = PassthroughLabel(labelWithString: "")
+    private let activityBar = NSStackView()
+    private let activitySpinner = NSProgressIndicator()
+    private let activityField = PassthroughLabel(labelWithString: "")
+    private let stopActionButton = NSButton()
     private let emptyField = PassthroughLabel(labelWithString: "")
     private let grid = ItemGridBrowser()
     private let table = ItemTableBrowser()
@@ -392,6 +396,30 @@ final class ItemListView: NSView {
         footerField.font = .systemFont(ofSize: 11)
         footerField.textColor = .secondaryLabelColor
 
+        activitySpinner.style = .spinning
+        activitySpinner.controlSize = .mini
+        activitySpinner.isDisplayedWhenStopped = false
+
+        activityField.font = .systemFont(ofSize: 11, weight: .medium)
+        activityField.textColor = .labelColor
+        activityField.lineBreakMode = .byTruncatingTail
+
+        stopActionButton.title = "Stop"
+        stopActionButton.bezelStyle = .inline
+        stopActionButton.controlSize = .mini
+        stopActionButton.font = .systemFont(ofSize: 10.5, weight: .semibold)
+        stopActionButton.target = self
+        stopActionButton.action = #selector(stopActionClicked)
+        stopActionButton.toolTip = "Stop running action (Esc)"
+
+        activityBar.orientation = .horizontal
+        activityBar.alignment = .centerY
+        activityBar.spacing = 6
+        activityBar.addArrangedSubview(activitySpinner)
+        activityBar.addArrangedSubview(activityField)
+        activityBar.addArrangedSubview(stopActionButton)
+        activityBar.isHidden = true
+
         emptyField.alignment = .center
         emptyField.font = .systemFont(ofSize: 13, weight: .medium)
         emptyField.textColor = .secondaryLabelColor
@@ -400,7 +428,7 @@ final class ItemListView: NSView {
             subview.translatesAutoresizingMaskIntoConstraints = false
             header.addSubview(subview)
         }
-        for subview in [header, browserContainer, footerField, emptyField] {
+        for subview in [header, browserContainer, footerField, activityBar, emptyField] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             addSubview(subview)
         }
@@ -438,6 +466,11 @@ final class ItemListView: NSView {
             footerField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             footerField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
             footerField.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+
+            activityBar.centerXAnchor.constraint(equalTo: centerXAnchor),
+            activityBar.centerYAnchor.constraint(equalTo: footerField.centerYAnchor),
+            activityBar.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 14),
+            activityBar.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -14),
 
             emptyField.centerXAnchor.constraint(equalTo: browserContainer.centerXAnchor),
             emptyField.centerYAnchor.constraint(equalTo: browserContainer.centerYAnchor),
@@ -751,10 +784,16 @@ final class ItemListView: NSView {
 
     private func renderFooter() {
         if let activityMessage {
-            footerField.stringValue = activityMessage
-            footerField.textColor = .labelColor
+            footerField.isHidden = true
+            activityBar.isHidden = false
+            activityField.stringValue = activityMessage
+            activitySpinner.startAnimation(nil)
+            stopActionButton.isEnabled = !activityMessage.hasPrefix("Stopping")
             return
         }
+        activitySpinner.stopAnimation(nil)
+        activityBar.isHidden = true
+        footerField.isHidden = false
         if let statusMessage {
             footerField.stringValue = statusMessage
             footerField.textColor = statusIsError ? .systemRed : .labelColor
@@ -821,6 +860,10 @@ final class ItemListView: NSView {
 
     @objc private func collapse() {
         delegate?.itemListViewDidRequestCollapse(self)
+    }
+
+    @objc private func stopActionClicked() {
+        _ = delegate?.itemListViewStopAction(self)
     }
 
     // MARK: Actions
@@ -998,6 +1041,7 @@ final class ItemListView: NSView {
         palette = (view, targets)
         let subject = targets.count == 1 ? "“\(targets[0].displayName)”" : "\(targets.count) items"
         view.show(choices, for: subject)
+        view.animateIn()
         view.focus()
     }
 

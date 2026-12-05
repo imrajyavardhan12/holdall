@@ -13,11 +13,12 @@ final class CommandPaletteView: NSView {
     private let searchField = NSSearchField()
     private let scrollView = NSScrollView()
     private let table = PaletteTable()
+    private let emptyLabel = NSTextField(labelWithString: "No matching actions")
     private var choices: [ActionRunner.Choice] = []
     private var shown: [ActionRunner.Choice] = []
 
-    private static let rowHeight: CGFloat = 26
-    private static let rowWithReasonHeight: CGFloat = 40
+    private static let rowHeight: CGFloat = 28
+    private static let rowWithReasonHeight: CGFloat = 42
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -41,6 +42,17 @@ final class CommandPaletteView: NSView {
         window?.makeFirstResponder(searchField)
     }
 
+    /// Subtle entrance animation when the palette opens, respecting Reduce Motion.
+    func animateIn() {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        alphaValue = 0
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.12
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            animator().alphaValue = 1
+        }
+    }
+
     #if DEBUG
         /// What is listed, for the QA hook and snapshots.
         var debugTitles: [String] { shown.map(\.title) }
@@ -56,13 +68,14 @@ final class CommandPaletteView: NSView {
         backdrop.blendingMode = .withinWindow
         backdrop.state = .active
         backdrop.wantsLayer = true
-        backdrop.layer?.cornerRadius = 12
+        backdrop.layer?.cornerRadius = 14
+        backdrop.layer?.cornerCurve = .continuous
         backdrop.layer?.masksToBounds = true
         backdrop.layer?.borderWidth = 0.5
         backdrop.layer?.borderColor = NSColor.separatorColor.cgColor
 
         searchField.focusRingType = .none
-        searchField.font = .systemFont(ofSize: 14)
+        searchField.font = .systemFont(ofSize: 13.5)
         searchField.delegate = self
         searchField.sendsSearchStringImmediately = true
         searchField.setAccessibilityLabel("Search actions")
@@ -79,17 +92,23 @@ final class CommandPaletteView: NSView {
         table.target = self
         table.action = #selector(clicked)
         table.refusesFirstResponder = true
+        table.onHoverRow = { [weak self] row in self?.select(row) }
         table.setAccessibilityLabel("Actions")
         scrollView.documentView = table
         scrollView.drawsBackground = false
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
 
+        emptyLabel.font = .systemFont(ofSize: 12.5, weight: .medium)
+        emptyLabel.textColor = .secondaryLabelColor
+        emptyLabel.alignment = .center
+        emptyLabel.isHidden = true
+
         addSubview(backdrop)
-        for view in [searchField, scrollView] {
+        for view in [searchField, scrollView, emptyLabel] {
             backdrop.addSubview(view)
         }
-        for view in [backdrop, searchField, scrollView] {
+        for view in [backdrop, searchField, scrollView, emptyLabel] {
             view.translatesAutoresizingMaskIntoConstraints = false
         }
         NSLayoutConstraint.activate([
@@ -104,6 +123,8 @@ final class CommandPaletteView: NSView {
             scrollView.leadingAnchor.constraint(equalTo: backdrop.leadingAnchor, constant: 6),
             scrollView.trailingAnchor.constraint(equalTo: backdrop.trailingAnchor, constant: -6),
             scrollView.bottomAnchor.constraint(equalTo: backdrop.bottomAnchor, constant: -6),
+            emptyLabel.centerXAnchor.constraint(equalTo: scrollView.centerXAnchor),
+            emptyLabel.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor),
         ])
     }
 
@@ -114,6 +135,7 @@ final class CommandPaletteView: NSView {
         let order = ActionSearch.rank(searchField.stringValue, candidates, recent: ActionRunner.recent)
         let byAction = Dictionary(choices.map { ($0.action, $0) }, uniquingKeysWith: { first, _ in first })
         shown = order.compactMap { byAction[$0] }
+        emptyLabel.isHidden = !shown.isEmpty
         table.reloadData()
         let first = shown.firstIndex(where: \.isEnabled) ?? (shown.isEmpty ? nil : 0)
         select(first)
@@ -198,9 +220,32 @@ extension CommandPaletteView: NSTableViewDataSource, NSTableViewDelegate {
     }
 }
 
-/// A table that never takes the keyboard from the search field.
+/// A table that never takes the keyboard from the search field, and highlights the row under the pointer.
 private final class PaletteTable: NSTableView {
+    var onHoverRow: ((Int) -> Void)?
+    private var hoveredRow = -1
+
     override var acceptsFirstResponder: Bool { false }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(
+            NSTrackingArea(
+                rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                owner: self))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let row = row(at: convert(event.locationInWindow, from: nil))
+        guard row >= 0, row != hoveredRow else { return }
+        hoveredRow = row
+        onHoverRow?(row)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hoveredRow = -1
+    }
 }
 
 /// The chosen row, in the accent color as a menu shows it, whether or not the table has the keyboard (it never does:
@@ -213,34 +258,54 @@ private final class PaletteRowView: NSTableRowView {
 
     override func drawSelection(in dirtyRect: NSRect) {
         NSColor.selectedContentBackgroundColor.setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 0), xRadius: 6, yRadius: 6).fill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 0), xRadius: 7, yRadius: 7).fill()
     }
 }
 
 private final class PaletteCell: NSTableCellView {
     static let identifier = NSUserInterfaceItemIdentifier("PaletteCell")
+    private let iconView = NSImageView()
     private let title = NSTextField(labelWithString: "")
     private let reason = NSTextField(labelWithString: "")
+    private let shortcut = NSTextField(labelWithString: "")
 
     init() {
         super.init(frame: .zero)
         identifier = Self.identifier
+        iconView.imageScaling = .scaleProportionallyDown
+        iconView.setContentHuggingPriority(.required, for: .horizontal)
+
         title.font = .systemFont(ofSize: 13)
         title.lineBreakMode = .byTruncatingTail
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
         reason.font = .systemFont(ofSize: 11)
         reason.textColor = .secondaryLabelColor
         reason.lineBreakMode = .byTruncatingTail
         reason.maximumNumberOfLines = 1
-        let stack = NSStackView(views: [title, reason])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 1
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
+
+        shortcut.font = .systemFont(ofSize: 11, weight: .medium)
+        shortcut.alignment = .right
+        shortcut.setContentHuggingPriority(.required, for: .horizontal)
+        shortcut.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let textStack = NSStackView(views: [title, reason])
+        textStack.orientation = .vertical
+        textStack.alignment = .leading
+        textStack.spacing = 1
+
+        let row = NSStackView(views: [iconView, textStack, shortcut])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 8
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
-            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            iconView.widthAnchor.constraint(equalToConstant: 16),
+            iconView.heightAnchor.constraint(equalToConstant: 16),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            row.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
         textField = title
     }
@@ -252,7 +317,7 @@ private final class PaletteCell: NSTableCellView {
 
     private var isEnabled = true
 
-    /// On the chosen row, text in the colors that read on the accent color.
+    /// On the chosen row, text and icons in the colors that read on the accent color.
     override var backgroundStyle: NSView.BackgroundStyle {
         didSet { applyColors() }
     }
@@ -263,11 +328,23 @@ private final class PaletteCell: NSTableCellView {
             chosen
             ? .alternateSelectedControlTextColor.withAlphaComponent(isEnabled ? 1 : 0.6)
             : isEnabled ? .labelColor : .tertiaryLabelColor
+        iconView.contentTintColor =
+            chosen
+            ? .alternateSelectedControlTextColor.withAlphaComponent(isEnabled ? 0.9 : 0.5)
+            : isEnabled ? .secondaryLabelColor : .tertiaryLabelColor
+        shortcut.textColor =
+            chosen
+            ? .alternateSelectedControlTextColor.withAlphaComponent(0.8)
+            : .tertiaryLabelColor
         reason.textColor = chosen ? .alternateSelectedControlTextColor.withAlphaComponent(0.8) : .secondaryLabelColor
     }
 
     func show(_ choice: ActionRunner.Choice) {
+        iconView.image = NSImage(systemSymbolName: choice.action.symbolName, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 12, weight: .medium))
         title.stringValue = choice.title
+        shortcut.stringValue = choice.action.shortcutHint ?? ""
+        shortcut.isHidden = choice.action.shortcutHint == nil || choice.refusal != nil
         isEnabled = choice.isEnabled
         applyColors()
         reason.stringValue = choice.refusal ?? ""

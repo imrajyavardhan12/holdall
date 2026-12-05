@@ -46,8 +46,28 @@ final class ActionRunner {
     /// Whether the action running was asked to stop.
     private var stopRequested = false
 
-    /// Actions run lately, most recent first, across shelves: the palette ranks them first among equal matches.
-    private(set) static var recent: [ShelfAction] = []
+    /// Actions run lately, most recent first, across shelves and launches: the palette ranks them first among equal
+    /// matches. Unreadable data from a newer version is left alone rather than overwritten.
+    private static let recentKey = "recentActions"
+    private static var recentStorage: (store: RecentActions, writable: Bool) = {
+        guard let data = UserDefaults.standard.data(forKey: recentKey) else {
+            return (RecentActions(), true)
+        }
+        do {
+            return (try RecentActions(data: data), true)
+        } catch {
+            Log.actions.error("Saved recent actions unreadable: \(error.logCode, privacy: .public)")
+            return (RecentActions(), false)
+        }
+    }()
+
+    static var recent: [ShelfAction] { recentStorage.store.actions }
+
+    private static func recordRecent(_ action: ShelfAction) {
+        recentStorage.store.record(action)
+        guard recentStorage.writable, let data = try? recentStorage.store.encoded() else { return }
+        UserDefaults.standard.set(data, forKey: recentKey)
+    }
 
     init(storage: ItemStorage, savedFolders: SavedFolders?) {
         self.storage = storage
@@ -86,7 +106,7 @@ final class ActionRunner {
             NSSound.beep()
             return
         }
-        Self.recent = [action] + Self.recent.filter { $0 != action }.prefix(19)
+        Self.recordRecent(action)
         let chosen = eligible.map { targets[$0] }
         let skippedOutcomes = skipped.map { FileTransfer.Outcome.skipped($0.reason) }
         Log.actions.notice("Running \(action.logName, privacy: .public) on \(chosen.count, privacy: .public) item(s)")
@@ -101,7 +121,7 @@ final class ActionRunner {
         case .copyText:
             start("Copying text…", cancelsTask: true) { [weak self] in await self?.copyText(of: chosen.map(\.url)) }
         case .compress:
-            start("Compressing \(Self.count(chosen.count))… Esc stops", cancelsTask: true) { [weak self] in
+            start("Compressing \(Self.count(chosen.count))…", cancelsTask: true) { [weak self] in
                 await self?.compress(chosen.map(\.url))
             }
         case .moveToTrash:
@@ -280,7 +300,7 @@ final class ActionRunner {
             folder = opened
             place = "to “\(name)”"
         }
-        show("\(mode == .copy ? "Copying" : "Moving") \(Self.count(targets.count))… Esc stops")
+        show("\(mode == .copy ? "Copying" : "Moving") \(Self.count(targets.count))…")
         let urls = targets.map(\.url)
         let stopping = stopping
         // Waited for to the end, even if this task were cancelled (an unstructured task isn't): the shelf must learn

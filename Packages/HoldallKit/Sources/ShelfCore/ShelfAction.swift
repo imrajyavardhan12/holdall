@@ -72,6 +72,79 @@ public enum ShelfAction: Hashable, Sendable {
         default: false
         }
     }
+
+    /// SF Symbol shown beside the action in the command palette.
+    public var symbolName: String {
+        switch self {
+        case .open: "arrow.up.forward.square"
+        case .quickLook: "eye"
+        case .showInFinder: "folder"
+        case .rename: "pencil"
+        case .removeFromShelf: "minus.circle"
+        case .copyPath: "doc.on.clipboard"
+        case .copyText: "text.alignleft"
+        case .compress: "archivebox"
+        case .moveToTrash: "trash"
+        case .copy: "doc.on.doc"
+        case .move: "arrow.right.circle"
+        }
+    }
+
+    /// Shortcut hint shown on the right of the action in the command palette, when the item list has one for it.
+    public var shortcutHint: String? {
+        switch self {
+        case .open: "⌘O"
+        case .quickLook: "Space"
+        case .showInFinder: "⌘R"
+        case .rename: "↩"
+        case .removeFromShelf: "⌫"
+        default: nil
+        }
+    }
+
+    /// Stable string token for persisting recent actions across launches.
+    public var storageKey: String {
+        switch self {
+        case .open: "open"
+        case .quickLook: "quickLook"
+        case .showInFinder: "showInFinder"
+        case .rename: "rename"
+        case .removeFromShelf: "removeFromShelf"
+        case .copyPath: "copyPath"
+        case .copyText: "copyText"
+        case .compress: "compress"
+        case .moveToTrash: "moveToTrash"
+        case .copy(to: .choose): "copy:choose"
+        case .move(to: .choose): "move:choose"
+        case .copy(to: .saved(let id)): "copy:\(id.uuidString)"
+        case .move(to: .saved(let id)): "move:\(id.uuidString)"
+        }
+    }
+
+    /// Decodes a `storageKey`, returning `nil` for unknown actions from another version.
+    public init?(storageKey: String) {
+        switch storageKey {
+        case "open": self = .open
+        case "quickLook": self = .quickLook
+        case "showInFinder": self = .showInFinder
+        case "rename": self = .rename
+        case "removeFromShelf": self = .removeFromShelf
+        case "copyPath": self = .copyPath
+        case "copyText": self = .copyText
+        case "compress": self = .compress
+        case "moveToTrash": self = .moveToTrash
+        case "copy:choose": self = .copy(to: .choose)
+        case "move:choose": self = .move(to: .choose)
+        default:
+            if storageKey.hasPrefix("copy:"), let id = UUID(uuidString: String(storageKey.dropFirst(5))) {
+                self = .copy(to: .saved(id))
+            } else if storageKey.hasPrefix("move:"), let id = UUID(uuidString: String(storageKey.dropFirst(5))) {
+                self = .move(to: .saved(id))
+            } else {
+                return nil
+            }
+        }
+    }
 }
 
 /// What an action needs to know about an item to decide whether it applies, without asking the disk.
