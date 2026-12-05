@@ -240,7 +240,8 @@ final class ShelfCoordinator {
         }
 
         let shelf = makeShelf(
-            id: saved.id, items: restored.items, accessTokens: restored.accessTokens, label: saved.label ?? ShelfLabel()
+            id: saved.id, items: restored.items, accessTokens: restored.accessTokens, bookmarks: restored.bookmarks,
+            label: saved.label ?? ShelfLabel()
         )
         present(shelf, at: nil)
     }
@@ -281,7 +282,8 @@ final class ShelfCoordinator {
             return
         }
         let shelf = makeShelf(
-            id: saved.id, items: restored.items, accessTokens: restored.accessTokens, label: saved.label ?? ShelfLabel()
+            id: saved.id, items: restored.items, accessTokens: restored.accessTokens, bookmarks: restored.bookmarks,
+            label: saved.label ?? ShelfLabel()
         )
         present(shelf, at: nil)
     }
@@ -400,7 +402,8 @@ final class ShelfCoordinator {
             Log.shelf.info("\(restored.unavailableCount) item(s) of a pinned shelf are out of reach")
         }
         let shelf = makeShelf(
-            id: saved.id, items: restored.items, accessTokens: restored.accessTokens, label: saved.label)
+            id: saved.id, items: restored.items, accessTokens: restored.accessTokens, bookmarks: restored.bookmarks,
+            label: saved.label)
         shelf.isPinned = true
         if let placement = saved.placement {
             register(shelf)
@@ -456,10 +459,10 @@ final class ShelfCoordinator {
 
     private func makeShelf(
         id: UUID = UUID(), items: [ShelfItem] = [], accessTokens: [SecurityScopedAccess] = [],
-        label: ShelfLabel = ShelfLabel()
+        bookmarks: [UUID: ItemBookmark] = [:], label: ShelfLabel = ShelfLabel()
     ) -> ShelfController {
         ShelfController(
-            id: id, items: items, accessTokens: accessTokens, label: label,
+            id: id, items: items, accessTokens: accessTokens, bookmarks: bookmarks, label: label,
             bookmarkPolicy: archive?.bookmarkPolicy ?? pinned?.bookmarkPolicy, appearance: appearance,
             docksAtEdges: docksShelves,
             ingestor: ingestor,

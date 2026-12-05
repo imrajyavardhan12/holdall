@@ -100,6 +100,9 @@ public struct RestoredShelf: Sendable {
     /// Fresh bookmarks for items whose bookmark resolved but is stale (the file moved): saving them keeps the item
     /// findable.
     public let refreshedItems: [ArchivedShelf.Item]
+    /// Warm bookmarks for resolved items, ready to seed `ShelfController.bookmarksMadeAhead` so reopening or showing a
+    /// large shelf never re-bookmarks every file or reads display names on the main thread.
+    public let bookmarks: [UUID: ItemBookmark]
 
     /// Resolves saved items' bookmarks back into live items.
     /// - Parameters:
@@ -111,6 +114,8 @@ public struct RestoredShelf: Sendable {
         var tokens: [SecurityScopedAccess] = []
         var unavailable: [ArchivedShelf.Item] = []
         var refreshed: [ArchivedShelf.Item] = []
+        var bookmarks: [UUID: ItemBookmark] = [:]
+        bookmarks.reserveCapacity(saved.count)
 
         for archived in saved {
             var isStale = false
@@ -136,6 +141,9 @@ public struct RestoredShelf: Sendable {
             // Within reach now, through the token: the moment to replace a stale bookmark.
             if refreshesStale, isStale, let fresh = ArchivedShelf.Item.bookmarking(item, policy: policy) {
                 refreshed.append(fresh)
+                bookmarks[item.id] = ItemBookmark(url: url, saved: fresh)
+            } else if !isStale {
+                bookmarks[item.id] = ItemBookmark(url: url, saved: archived.standing(for: item))
             }
         }
 
@@ -143,6 +151,7 @@ public struct RestoredShelf: Sendable {
         accessTokens = tokens
         unavailableItems = unavailable
         refreshedItems = refreshed
+        self.bookmarks = bookmarks
     }
 }
 
@@ -301,7 +310,6 @@ public final class RecentShelfArchive {
     private static let encoder: JSONEncoder = {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         return encoder
     }()
 

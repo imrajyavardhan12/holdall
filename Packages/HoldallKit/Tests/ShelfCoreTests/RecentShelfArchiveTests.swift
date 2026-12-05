@@ -388,4 +388,24 @@ struct RecentShelfArchiveTests {
         #expect(saved.items.first?.displayName == "mine.txt")
         #expect(saved.items.first?.bookmark != ahead[other.id]?.saved.bookmark)
     }
+
+    @Test func restoringProvidesWarmBookmarksReadyForResaving() throws {
+        let file = try scratch.makeFile(named: "notes.txt")
+        let item = ShelfItem(url: file, origin: .userFile)
+        let archive = makeArchive()
+        let saved = try #require(try archive.archive(items: [item]))
+
+        let restored = RecentShelfArchive.resolve(saved, policy: .plain, mounts: false)
+        let restoredItem = try #require(restored.items.first)
+        let warm = try #require(restored.bookmarks[restoredItem.id])
+        #expect(warm.url == restoredItem.url)
+        #expect(warm.saved.displayName == "notes.txt")
+        #expect(warm.saved.id == restoredItem.id)
+
+        // Removing the file proves re-archiving reuses the warm bookmark without hitting disk.
+        try FileManager.default.removeItem(at: file)
+        let resaved = try #require(try archive.archive(items: restored.items, known: restored.bookmarks))
+        #expect(resaved.items.map(\.id) == [restoredItem.id])
+        #expect(resaved.items.map(\.displayName) == ["notes.txt"])
+    }
 }

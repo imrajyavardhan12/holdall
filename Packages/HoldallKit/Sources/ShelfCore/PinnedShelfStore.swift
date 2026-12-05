@@ -216,11 +216,7 @@ public final class PinnedShelfStore {
     /// A path to compare files by, without touching the disk (a file on a drive that doesn't answer would block):
     /// `/var`, `/tmp` and `/etc` are spelled `/private/…` in bookmarks and plainly elsewhere.
     static func comparablePath(of url: URL) -> String {
-        let path = url.standardizedFileURL.path
-        for linked in ["/private/var/", "/private/tmp/", "/private/etc/"] where path.hasPrefix(linked) {
-            return String(path.dropFirst("/private".count))
-        }
-        return path
+        Duplicates.comparablePath(of: url)
     }
 
     /// Unpins a shelf. The file is written first: if that fails, nothing changes. Its saved items and its
@@ -287,11 +283,7 @@ public final class PinnedShelfStore {
         try Self.encoder.encode(envelope).write(to: fileURL, options: .atomic)
     }
 
-    private static let encoder: JSONEncoder = {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return encoder
-    }()
+    private static let encoder = JSONEncoder()
 
     private static let decoder = JSONDecoder()
 }

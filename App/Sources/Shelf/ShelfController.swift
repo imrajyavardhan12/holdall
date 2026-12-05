@@ -123,6 +123,7 @@ final class ShelfController {
         id: UUID = UUID(),
         items: [ShelfItem] = [],
         accessTokens: [SecurityScopedAccess] = [],
+        bookmarks: [UUID: ItemBookmark] = [:],
         label: ShelfLabel = ShelfLabel(),
         bookmarkPolicy: BookmarkPolicy?,
         appearance: ShelfAppearance,
@@ -140,6 +141,7 @@ final class ShelfController {
         self.preferences = preferences
         self.thumbnails = thumbnails
         self.accessTokens = accessTokens
+        bookmarksMadeAhead = bookmarks
         self.bookmarkPolicy = bookmarkPolicy
         self.docksAtEdges = docksAtEdges
         panel = ShelfPanel(contentRect: NSRect(origin: .zero, size: Self.size))
