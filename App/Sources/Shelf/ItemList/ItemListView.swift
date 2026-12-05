@@ -267,7 +267,7 @@ final class ItemListView: NSView {
         finishRename()
         endQuickLook()
         closeActions(refocusing: false)
-        closeFilter(refocusing: false)
+        closeFilter(refocusing: false, reapplying: navigation.isAtTop && !needsShelfRefresh)
         cancelPendingOpen()
         for task in imageLoads.values { task.cancel() }
         for task in factsLoads.values { task.cancel() }
@@ -642,12 +642,16 @@ final class ItemListView: NSView {
     }
 
     private func applyFilter() {
+        closeActions(refocusing: false)
         displayEntries(ItemFilter.filter(unfilteredEntries, query: filterQuery, name: \.sortName))
     }
 
     private func displayEntries(_ newEntries: [ItemListEntry]) {
+        let oldEntries = entries
         let selectedIDs = Set(
-            (activeBrowser?.selectedIndexes ?? []).compactMap { entries.indices.contains($0) ? entries[$0].id : nil })
+            (activeBrowser?.selectedIndexes ?? []).compactMap {
+                oldEntries.indices.contains($0) ? oldEntries[$0].id : nil
+            })
         renameEditor?.cancel()
         // Work for entries that are no longer shown (a folder left behind) is stopped.
         let shown = Set(newEntries.map(\.url))
@@ -663,7 +667,15 @@ final class ItemListView: NSView {
         entries = newEntries
         entryIndexes = Dictionary(newEntries.enumerated().map { ($1.url, $0) }, uniquingKeysWith: { first, _ in first })
         factsOrder.restart()
-        browser.reload()
+        if isShowing, let activeBrowser,
+            case .updates(let removed, let inserted, let reloaded) = ListDiff.plan(
+                from: oldEntries, to: newEntries, id: \.id)
+        {
+            activeBrowser.apply(
+                removed: removed, inserted: inserted, reloaded: reloaded, expectedOldCount: oldEntries.count)
+        } else {
+            browser.reload()
+        }
         browser.selectedIndexes = IndexSet(entries.indices.filter { selectedIDs.contains(entries[$0].id) })
         startLoading()
         renderChrome()
@@ -792,7 +804,7 @@ final class ItemListView: NSView {
     private func enter(_ folder: URL) {
         cancelPendingOpen()
         finishRename()
-        closeFilter(refocusing: false)
+        closeFilter(refocusing: false, reapplying: false)
         // A preview of what was listed would outlive it: the folder's entries arrive later.
         endQuickLook()
         navigation.enter(folder)
@@ -804,7 +816,7 @@ final class ItemListView: NSView {
         cancelPendingOpen()
         guard !navigation.isAtTop else { return }
         finishRename()
-        closeFilter(refocusing: false)
+        closeFilter(refocusing: false, reapplying: false)
         endQuickLook()
         guard let leaving = navigation.goBack() else { return }
         lastVisibleIndexes = []
@@ -1022,8 +1034,8 @@ final class ItemListView: NSView {
         }
     }
 
-    /// Closes and clears the inline filter bar.
-    func closeFilter(refocusing: Bool) {
+    /// Closes and clears the inline filter bar. Pass `reapplying: false` when the caller is about to replace `entries`.
+    func closeFilter(refocusing: Bool, reapplying: Bool = true) {
         let hadActiveQuery = ItemFilter.isActive(filterQuery)
         let wasOpen = isFilterOpen
         isFilterOpen = false
@@ -1035,7 +1047,7 @@ final class ItemListView: NSView {
             filterBarHeightConstraint?.constant = 0
             renderFilterButton()
         }
-        if hadActiveQuery {
+        if reapplying, hadActiveQuery {
             applyFilter()
         }
         if wasOpen, refocusing {

@@ -66,6 +66,40 @@ final class ItemGridBrowser: NSScrollView, ItemBrowser {
         collectionView.needsVisibilityReport = true
     }
 
+    func apply(removed: IndexSet, inserted: IndexSet, reloaded: IndexSet, expectedOldCount: Int) {
+        guard collectionView.numberOfItems(inSection: 0) == expectedOldCount else {
+            reload()
+            return
+        }
+        if !removed.isEmpty || !inserted.isEmpty {
+            let removedPaths = Set(removed.map { IndexPath(item: $0, section: 0) })
+            let insertedPaths = Set(inserted.map { IndexPath(item: $0, section: 0) })
+            let updates = {
+                if !removedPaths.isEmpty {
+                    self.collectionView.deleteItems(at: removedPaths)
+                }
+                if !insertedPaths.isEmpty {
+                    self.collectionView.insertItems(at: insertedPaths)
+                }
+            }
+            if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                collectionView.performBatchUpdates(updates, completionHandler: nil)
+            } else {
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = 0.18
+                    collectionView.animator().performBatchUpdates(updates, completionHandler: nil)
+                }
+            }
+            collectionView.needsVisibilityReport = true
+            collectionView.needsLayout = true
+        }
+        for index in reloaded {
+            if let tile = collectionView.item(at: IndexPath(item: index, section: 0)) as? GridTile {
+                configure(tile, at: index, updatingName: true)
+            }
+        }
+    }
+
     func refresh(at indexes: IndexSet) {
         for index in indexes {
             guard let tile = collectionView.item(at: IndexPath(item: index, section: 0)) as? GridTile else { continue }

@@ -57,6 +57,30 @@ final class ItemTableBrowser: NSScrollView, ItemBrowser {
         tableView.reloadData()
     }
 
+    func apply(removed: IndexSet, inserted: IndexSet, reloaded: IndexSet, expectedOldCount: Int) {
+        guard tableView.numberOfRows == expectedOldCount else {
+            reload()
+            return
+        }
+        let animation: NSTableView.AnimationOptions =
+            NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? [] : .effectFade
+        if !removed.isEmpty || !inserted.isEmpty {
+            tableView.beginUpdates()
+            if !removed.isEmpty {
+                tableView.removeRows(at: removed, withAnimation: animation)
+            }
+            if !inserted.isEmpty {
+                tableView.insertRows(at: inserted, withAnimation: animation)
+            }
+            tableView.endUpdates()
+        }
+        for row in reloaded where row < tableView.numberOfRows {
+            if let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? ListCell {
+                configure(cell, row: row, updatingName: true)
+            }
+        }
+    }
+
     func refresh(at indexes: IndexSet) {
         for row in indexes where row < tableView.numberOfRows {
             guard let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? ListCell else {

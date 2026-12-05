@@ -79,6 +79,9 @@ protocol ItemBrowser: NSView {
     var knowsVisibleEntries: Bool { get }
     func scrollToEntry(at index: Int)
     func reload()
+    /// Applies an incremental diff (`removed` in old indexes; `inserted` and `reloaded` in new indexes), falling back
+    /// to `reload()` if the browser's current item count doesn't match `expectedOldCount`.
+    func apply(removed: IndexSet, inserted: IndexSet, reloaded: IndexSet, expectedOldCount: Int)
     /// Updates the image and detail of visible entries without disturbing a rename in progress.
     func refresh(at indexes: IndexSet)
     /// The text field showing the name of the entry at `index`, scrolled into view, for renaming.
