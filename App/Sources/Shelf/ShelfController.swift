@@ -28,12 +28,18 @@ final class ShelfController {
     var onForgetUnavailable: ((ShelfController) -> Void)?
     /// Called when the user has moved the shelf and left it somewhere, undocked.
     var onMoved: ((ShelfController) -> Void)?
+    /// Docked frames of other open shelves on `edge`, so docking along the same edge stacks instead of overlapping.
+    var otherDockedFrames: ((ShelfController, EdgeDock.Edge) -> [CGRect])?
     /// How many of a pinned shelf's items were out of reach when it showed; they stay pinned until forgotten.
     var unavailableItemCount = 0
     /// Whether the shelf is pinned (ADR 0010): closing it hides it, and moving its items away leaves it in place.
-    var isPinned = false
+    var isPinned = false {
+        didSet { shelfView.isPinned = isPinned }
+    }
     /// Whether it can be pinned: not while the pinned shelves are unavailable (they failed to load).
-    var canPin = true
+    var canPin = true {
+        didSet { shelfView.canPin = canPin }
+    }
 
     /// The shelf's name and color.
     var label: ShelfLabel {
@@ -85,8 +91,13 @@ final class ShelfController {
     /// The slide `reveal` last decided on, waiting for its delay.
     private var revealTask: Task<Void, Never>?
     /// While the user moves the shelf: where the panel was when the move began, the pointer's velocity, the
-    /// displays for the fade on each step (read again on release), and when the pointer last moved (event time).
-    private var move: (origin: NSPoint, velocity: DragVelocity, screens: [EdgeDock.Screen], lastMoved: TimeInterval)?
+    /// displays for the fade on each step (read again on release), when the pointer last moved (event time), and
+    /// whether letting go right now would dock it.
+    private var move:
+        (
+            origin: NSPoint, velocity: DragVelocity, screens: [EdgeDock.Screen], lastMoved: TimeInterval,
+            willDock: Bool
+        )?
     /// Whether the slide `revealTask` waits for is out (`true`) or in.
     private var pendingSlide: Bool?
     private var screenObserver: NSObjectProtocol?
@@ -215,6 +226,7 @@ final class ShelfController {
         panel.setFrame(frame, display: true)
         panel.alphaValue = 0
         panel.orderFrontRegardless()
+        shelfView.animateAppear()
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.18
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -463,7 +475,11 @@ final class ShelfController {
         case .moveOnScreen(let frame):
             dockedEdge = nil
             setPanelFrame(frame)
-        case .dock(let edge, let frame):
+        case .dock(let edge, var frame):
+            if let screen = EdgeDock.screen(forDocked: frame, at: edge, screens: Self.screens) {
+                let others = otherDockedFrames?(self, edge) ?? []
+                frame = EdgeDock.avoidingOverlap(frame, on: screen, others: others)
+            }
             dockedEdge = edge
             reveal.didDock(inUse: shelfView.isInUse)
             setPanelFrame(frame)
@@ -749,34 +765,57 @@ extension ShelfController: ShelfViewDelegate {
         expand()
     }
 
+    func shelfViewDidTogglePin(_ view: ShelfView) {
+        guard isPinned || canPin else { return }
+        onPinChange?(self, !isPinned)
+    }
+
     func shelfViewDidBeginMoving(_ view: ShelfView, time: TimeInterval) {
         stopFrameAnimation()
         cancelSlide()
         var velocity = DragVelocity()
         velocity.add(.zero, at: time)
-        move = (panel.frame.origin, velocity, Self.screens, time)
+        move = (panel.frame.origin, velocity, Self.screens, time, false)
     }
 
     func shelfView(_ view: ShelfView, didMoveBy translation: CGVector, time: TimeInterval) {
         guard var move else { return }
         move.velocity.add(CGPoint(x: translation.dx, y: translation.dy), at: time)
         move.lastMoved = time
-        self.move = move
         panel.setFrameOrigin(NSPoint(x: move.origin.x + translation.dx, y: move.origin.y + translation.dy))
-        // Fades the shelf while letting go would dock it.
+        // Smoothly fades the shelf and gives a light haptic tap when crossing into the docking edge.
         let docks =
             EdgeDock.dockingEdge(
                 for: panel.frame, screens: move.screens, dockedTo: dockedEdge, allowsDocking: allowsDocking) != nil
-        let alpha: CGFloat = docks ? 0.6 : 1
-        if panel.alphaValue != alpha {
-            panel.alphaValue = alpha
+        if docks != move.willDock {
+            move.willDock = docks
+            if docks { Haptics.align() }
+            let alpha: CGFloat = docks ? 0.6 : 1
+            if reducesMotion {
+                panel.alphaValue = alpha
+            } else {
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = 0.14
+                    panel.animator().alphaValue = alpha
+                }
+            }
         }
+        self.move = move
     }
 
     func shelfView(_ view: ShelfView, didEndMovingAt time: TimeInterval, freely: Bool) {
         guard let move else { return }
         self.move = nil
-        panel.alphaValue = 1
+        if panel.alphaValue != 1 {
+            if reducesMotion {
+                panel.alphaValue = 1
+            } else {
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = 0.14
+                    panel.animator().alphaValue = 1
+                }
+            }
+        }
         let screens = Self.screens
         // Command leaves a shelf where it is, but not with its list open, which would then be out of reach.
         place(

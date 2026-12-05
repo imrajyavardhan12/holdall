@@ -9,6 +9,8 @@ protocol ShelfViewDelegate: AnyObject {
     func shelfView(_ view: ShelfView, didEndDraggingItemsWithIDs ids: Set<UUID>, operation: NSDragOperation)
     func shelfViewDidRequestClose(_ view: ShelfView)
     func shelfViewDidRequestExpand(_ view: ShelfView)
+    /// The pin button on the collapsed shelf was clicked.
+    func shelfViewDidTogglePin(_ view: ShelfView)
     /// The user started moving the shelf, with a press at `time` (event time).
     func shelfViewDidBeginMoving(_ view: ShelfView, time: TimeInterval)
     /// The pointer has traveled `translation` (screen points, y up) since the press. It keeps counting while the
@@ -73,6 +75,23 @@ final class ShelfView: NSView {
     /// The items a drag out of the pile carries, while it lasts.
     private var draggedIDs: Set<UUID> = []
 
+    /// Whether the shelf is pinned: shows a quiet pin indicator on the collapsed shelf and lets one click toggle it.
+    var isPinned = false {
+        didSet {
+            guard isPinned != oldValue else { return }
+            renderPinButton()
+            renderChrome()
+        }
+    }
+
+    /// Whether the shelf can be pinned right now.
+    var canPin = true {
+        didSet {
+            guard canPin != oldValue else { return }
+            updateCloseButtonVisibility()
+        }
+    }
+
     /// Whether dropped content is still arriving (file promises, link previews); shows a spinner.
     var isReceiving = false {
         didSet {
@@ -98,6 +117,7 @@ final class ShelfView: NSView {
     private var noticeResetTask: Task<Void, Never>?
     private let badge = CountBadge()
     private let closeButton = NSButton()
+    private let pinButton = NSButton()
     private let expandButton = NSButton()
     private let spinner = NSProgressIndicator()
     private let dropHighlight: DropHighlightView
@@ -276,9 +296,35 @@ final class ShelfView: NSView {
         }
     #endif
 
-    /// Confirms a successful drop with a brief flash of the ring.
+    /// Confirms a successful drop with a brief flash of the ring and a light haptic tap.
     func confirmDrop() {
+        Haptics.confirm()
         dropHighlight.flashAndHide()
+    }
+
+    /// Subtle spring entrance when the shelf appears, respecting Reduce Motion.
+    func animateAppear() {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let layer = content.layer else { return }
+        layoutSubtreeIfNeeded()
+        let bounds = content.bounds
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let spring = CASpringAnimation(keyPath: "transform")
+        spring.fromValue = Self.centeredScale(0.92, in: bounds.size)
+        spring.toValue = CATransform3DIdentity
+        spring.stiffness = 380
+        spring.damping = 26
+        spring.mass = 0.9
+        spring.duration = spring.settlingDuration
+        layer.add(spring, forKey: "appear")
+    }
+
+    /// A scale transform around the center of a layer whose anchor point is `(0, 0)`.
+    fileprivate static func centeredScale(_ factor: CGFloat, in size: CGSize) -> CATransform3D {
+        let cx = size.width / 2
+        let cy = size.height / 2
+        var transform = CATransform3DMakeTranslation(cx, cy, 0)
+        transform = CATransform3DScale(transform, factor, factor, 1)
+        return CATransform3DTranslate(transform, -cx, -cy, 0)
     }
 
     // MARK: Appearance
@@ -296,6 +342,7 @@ final class ShelfView: NSView {
 
     private func configureSubviews() {
         wantsLayer = true
+        content.wantsLayer = true
 
         emptyStateView.image = NSImage(systemSymbolName: "tray.and.arrow.down", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 38, weight: .light))
@@ -318,6 +365,13 @@ final class ShelfView: NSView {
         closeButton.toolTip = "Close Shelf"
         closeButton.alphaValue = 0
 
+        pinButton.isBordered = false
+        pinButton.imagePosition = .imageOnly
+        pinButton.target = self
+        pinButton.action = #selector(pinClicked)
+        pinButton.alphaValue = 0
+        renderPinButton()
+
         expandButton.image = NSImage(
             systemSymbolName: "chevron.down.circle.fill", accessibilityDescription: "Show All Items"
         )?.withSymbolConfiguration(.init(pointSize: 15, weight: .regular))
@@ -336,7 +390,7 @@ final class ShelfView: NSView {
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
 
-        for subview in [pileView, emptyStateView, badge, captionField, spinner] {
+        for subview in [pileView, emptyStateView, badge, captionField, spinner, pinButton] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             pileContainer.addSubview(subview)
         }
@@ -382,6 +436,9 @@ final class ShelfView: NSView {
 
             closeButton.topAnchor.constraint(equalTo: content.topAnchor, constant: 10),
             closeButton.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 10),
+
+            pinButton.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
+            pinButton.leadingAnchor.constraint(equalTo: closeButton.trailingAnchor, constant: 4),
 
             expandButton.topAnchor.constraint(equalTo: content.topAnchor, constant: 10),
             expandButton.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -10),
@@ -453,13 +510,26 @@ final class ShelfView: NSView {
         }
         updateCloseButtonVisibility()
         let name = label.name.map { "shelf \($0)" } ?? "shelf"
+        let prefix = isPinned ? "Pinned " : ""
         let described =
             isEmpty
-            ? "Empty \(name)"
-            : "\(name.prefix(1).uppercased())\(name.dropFirst()) with \(items.count) \(items.count == 1 ? "item" : "items")"
+            ? "\(prefix)\(prefix.isEmpty ? "Empty" : "empty") \(name)"
+            : "\(prefix)\(prefix.isEmpty ? "\(name.prefix(1).uppercased())\(name.dropFirst())" : name) with \(items.count) \(items.count == 1 ? "item" : "items")"
         setAccessibilityLabel(described)
         // The window's name too: without one VoiceOver announces a shelf as an unnamed dialog.
         window?.title = described
+        renderPinButton()
+    }
+
+    private func renderPinButton() {
+        let symbol = isPinned ? "pin.fill" : "pin"
+        let description = isPinned ? "Unpin Shelf" : "Pin Shelf"
+        pinButton.image = NSImage(systemSymbolName: symbol, accessibilityDescription: description)?
+            .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))
+        pinButton.contentTintColor =
+            isPinned ? (label.color.map(Self.color(for:)) ?? .controlAccentColor) : .secondaryLabelColor
+        pinButton.toolTip = description
+        closeButton.toolTip = isPinned ? "Hide Shelf" : "Close Shelf"
     }
 
     override func viewDidMoveToWindow() {
@@ -479,9 +549,20 @@ final class ShelfView: NSView {
         // always shows it too, beside its own header controls.
         let closeVisible = isHovered || items.isEmpty || isExpanded
         let expandVisible = isHovered && !items.isEmpty && !isExpanded && !isDropTargeted
+        let pinAlpha: CGFloat =
+            if isExpanded || isDropTargeted {
+                0
+            } else if isPinned {
+                isHovered ? 1 : 0.72
+            } else if isHovered && canPin {
+                0.78
+            } else {
+                0
+            }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.15
             closeButton.animator().alphaValue = closeVisible ? 1 : 0
+            pinButton.animator().alphaValue = pinAlpha
             expandButton.animator().alphaValue = expandVisible ? 1 : 0
         }
     }
@@ -524,7 +605,7 @@ final class ShelfView: NSView {
         if captionEditor != nil, captionField.convert(captionField.bounds, to: self).contains(local) {
             return captionField.hitTest(convert(local, to: captionField.superview))
         }
-        for button in [closeButton, expandButton]
+        for button in [closeButton, pinButton, expandButton]
         where button.alphaValue > 0 && button.convert(button.bounds, to: self).contains(local) {
             return button
         }
@@ -639,6 +720,10 @@ final class ShelfView: NSView {
         delegate?.shelfViewDidRequestExpand(self)
     }
 
+    @objc private func pinClicked() {
+        delegate?.shelfViewDidTogglePin(self)
+    }
+
     private var pileFrame: NSRect {
         pileView.convert(pileView.bounds, to: self)
     }
@@ -735,7 +820,24 @@ private final class CountBadge: NSView {
         didSet {
             label.stringValue = count.map(String.init) ?? ""
             isHidden = count == nil
+            if let count, count != oldValue {
+                pop()
+            }
         }
+    }
+
+    private func pop() {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let layer,
+            bounds.width > 0, bounds.height > 0
+        else { return }
+        let spring = CASpringAnimation(keyPath: "transform")
+        spring.fromValue = ShelfView.centeredScale(1.24, in: bounds.size)
+        spring.toValue = CATransform3DIdentity
+        spring.stiffness = 460
+        spring.damping = 22
+        spring.mass = 0.8
+        spring.duration = spring.settlingDuration
+        layer.add(spring, forKey: "pop")
     }
 
     private let label = NSTextField(labelWithString: "")

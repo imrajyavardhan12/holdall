@@ -489,6 +489,16 @@ final class ShelfCoordinator {
             let placement = moved.placement
             self?.preferences.lastShelfPlace = LastShelfPlace(origin: CGPoint(x: placement.x, y: placement.y))
         }
+        shelf.otherDockedFrames = { [weak self] asking, edge in
+            guard let self else { return [] }
+            return shelves.compactMap { other in
+                guard other !== asking, other.dockedEdge == edge else { return nil }
+                let placement = other.placement
+                return CGRect(
+                    x: placement.x, y: placement.y, width: ShelfController.size.width,
+                    height: ShelfController.size.height)
+            }
+        }
         shelves.append(shelf)
     }
 

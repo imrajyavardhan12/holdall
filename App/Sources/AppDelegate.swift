@@ -117,6 +117,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         Log.activation.notice("Opening shelf (\(why, privacy: .public))")
+        Haptics.align()
         coordinator?.openShelf(at: location, forDrag: true)
     }
 

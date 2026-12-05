@@ -168,6 +168,45 @@ public enum EdgeDock {
         return docked
     }
 
+    /// Moves a docked `frame` vertically along its edge so it doesn't overlap other shelves already docked there
+    /// (`others`), leaving at least `gap` points between them while staying inside `screen.visibleFrame`. Picks the
+    /// nearest free spot; returns `frame` as-is when it already fits or no free spot exists on that edge.
+    public static func avoidingOverlap(
+        _ frame: CGRect, on screen: Screen, others: [CGRect], gap: CGFloat = 12
+    ) -> CGRect {
+        let visible = screen.visibleFrame
+        let minY = visible.minY
+        let maxY = visible.maxY - frame.height
+        guard maxY >= minY, !others.isEmpty else { return frame }
+
+        func overlaps(_ y: CGFloat) -> Bool {
+            others.contains { other in
+                y < other.maxY + gap && y + frame.height > other.minY - gap
+            }
+        }
+
+        let initialY = min(max(frame.minY, minY), maxY)
+        if !overlaps(initialY) {
+            return CGRect(x: frame.minX, y: initialY, width: frame.width, height: frame.height)
+        }
+
+        // The closest point to `initialY` in any free interval lies on its boundary: beside an occupied shelf or at
+        // the edge of the screen's visible area.
+        var candidates: [CGFloat] = [minY, maxY]
+        for other in others {
+            candidates.append(other.minY - gap - frame.height)
+            candidates.append(other.maxY + gap)
+        }
+        let best =
+            candidates
+            .filter { $0 >= minY - 0.5 && $0 <= maxY + 0.5 }
+            .map { min(max($0, minY), maxY) }
+            .filter { !overlaps($0) }
+            .min { abs($0 - initialY) < abs($1 - initialY) }
+        guard let best else { return frame }
+        return CGRect(x: frame.minX, y: best, width: frame.width, height: frame.height)
+    }
+
     /// Whether every part of `frame` is on some display, clear of the menu bar and the Dock.
     static func isOnScreen(_ frame: CGRect, screens: [Screen]) -> Bool {
         // Displays don't overlap, so the parts on each add up.

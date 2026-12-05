@@ -156,6 +156,7 @@ final class NotchDropPanel: NSPanel {
         isOpen = open
         Log.shelf.notice("Notch zone \(open ? "open" : "closed", privacy: .public)")
         if open {
+            Haptics.align()
             dropView.isOpen = true
             // A soft shadow below the open zone; none under the notch.
             hasShadow = true

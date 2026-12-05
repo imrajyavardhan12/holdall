@@ -252,6 +252,42 @@ struct EdgeDockTests {
             EdgeDock.redocked(docked, at: .right, screens: [laptop, external])
                 == .moveOnScreen(CGRect(x: 1240, y: 400, width: 200, height: 180)))
     }
+
+    @Test func avoidingOverlapLeavesAClearSpotAlone() {
+        let docked = CGRect(x: 1408, y: 400, width: 200, height: 180)
+        let other = CGRect(x: 1408, y: 100, width: 200, height: 180)
+        #expect(EdgeDock.avoidingOverlap(docked, on: laptop, others: [other]) == docked)
+    }
+
+    @Test func avoidingOverlapStepsToTheNearestFreeSpotAlongTheEdge() {
+        let existing = CGRect(x: 1408, y: 400, width: 200, height: 180)
+        // Dropped slightly above center of `existing`: nudges above it with the gap.
+        let above = CGRect(x: 1408, y: 440, width: 200, height: 180)
+        #expect(
+            EdgeDock.avoidingOverlap(above, on: laptop, others: [existing], gap: 12)
+                == CGRect(x: 1408, y: 592, width: 200, height: 180))
+        // Dropped slightly below center of `existing`: nudges below it.
+        let below = CGRect(x: 1408, y: 360, width: 200, height: 180)
+        #expect(
+            EdgeDock.avoidingOverlap(below, on: laptop, others: [existing], gap: 12)
+                == CGRect(x: 1408, y: 208, width: 200, height: 180))
+    }
+
+    @Test func avoidingOverlapSkipsOverAStackOfDockedShelves() {
+        let first = CGRect(x: 1408, y: 400, width: 200, height: 180)
+        let second = CGRect(x: 1408, y: 208, width: 200, height: 180)
+        let dropped = CGRect(x: 1408, y: 390, width: 200, height: 180)
+        #expect(
+            EdgeDock.avoidingOverlap(dropped, on: laptop, others: [first, second], gap: 12)
+                == CGRect(x: 1408, y: 592, width: 200, height: 180))
+    }
+
+    @Test func avoidingOverlapStaysPutWhenTheEdgeIsFull() {
+        // Screen visible height is 800 (70..870); four 180pt shelves with 12pt gaps leave no room for a fifth.
+        let full = [70, 262, 454, 646].map { CGRect(x: 1408, y: CGFloat($0), width: 200, height: 180) }
+        let dropped = CGRect(x: 1408, y: 400, width: 200, height: 180)
+        #expect(EdgeDock.avoidingOverlap(dropped, on: laptop, others: full, gap: 12) == dropped)
+    }
 }
 
 @Suite("DockReveal")
