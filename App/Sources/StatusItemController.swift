@@ -11,15 +11,17 @@ final class StatusItemController: NSObject {
     private let preferences: Preferences
     private let hotKeys: HotKeyCenter
     private let openSettings: () -> Void
+    private let openAbout: () -> Void
 
     init(
         coordinator: ShelfCoordinator, preferences: Preferences, hotKeys: HotKeyCenter,
-        openSettings: @escaping () -> Void
+        openSettings: @escaping () -> Void, openAbout: @escaping () -> Void
     ) {
         self.coordinator = coordinator
         self.preferences = preferences
         self.hotKeys = hotKeys
         self.openSettings = openSettings
+        self.openAbout = openAbout
         super.init()
 
         updateIcon()
@@ -203,8 +205,7 @@ final class StatusItemController: NSObject {
     }
 
     @objc private func showAbout() {
-        NSApp.activate()
-        NSApp.orderFrontStandardAboutPanel(nil)
+        openAbout()
     }
 
     @objc private func quit() {

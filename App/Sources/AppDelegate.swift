@@ -19,8 +19,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Links that arrived while launching, before there was anything to carry them out.
     private var linksBeforeLaunch: [URL] = []
     private lazy var settingsModel = SettingsModel(preferences: preferences)
-    /// Made when first opened, then kept: there is one settings window.
+    /// Made when first opened, then kept: there is one settings, welcome, and about window.
     private var settingsWindow: SettingsWindowController?
+    private var welcomeWindow: WelcomeWindowController?
+    private var aboutWindow: AboutWindowController?
 
     /// Shortcuts launches an app with the `prohibited` policy to run an action, which "may not create windows or be
     /// activated": so it asks for what any other launch gets from `LSUIElement` (ADR 0018).
@@ -31,7 +33,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Shortcuts also launches it hidden. Nothing of a hidden app reaches the screen, the menu bar icon included, and it
         // would stay that way (ADR 0018).
-        if NSApp.isHidden { NSApp.unhideWithoutActivation() }
+        let launchedHidden = NSApp.isHidden
+        if launchedHidden { NSApp.unhideWithoutActivation() }
         let coordinator = ShelfCoordinator(
             storage: makeItemStorage(), archive: loadArchive(), pinned: loadPinnedShelves(), preferences: preferences)
         self.coordinator = coordinator
@@ -39,7 +42,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         coordinator.savedFolders = savedFolders
         statusItemController = StatusItemController(
             coordinator: coordinator, preferences: preferences, hotKeys: hotKeys,
-            openSettings: { [weak self] in self?.showSettings() })
+            openSettings: { [weak self] in self?.showSettings() },
+            openAbout: { [weak self] in self?.showAbout() })
         hotKeys.onPress = { [weak self] action in self?.perform(action) }
         notchTarget.onDrop = { [weak coordinator] content, center in
             coordinator?.openShelf(holding: content, at: center)
@@ -66,6 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let linkReceiver = LinkReceiver(coordinator: coordinator, preferences: preferences)
         self.linkReceiver = linkReceiver
+        let openedByLink = !linksBeforeLaunch.isEmpty
         linksBeforeLaunch.forEach { linkReceiver.receive($0) }
         linksBeforeLaunch = []
         // "Add to Holdall Shelf" in the Services menu (ADR 0017). A request that launched Holdall waits for this.
@@ -77,6 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SigningCheck.logIfThereIsNoTeam()
 
         #if DEBUG
+            let isDebugCheck = Self.isRunningDebugCheck
             DebugDrop.performIfRequested(coordinator: coordinator)
             DebugSnapshot.performIfRequested(coordinator: coordinator, settings: self.settings)
             DebugDragTest.performIfRequested(coordinator: coordinator)
@@ -102,8 +108,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DebugWatch.performIfRequested(folders: watchedFolders, coordinator: coordinator)
             DebugActions.performIfRequested(savedFolders: savedFolders, coordinator: coordinator)
             DebugIntents.performIfRequested(coordinator: coordinator)
+        #else
+            let isDebugCheck = false
         #endif
+
+        if !isDebugCheck, !launchedHidden, !openedByLink, !preferences.hasSeenWelcome {
+            preferences.hasSeenWelcome = true
+            showWelcome()
+        }
     }
+
+    #if DEBUG
+        /// Whether any scripted QA hook launch argument was passed.
+        private static var isRunningDebugCheck: Bool {
+            CommandLine.arguments.contains { $0.hasPrefix("-HoldallDebug") }
+        }
+    #endif
 
     /// Opens a shelf under the pointer for a drag, unless the drag comes from an ignored app (ADR 0013): the app in
     /// front, since pressing in an app to start a drag brings it there.
@@ -134,6 +154,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func showSettings() {
         settings.show()
+    }
+
+    private func showWelcome() {
+        if welcomeWindow == nil {
+            welcomeWindow = WelcomeWindowController(
+                openShelf: { [weak self] in self?.coordinator?.openShelf() },
+                openSettings: { [weak self] in self?.showSettings() })
+        }
+        welcomeWindow?.show()
+    }
+
+    private func showAbout() {
+        if aboutWindow == nil {
+            aboutWindow = AboutWindowController(openWelcome: { [weak self] in
+                self?.aboutWindow?.close()
+                self?.showWelcome()
+            })
+        }
+        aboutWindow?.show()
     }
 
     /// Launching the app again (from Finder or Spotlight) while it runs opens a new shelf.

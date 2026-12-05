@@ -78,6 +78,7 @@ final class Preferences: ObservableObject {
         static let dropsOntoNotch = "dropsOntoNotch"
         static let acceptsLinks = "acceptsLinks"
         static let lastShelfPlace = "lastShelfPlace"
+        static let hasSeenWelcome = "hasSeenWelcome"
     }
 
     /// Stored value for a disabled shake gesture.
@@ -238,5 +239,11 @@ final class Preferences: ObservableObject {
         set {
             set(newValue.rawValue, forKey: Key.triggerModifier)
         }
+    }
+
+    /// Whether the first-run welcome card has been shown.
+    var hasSeenWelcome: Bool {
+        get { defaults.bool(forKey: Key.hasSeenWelcome) }
+        set { defaults.set(newValue, forKey: Key.hasSeenWelcome) }
     }
 }
