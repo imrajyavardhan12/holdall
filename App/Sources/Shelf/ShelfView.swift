@@ -60,6 +60,7 @@ final class ShelfView: NSView {
             guard label != oldValue else { return }
             backdrop.tint = label.color.map(Self.tint(for:))
             itemList.shelfName = label.name
+            renderPinButton()
             renderChrome()
         }
     }
@@ -315,11 +316,10 @@ final class ShelfView: NSView {
     /// Subtle spring entrance when the shelf appears, respecting Reduce Motion.
     func animateAppear() {
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let layer = content.layer else { return }
-        layoutSubtreeIfNeeded()
-        let bounds = content.bounds
-        guard bounds.width > 0, bounds.height > 0 else { return }
+        let size = content.bounds.isEmpty ? bounds.size : content.bounds.size
+        guard size.width > 0, size.height > 0 else { return }
         let spring = CASpringAnimation(keyPath: "transform")
-        spring.fromValue = Self.centeredScale(0.92, in: bounds.size)
+        spring.fromValue = Self.centeredScale(0.92, in: size)
         spring.toValue = CATransform3DIdentity
         spring.stiffness = 380
         spring.damping = 26
@@ -528,7 +528,6 @@ final class ShelfView: NSView {
         setAccessibilityLabel(described)
         // The window's name too: without one VoiceOver announces a shelf as an unnamed dialog.
         window?.title = described
-        renderPinButton()
     }
 
     private func renderPinButton() {

@@ -112,6 +112,13 @@ struct DuplicatesTests {
             linkKey: linkKey)
         #expect(sorted.fresh.map(\.url.lastPathComponent) == ["two.txt"])
         #expect(sorted.repeated == [existing.id])
+
+        // `/private/tmp` and `/tmp` refer to the same file without touching the disk.
+        let tempExisting = item("/tmp/same.txt")
+        let tempSorted = Duplicates.sort(
+            [item("/private/tmp/same.txt")], onShelf: [tempExisting], links: [:], linkKey: linkKey)
+        #expect(tempSorted.fresh.isEmpty)
+        #expect(tempSorted.repeated == [tempExisting.id])
     }
 
     @Test func linksToTheSameAddressAreHeldOnce() {

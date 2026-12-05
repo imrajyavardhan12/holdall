@@ -56,11 +56,11 @@ public struct RemovalHistory: Sendable {
     ) -> (items: [ShelfItem], restored: [ShelfItem]) {
         var result = current
         var presentIDs = Set(current.map(\.id))
-        var presentPaths = Set(current.map { $0.url.standardizedFileURL.path })
+        var presentPaths = Set(current.map { Duplicates.comparablePath(of: $0.url) })
         var restored: [ShelfItem] = []
 
         for entry in batch.sorted(by: { $0.index < $1.index }) {
-            let path = entry.item.url.standardizedFileURL.path
+            let path = Duplicates.comparablePath(of: entry.item.url)
             guard !presentIDs.contains(entry.item.id), !presentPaths.contains(path) else { continue }
             let targetIndex = min(max(entry.index, 0), result.count)
             result.insert(entry.item, at: targetIndex)

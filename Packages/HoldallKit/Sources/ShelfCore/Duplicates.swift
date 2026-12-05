@@ -22,11 +22,11 @@ public enum Duplicates {
         linkKey: (ShelfItem) -> String? = linkKey(of:)
     ) -> Sorted {
         let shelfFiles = Dictionary(
-            onShelf.map { ($0.url.standardizedFileURL, $0.id) }, uniquingKeysWith: { a, _ in a })
-        var droppedFiles: Set<URL> = []
+            onShelf.map { (comparablePath(of: $0.url), $0.id) }, uniquingKeysWith: { a, _ in a })
+        var droppedFiles: Set<String> = []
         var sorted = Sorted()
         for item in newItems {
-            let file = item.url.standardizedFileURL
+            let file = comparablePath(of: item.url)
             // The same file is the cheap check; reading a link file's address only comes after.
             if let existing = shelfFiles[file] {
                 sorted.repeated.insert(existing)
@@ -47,6 +47,17 @@ public enum Duplicates {
             }
         }
         return sorted
+    }
+
+    /// A path to compare files by without touching the disk: `URL.standardizedFileURL` asks the filesystem for every
+    /// item (stalling large drops and hanging on unresponsive volumes). Resolves `.` / `..` lexically and normalizes
+    /// macOS's `/private/{var,tmp,etc}` aliases.
+    public static func comparablePath(of url: URL) -> String {
+        let path = url.standardized.path
+        for linked in ["/private/var/", "/private/tmp/", "/private/etc/"] where path.hasPrefix(linked) {
+            return String(path.dropFirst("/private".count))
+        }
+        return path
     }
 
     /// The address key of a link file (`.webloc`, `.inetloc`), read from the file.
