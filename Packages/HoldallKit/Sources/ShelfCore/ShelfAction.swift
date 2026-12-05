@@ -10,6 +10,11 @@ public enum ShelfAction: Hashable, Sendable {
     case removeFromShelf
     case copyPath
     case copyText
+    case extractText
+    case stripMetadata
+    case convertImage(ImageFormat)
+    case imagesToPDF
+    case mergePDFs
     case compress
     case moveToTrash
     case copy(to: Destination)
@@ -24,7 +29,10 @@ public enum ShelfAction: Hashable, Sendable {
     /// The actions offered, in the order they're listed before anything is typed. Saved folders come after the
     /// "choose" ones, most recently used first, as `savedFolders` lists them.
     public static func catalog(savedFolders: [UUID] = []) -> [ShelfAction] {
-        [.open, .quickLook, .showInFinder, .copyPath, .copyText, .compress, .copy(to: .choose)]
+        [.open, .quickLook, .showInFinder, .copyPath, .copyText, .compress]
+            + [.extractText, .stripMetadata]
+            + ImageFormat.allCases.map { .convertImage($0) }
+            + [.imagesToPDF, .mergePDFs, .copy(to: .choose)]
             + savedFolders.map { .copy(to: .saved($0)) } + [.move(to: .choose)]
             + savedFolders.map { .move(to: .saved($0)) } + [.rename, .moveToTrash, .removeFromShelf]
     }
@@ -39,6 +47,11 @@ public enum ShelfAction: Hashable, Sendable {
         case .removeFromShelf: "Remove from Shelf"
         case .copyPath: "Copy Path"
         case .copyText: "Copy Text"
+        case .extractText: "Extract Text (OCR)"
+        case .stripMetadata: "Strip Metadata"
+        case .convertImage(let format): "Convert to \(format.title)"
+        case .imagesToPDF: "Images to PDF"
+        case .mergePDFs: "Merge PDFs"
         case .compress: "Compress"
         case .moveToTrash: "Move to Trash"
         case .copy(to: .choose): "Copy to Folder…"
@@ -58,6 +71,11 @@ public enum ShelfAction: Hashable, Sendable {
         case .removeFromShelf: ["delete", "clear"]
         case .copyPath: ["path", "location", "posix"]
         case .copyText: ["text", "contents", "url", "address", "clipboard"]
+        case .extractText: ["ocr", "recognize", "scan", "text", "image", "clipboard"]
+        case .stripMetadata: ["exif", "gps", "privacy", "clean", "metadata", "image"]
+        case .convertImage(let format): ["image", "format", "export", format.rawValue, format.fileExtension]
+        case .imagesToPDF: ["pdf", "image", "combine", "document"]
+        case .mergePDFs: ["pdf", "combine", "join", "merge"]
         case .compress: ["zip", "archive"]
         case .moveToTrash: ["delete", "bin", "trash"]
         case .copy: ["duplicate", "folder", "save"]
@@ -83,6 +101,11 @@ public enum ShelfAction: Hashable, Sendable {
         case .removeFromShelf: "minus.circle"
         case .copyPath: "doc.on.clipboard"
         case .copyText: "text.alignleft"
+        case .extractText: "text.viewfinder"
+        case .stripMetadata: "eye.slash"
+        case .convertImage: "arrow.triangle.2.circlepath"
+        case .imagesToPDF: "doc.richtext"
+        case .mergePDFs: "doc.on.doc.fill"
         case .compress: "archivebox"
         case .moveToTrash: "trash"
         case .copy: "doc.on.doc"
@@ -112,6 +135,11 @@ public enum ShelfAction: Hashable, Sendable {
         case .removeFromShelf: "removeFromShelf"
         case .copyPath: "copyPath"
         case .copyText: "copyText"
+        case .extractText: "extractText"
+        case .stripMetadata: "stripMetadata"
+        case .convertImage(let format): "convertImage:\(format.rawValue)"
+        case .imagesToPDF: "imagesToPDF"
+        case .mergePDFs: "mergePDFs"
         case .compress: "compress"
         case .moveToTrash: "moveToTrash"
         case .copy(to: .choose): "copy:choose"
@@ -131,6 +159,10 @@ public enum ShelfAction: Hashable, Sendable {
         case "removeFromShelf": self = .removeFromShelf
         case "copyPath": self = .copyPath
         case "copyText": self = .copyText
+        case "extractText": self = .extractText
+        case "stripMetadata": self = .stripMetadata
+        case "imagesToPDF": self = .imagesToPDF
+        case "mergePDFs": self = .mergePDFs
         case "compress": self = .compress
         case "moveToTrash": self = .moveToTrash
         case "copy:choose": self = .copy(to: .choose)
@@ -140,6 +172,10 @@ public enum ShelfAction: Hashable, Sendable {
                 self = .copy(to: .saved(id))
             } else if storageKey.hasPrefix("move:"), let id = UUID(uuidString: String(storageKey.dropFirst(5))) {
                 self = .move(to: .saved(id))
+            } else if storageKey.hasPrefix("convertImage:"),
+                let format = ImageFormat(rawValue: String(storageKey.dropFirst(13)))
+            {
+                self = .convertImage(format)
             } else {
                 return nil
             }
@@ -159,23 +195,39 @@ public struct ActionSubject: Equatable, Sendable {
     public var isLink: Bool
     /// An app, by its name.
     public var isApp: Bool
+    /// An image file, by its name.
+    public var isImage: Bool
+    /// A PDF document, by its name.
+    public var isPDF: Bool
+    /// Lowercased path extension (for format checks like avoiding redundant image conversion).
+    public var pathExtension: String
 
-    public init(isOwned: Bool, isOnShelf: Bool, isText: Bool, isLink: Bool, isApp: Bool) {
+    public init(
+        isOwned: Bool, isOnShelf: Bool, isText: Bool, isLink: Bool, isApp: Bool,
+        isImage: Bool = false, isPDF: Bool = false, pathExtension: String = ""
+    ) {
         self.isOwned = isOwned
         self.isOnShelf = isOnShelf
         self.isText = isText
         self.isLink = isLink
         self.isApp = isApp
+        self.isImage = isImage
+        self.isPDF = isPDF
+        self.pathExtension = pathExtension.lowercased()
     }
 
     /// The facts its name gives.
     public init(url: URL, isOwned: Bool, isOnShelf: Bool) {
-        let type = UTType(filenameExtension: url.pathExtension)
+        let ext = url.pathExtension.lowercased()
+        let type = UTType(filenameExtension: ext)
         self.init(
             isOwned: isOwned, isOnShelf: isOnShelf,
             isText: type?.conforms(to: .plainText) ?? false,
             isLink: ShelfItem.isLinkFile(url),
-            isApp: type?.conforms(to: .application) ?? false)
+            isApp: type?.conforms(to: .application) ?? false,
+            isImage: type?.conforms(to: .image) ?? false,
+            isPDF: type?.conforms(to: .pdf) ?? false,
+            pathExtension: ext)
     }
 }
 
@@ -218,6 +270,17 @@ public enum ActionAvailability: Equatable, Sendable {
         case .copyText:
             let eligible = all.filter { subjects[$0].isText || subjects[$0].isLink }
             return eligible.isEmpty ? .hidden : .available(eligible: eligible, skipped: [])
+        case .extractText, .stripMetadata, .imagesToPDF:
+            let eligible = all.filter { subjects[$0].isImage }
+            return eligible.isEmpty ? .hidden : .available(eligible: eligible, skipped: [])
+        case .convertImage(let format):
+            let images = all.filter { subjects[$0].isImage }
+            guard !images.isEmpty else { return .hidden }
+            let eligible = images.filter { !format.matchingExtensions.contains(subjects[$0].pathExtension) }
+            return eligible.isEmpty ? .hidden : .available(eligible: eligible, skipped: [])
+        case .mergePDFs:
+            let eligible = all.filter { subjects[$0].isPDF }
+            return eligible.count >= 2 ? .available(eligible: eligible, skipped: []) : .hidden
         case .copy, .move:
             if case .move = action, !subjects.allSatisfy(\.isOnShelf) { return .hidden }
             let skipped = all.filter { subjects[$0].isApp }.map { Skipped(index: $0, reason: programReason) }

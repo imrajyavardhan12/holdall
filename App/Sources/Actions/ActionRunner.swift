@@ -120,6 +120,30 @@ final class ActionRunner {
             onReport(chosen.count == 1 ? "Copied the path" : "Copied \(chosen.count) paths", false)
         case .copyText:
             start("Copying text…", cancelsTask: true) { [weak self] in await self?.copyText(of: chosen.map(\.url)) }
+        case .extractText:
+            start("Extracting text…", cancelsTask: true) { [weak self] in
+                await self?.extractText(from: chosen.map(\.url))
+            }
+        case .stripMetadata:
+            start("Stripping metadata from \(Self.count(chosen.count))…", cancelsTask: true) { [weak self] in
+                await self?.transformImages(chosen.map(\.url), verb: "Stripped metadata from") { url, dir in
+                    try ImageActions.stripMetadata(from: url, into: dir)
+                }
+            }
+        case .convertImage(let format):
+            start("Converting \(Self.count(chosen.count)) to \(format.title)…", cancelsTask: true) { [weak self] in
+                await self?.transformImages(chosen.map(\.url), verb: "Converted") { url, dir in
+                    try ImageActions.convert(url, to: format, into: dir)
+                }
+            }
+        case .imagesToPDF:
+            start("Creating PDF from \(Self.count(chosen.count))…", cancelsTask: true) { [weak self] in
+                await self?.imagesToPDF(chosen.map(\.url))
+            }
+        case .mergePDFs:
+            start("Merging \(chosen.count) PDFs…", cancelsTask: true) { [weak self] in
+                await self?.mergePDFs(chosen.map(\.url))
+            }
         case .compress:
             start("Compressing \(Self.count(chosen.count))…", cancelsTask: true) { [weak self] in
                 await self?.compress(chosen.map(\.url))
@@ -212,6 +236,130 @@ final class ActionRunner {
         copyToClipboard(copied.text)
         onReport(
             copied.isCut ? "Copied the text, cut at 1 MB a file and 10 MB in all" : "Copied the text", copied.isCut)
+    }
+
+    private func extractText(from urls: [URL]) async {
+        let extracted = await Task {
+            try? await BlockingIO.fileSystem.run(until: .now + .seconds(30)) { cancellation in
+                ImageActions.extractText(from: urls, cancellation: cancellation)
+            }
+        }.value
+        guard !Task.isCancelled else { return }
+        guard let extracted else {
+            NSSound.beep()
+            onReport("Text recognition took too long.", true)
+            return
+        }
+        guard !extracted.text.isEmpty else {
+            NSSound.beep()
+            onReport("No text found in \(urls.count == 1 ? "that image" : "those images").", true)
+            return
+        }
+        copyToClipboard(extracted.text)
+        Haptics.confirm()
+        onReport("Copied text from \(Self.count(extracted.processed))", extracted.failed > 0)
+    }
+
+    private func transformImages(
+        _ urls: [URL], verb: String,
+        transform: @escaping @Sendable (URL, URL) throws -> URL
+    ) async {
+        let storage = storage
+        let io = BlockingIO.fileSystem
+        var produced: [ShelfItem] = []
+        var failedCount = 0
+        for url in urls {
+            guard !Task.isCancelled else { break }
+            let directory = await Task {
+                try? await io.run(until: .now + .seconds(20)) { try storage.makeItemDirectory() }
+            }.value
+            guard let directory else {
+                failedCount += 1
+                continue
+            }
+            Self.archivesInProgress.insert(directory)
+            let result: Result<URL, any Error>
+            do {
+                result = .success(try await io.run { _ in try transform(url, directory) })
+            } catch {
+                result = .failure(error)
+            }
+            if case .success(let output) = result, !Task.isCancelled {
+                produced.append(ShelfItem(url: output, origin: .materialized))
+            } else {
+                _ = try? await io.runToEnd { _ in try FileManager.default.removeItem(at: directory) }
+                if !Task.isCancelled { failedCount += 1 }
+            }
+            Self.archivesInProgress.remove(directory)
+        }
+        if !produced.isEmpty {
+            addItems(produced)
+            Haptics.confirm()
+        }
+        if Task.isCancelled {
+            onReport(produced.isEmpty ? "Stopped" : "\(verb) \(Self.count(produced.count)). Stopped", false)
+        } else if failedCount == 0 {
+            onReport("\(verb) \(Self.count(produced.count))", false)
+        } else if produced.isEmpty {
+            NSSound.beep()
+            onReport("The \(urls.count == 1 ? "image" : "images") couldn't be processed.", true)
+        } else {
+            NSSound.beep()
+            onReport("\(verb) \(produced.count) of \(Self.count(urls.count))", true)
+        }
+    }
+
+    private func imagesToPDF(_ urls: [URL]) async {
+        let name = ImageActions.pdfName(for: urls)
+        await buildSingleOutput(named: name, failureMessage: "The PDF couldn't be made.") { destination, cancellation in
+            try ImageActions.makePDF(from: urls, to: destination, cancellation: cancellation)
+            return "Made “\(name)”"
+        }
+    }
+
+    private func mergePDFs(_ urls: [URL]) async {
+        let name = "Merged.pdf"
+        await buildSingleOutput(named: name, failureMessage: "The PDFs couldn't be merged.") {
+            destination, cancellation in
+            let pages = try PDFActions.merge(urls, to: destination, cancellation: cancellation)
+            return "Merged \(pages) \(pages == 1 ? "page" : "pages") into “\(name)”"
+        }
+    }
+
+    /// Creates one materialized output file in Holdall storage off the main thread, protecting it from cleanup while
+    /// it builds and deleting its directory if cancelled or failed.
+    private func buildSingleOutput(
+        named name: String,
+        failureMessage: String,
+        work: @escaping @Sendable (URL, Cancellation) throws -> String
+    ) async {
+        let storage = storage
+        let io = BlockingIO.fileSystem
+        let made = await Task { try? await io.run(until: .now + .seconds(20)) { try storage.makeItemDirectory() } }
+            .value
+        guard let directory = made else {
+            NSSound.beep()
+            onReport(failureMessage, true)
+            return
+        }
+        let output = directory.appendingPathComponent(name)
+        Self.archivesInProgress.insert(output)
+        defer { Self.archivesInProgress.remove(output) }
+        do {
+            try Task.checkCancellation()
+            let summary = try await io.run { cancellation in try work(output, cancellation) }
+            try Task.checkCancellation()
+            addItems([ShelfItem(url: output, origin: .materialized)])
+            Haptics.confirm()
+            onReport(summary, false)
+        } catch {
+            _ = try? await io.runToEnd { _ in try FileManager.default.removeItem(at: directory) }
+            if error is CancellationError {
+                onReport("Stopped", false)
+            } else {
+                failed(failureMessage, error)
+            }
+        }
     }
 
     /// Archives being made, kept out of storage cleanup until they're on their shelf: until then nothing refers to

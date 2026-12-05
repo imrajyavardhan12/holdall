@@ -26,7 +26,28 @@ struct ShelfActionTests {
             url: URL(fileURLWithPath: "/Applications/Calculator.app"), isOwned: false, isOnShelf: true)
         #expect(app.isApp)
         let picture = ActionSubject(url: URL(fileURLWithPath: "/a/b.png"), isOwned: false, isOnShelf: true)
-        #expect(!picture.isText && !picture.isLink && !picture.isApp)
+        #expect(!picture.isText && !picture.isLink && !picture.isApp && picture.isImage && !picture.isPDF)
+        let pdf = ActionSubject(url: URL(fileURLWithPath: "/a/doc.pdf"), isOwned: false, isOnShelf: true)
+        #expect(pdf.isPDF && !pdf.isImage)
+    }
+
+    @Test func imageAndPDFActionsApplyOnlyToMatchingKinds() {
+        let png = ActionSubject(url: URL(fileURLWithPath: "/a/pic.png"), isOwned: false, isOnShelf: true)
+        let jpg = ActionSubject(url: URL(fileURLWithPath: "/a/pic.jpg"), isOwned: false, isOnShelf: true)
+        let pdf = ActionSubject(url: URL(fileURLWithPath: "/a/doc.pdf"), isOwned: false, isOnShelf: true)
+        let txt = ActionSubject(url: URL(fileURLWithPath: "/a/note.txt"), isOwned: false, isOnShelf: true)
+
+        #expect(ActionAvailability.of(.extractText, for: [txt]) == .hidden)
+        #expect(ActionAvailability.of(.extractText, for: [txt, png]) == .available(eligible: [1], skipped: []))
+        #expect(ActionAvailability.of(.stripMetadata, for: [png]).isAvailable)
+        #expect(ActionAvailability.of(.imagesToPDF, for: [png, jpg]).isAvailable)
+        // Converting a PNG to PNG is hidden; converting to JPEG or HEIC is offered.
+        #expect(ActionAvailability.of(.convertImage(.png), for: [png]) == .hidden)
+        #expect(ActionAvailability.of(.convertImage(.jpeg), for: [png]).isAvailable)
+        #expect(ActionAvailability.of(.convertImage(.png), for: [png, jpg]) == .available(eligible: [1], skipped: []))
+        // Merging PDFs requires at least two PDFs.
+        #expect(ActionAvailability.of(.mergePDFs, for: [pdf]) == .hidden)
+        #expect(ActionAvailability.of(.mergePDFs, for: [pdf, txt, pdf]) == .available(eligible: [0, 2], skipped: []))
     }
 
     @Test func renameIsForOneItemHoldallMade() {

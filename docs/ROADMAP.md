@@ -56,8 +56,10 @@ Built. Two checks need doing by hand before it counts as done, marked below.
 - [x] Files: compress (zip), copy/move to a saved folder, move to Trash, copy path/text (ADR 0021). Moving real
   files to the Trash, and Put Back, still need a check by hand
 - Files: batch rename
-- Image: resize, convert, compress, stitch, to PDF, strip metadata, extract text (OCR)
-- PDF: merge, password-protect
+- [x] Image: convert (PNG, JPEG, HEIC), to PDF, strip metadata, extract text (OCR)
+- Image: resize, compress, stitch
+- [x] PDF: merge
+- PDF: password-protect
 - User scripts (sandbox-approved script folder), saved presets and chained actions
 
 ## v0.5 — Sharing
