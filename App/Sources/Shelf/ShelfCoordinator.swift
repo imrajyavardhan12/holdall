@@ -708,8 +708,8 @@ final class ShelfCoordinator {
         }
         // What every shelf holds, as of now; which files that makes is worked out off the main thread, since reading
         // a full archive's bookmarks takes long enough to feel.
-        // Archives still being made are on no shelf yet (ADR 0021).
-        let open = shelves.flatMap { $0.items.map(\.url) } + ActionRunner.archivesInProgress
+        // Archives still being made, and items held for ⌘Z undo on open shelves, are protected from cleanup.
+        let open = shelves.flatMap { $0.items.map(\.url) + $0.undoableURLs } + ActionRunner.archivesInProgress
         // `nil` for a list that failed to load: what it holds is unknown, and `cleanupReferences` then allows nothing.
         let recent = archive.map { (shelves: $0.shelves, policy: $0.bookmarkPolicy) }
         let kept = pinned.map { (shelves: $0.shelves, policy: $0.bookmarkPolicy) }

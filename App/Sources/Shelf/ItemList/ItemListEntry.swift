@@ -29,6 +29,11 @@ struct ItemListEntry: Equatable, Sendable {
 
     var displayName: String { ShelfItem.displayName(of: url) }
 
+    /// Lexical name used for sorting without touching the disk (ADR 0022).
+    var sortName: String {
+        ShelfItem.isLinkFile(url) ? url.deletingPathExtension().lastPathComponent : url.lastPathComponent
+    }
+
     /// Only files Holdall created are renamed; the user's own files stay as they are (ADR 0006).
     var canRename: Bool { item?.origin == .materialized }
 

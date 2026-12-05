@@ -128,6 +128,15 @@ public enum EdgeDock {
         return .dock(edge, dockedFrame(frame, at: edge, on: screen))
     }
 
+    /// Docks an undocked (or already docked) `frame` toward `edge` of the display it mostly sits on, if that edge is
+    /// an outer edge with no display beyond it; returns `.stay` otherwise.
+    public static func docking(_ frame: CGRect, toward edge: Edge, screens: [Screen]) -> Placement {
+        guard let screen = screen(for: frame, screens: screens),
+            isOuter(edge, of: screen, alongside: frame, screens: screens)
+        else { return .stay }
+        return .dock(edge, dockedFrame(frame, at: edge, on: screen))
+    }
+
     // MARK: Geometry
 
     /// The display `frame` overlaps most, or the one nearest its center when it overlaps none.

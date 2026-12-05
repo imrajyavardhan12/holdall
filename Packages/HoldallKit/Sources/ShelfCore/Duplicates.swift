@@ -53,11 +53,28 @@ public enum Duplicates {
     /// item (stalling large drops and hanging on unresponsive volumes). Resolves `.` / `..` lexically and normalizes
     /// macOS's `/private/{var,tmp,etc}` aliases.
     public static func comparablePath(of url: URL) -> String {
-        let path = url.standardized.path
-        for linked in ["/private/var/", "/private/tmp/", "/private/etc/"] where path.hasPrefix(linked) {
+        let raw = url.path
+        let path = needsStandardizing(raw) ? url.standardized.path : raw
+        let utf8 = path.utf8
+        if utf8.starts(with: "/private/var/".utf8)
+            || utf8.starts(with: "/private/tmp/".utf8)
+            || utf8.starts(with: "/private/etc/".utf8)
+        {
             return String(path.dropFirst("/private".count))
         }
         return path
+    }
+
+    /// Scans UTF-8 bytes once for `/.` so clean paths skip Unicode substring scans and `URL.standardized`.
+    private static func needsStandardizing(_ path: String) -> Bool {
+        var sawSlash = false
+        for byte in path.utf8 {
+            if sawSlash, byte == 46 {  // '.'
+                return true
+            }
+            sawSlash = byte == 47  // '/'
+        }
+        return false
     }
 
     /// The address key of a link file (`.webloc`, `.inetloc`), read from the file.

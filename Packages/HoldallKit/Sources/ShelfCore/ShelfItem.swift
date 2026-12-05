@@ -44,6 +44,25 @@ public struct ShelfItem: Identifiable, Hashable, Sendable {
 
     /// Whether `url` is a link file (`.webloc` for web pages, `.inetloc` for other addresses).
     public static func isLinkFile(_ url: URL) -> Bool {
-        ["webloc", "inetloc"].contains(url.pathExtension.lowercased())
+        let utf8 = url.path.utf8
+        return hasExtension(utf8, matching: "webloc".utf8) || hasExtension(utf8, matching: "inetloc".utf8)
+    }
+
+    private static func hasExtension(_ path: String.UTF8View, matching ext: String.UTF8View) -> Bool {
+        // Needs at least "<char>.<ext>" with a non-slash character before the dot, matching URL.pathExtension.
+        guard path.count > ext.count + 1 else { return false }
+        var p = path.endIndex
+        var e = ext.endIndex
+        while e > ext.startIndex {
+            path.formIndex(before: &p)
+            ext.formIndex(before: &e)
+            let byte = path[p]
+            let lower = (byte >= 65 && byte <= 90) ? byte &+ 32 : byte
+            if lower != ext[e] { return false }
+        }
+        path.formIndex(before: &p)
+        guard path[p] == 46 else { return false }  // '.'
+        path.formIndex(before: &p)
+        return path[p] != 47  // '/'
     }
 }

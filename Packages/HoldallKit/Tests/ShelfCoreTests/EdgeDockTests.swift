@@ -288,6 +288,16 @@ struct EdgeDockTests {
         let dropped = CGRect(x: 1408, y: 400, width: 200, height: 180)
         #expect(EdgeDock.avoidingOverlap(dropped, on: laptop, others: full, gap: 12) == dropped)
     }
+
+    @Test func dockingAnUndockedShelfUsesTheDisplayItMostlySitsOn() {
+        // 80% on laptop, 20% over the seam onto external: docking left should dock to laptop's outer left edge.
+        let straddling = shelf(x: 1440 - 160)
+        #expect(
+            EdgeDock.docking(straddling, toward: .left, screens: [laptop, external])
+                == .dock(.left, CGRect(x: -168, y: 400, width: 200, height: 180)))
+        // Right edge of laptop borders external, so docking right stays put.
+        #expect(EdgeDock.docking(straddling, toward: .right, screens: [laptop, external]) == .stay)
+    }
 }
 
 @Suite("DockReveal")

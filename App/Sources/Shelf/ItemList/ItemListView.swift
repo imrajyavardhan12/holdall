@@ -29,8 +29,12 @@ final class ItemListView: NSView {
     var mode: ItemListMode = .grid {
         didSet {
             guard mode != oldValue else { return }
-            installBrowser(keepingSelection: true)
-            modeToggle.mode = mode
+            if hasConfiguredSubviews {
+                modeToggle.mode = mode
+            }
+            if activeBrowser != nil {
+                installBrowser(keepingSelection: true)
+            }
         }
     }
 
@@ -52,6 +56,8 @@ final class ItemListView: NSView {
     /// lists each child once.
     private var entryIndexes: [URL: Int] = [:]
     private var shelfItems: [ShelfItem] = []
+    /// Original listing order of the currently open folder, so switching back to Date Added restores it.
+    private var folderEntries: [ItemListEntry] = []
     /// The shelf's items changed while the list was out of view: its entries are made when it shows.
     private var entriesAreStale = false
     /// The entry made for each shelf item, by item.
@@ -101,23 +107,30 @@ final class ItemListView: NSView {
     /// The command palette, while it's open, and the entries it acts on.
     private var palette: (view: CommandPaletteView, entries: [ItemListEntry])?
 
-    private let header = NSView()
-    private let backButton = NSButton()
-    private let titleField = PassthroughLabel(labelWithString: "")
-    private let sortButton = NSButton()
-    private let modeToggle = ModeToggle()
-    private let collapseButton = NSButton()
-    private let footerField = PassthroughLabel(labelWithString: "")
-    private let activityBar = NSStackView()
-    private let activitySpinner = NSProgressIndicator()
-    private let activityField = PassthroughLabel(labelWithString: "")
-    private let stopActionButton = NSButton()
-    private let emptyField = PassthroughLabel(labelWithString: "")
-    private let grid = ItemGridBrowser()
-    private let table = ItemTableBrowser()
-    private let browserContainer = NSView()
+    /// Built lazily on first expand so opening a collapsed shelf pays no AppKit/Auto Layout cost for the list.
+    private var hasConfiguredSubviews = false
+    private lazy var header = NSView()
+    private lazy var backButton = NSButton()
+    private lazy var titleField = PassthroughLabel(labelWithString: "")
+    private lazy var sortButton = NSButton()
+    private lazy var modeToggle = ModeToggle()
+    private lazy var collapseButton = NSButton()
+    private lazy var footerField = PassthroughLabel(labelWithString: "")
+    private lazy var activityBar = NSStackView()
+    private lazy var activitySpinner = NSProgressIndicator()
+    private lazy var activityField = PassthroughLabel(labelWithString: "")
+    private lazy var stopActionButton = NSButton()
+    private lazy var emptyField = PassthroughLabel(labelWithString: "")
+    private lazy var grid = ItemGridBrowser()
+    private lazy var table = ItemTableBrowser()
+    private var activeBrowser: ItemBrowser?
+    private lazy var browserContainer = NSView()
 
-    private var browser: ItemBrowser { mode == .grid ? grid : table }
+    private var browser: ItemBrowser {
+        if let activeBrowser { return activeBrowser }
+        installBrowser(keepingSelection: false)
+        return activeBrowser!
+    }
 
     /// Side of the thumbnails requested for tiles and rows.
     private static let thumbnailSide: CGFloat = 64
@@ -131,8 +144,6 @@ final class ItemListView: NSView {
     init(thumbnails: ThumbnailProvider) {
         self.thumbnails = thumbnails
         super.init(frame: .zero)
-        configureSubviews()
-        installBrowser(keepingSelection: false)
     }
 
     @available(*, unavailable)
@@ -156,7 +167,7 @@ final class ItemListView: NSView {
     private func applyShelfItems() {
         needsShelfRefresh = false
         // The open folder's shelf item was removed: back to the top, leaving nothing of the folder behind.
-        if navigation.shelfChanged(holding: shelfItems.map(\.url)) {
+        if !navigation.isAtTop, navigation.shelfChanged(holding: shelfItems.map(\.url)) {
             endQuickLook()
         }
         // Out of view, the entries wait until the list shows (`willAppear`): making a thousand asks the disk a
@@ -184,18 +195,21 @@ final class ItemListView: NSView {
     }
 
     private func reapplySort() {
-        guard isShowing else { return }
+        guard isShowing else {
+            entriesAreStale = true
+            return
+        }
         if navigation.isAtTop {
             applyShelfItems()
         } else {
-            showEntries(ordered(entries))
+            showEntries(ordered(folderEntries))
         }
     }
 
     private func ordered(_ items: [ItemListEntry]) -> [ItemListEntry] {
         sort.ordered(
             items,
-            name: \.displayName,
+            name: \.sortName,
             kind: { entry in
                 if let known = facts[entry.url]?.kind { return known }
                 let folder = isFolder(entry) ?? entry.url.pathExtension.isEmpty
@@ -210,6 +224,10 @@ final class ItemListView: NSView {
     /// Call when the list comes into view: resumes loading previews and sizes that `reset` stopped.
     func willAppear() {
         isShowing = true
+        configureSubviewsIfNeeded()
+        if activeBrowser == nil {
+            installBrowser(keepingSelection: false)
+        }
         if entriesAreStale, renameEditor == nil {
             applyShelfItems()
         }
@@ -251,15 +269,18 @@ final class ItemListView: NSView {
             if !navigation.isAtTop {
                 // Where the folder was scrolled to says nothing of the shelf's entries.
                 lastVisibleIndexes = []
+                folderEntries = []
             }
             navigation.returnToTop()
             // Not `setShelfItems`, which waits for a rename to end: the list must be up to date now.
             applyShelfItems()
         }
-        let kept = Set(shelfItems.map(\.url))
-        images = images.filter { kept.contains($0.key) }
-        facts = facts.filter { kept.contains($0.key) }
-        browser.selectedIndexes = []
+        if !images.isEmpty || !facts.isEmpty {
+            let kept = Set(shelfItems.map(\.url))
+            images = images.filter { kept.contains($0.key) }
+            facts = facts.filter { kept.contains($0.key) }
+        }
+        activeBrowser?.selectedIndexes = []
     }
 
     #if DEBUG
@@ -356,6 +377,15 @@ final class ItemListView: NSView {
     #endif
 
     // MARK: Layout
+
+    private func configureSubviewsIfNeeded() {
+        guard !hasConfiguredSubviews else { return }
+        hasConfiguredSubviews = true
+        configureSubviews()
+        modeToggle.mode = mode
+        renderSortButton()
+        renderChrome()
+    }
 
     private func configureSubviews() {
         backButton.image = NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "Back")?
@@ -478,14 +508,16 @@ final class ItemListView: NSView {
     }
 
     private func installBrowser(keepingSelection: Bool) {
-        let previous: ItemBrowser = mode == .grid ? table : grid
-        let selection = keepingSelection ? previous.selectedIndexes : []
-        let hadFocus = window?.firstResponder === previous.keyView
+        configureSubviewsIfNeeded()
+        let previous = activeBrowser
+        let selection = keepingSelection ? (previous?.selectedIndexes ?? []) : []
+        let hadFocus = previous.map { window?.firstResponder === $0.keyView } ?? false
         finishRename()
-        previous.removeFromSuperview()
-        previous.host = nil
+        previous?.removeFromSuperview()
+        previous?.host = nil
 
-        let current = browser
+        let current: ItemBrowser = mode == .grid ? grid : table
+        activeBrowser = current
         current.host = self
         current.translatesAutoresizingMaskIntoConstraints = false
         browserContainer.addSubview(current)
@@ -622,6 +654,16 @@ final class ItemListView: NSView {
                 refresh(url)
                 renderFooter()
                 loadMoreFacts()
+                // Once every entry's size is known, settle a Size-sorted list into its final order (never mid-rename
+                // or mid-drag).
+                if sort == .size, factsLoads.isEmpty, !factsOrder.hasMore(of: entries.count),
+                    renameEditor == nil, draggedEntries.isEmpty, palette == nil
+                {
+                    let reordered = ordered(entries)
+                    if reordered.map(\.id) != entries.map(\.id) {
+                        showEntries(reordered)
+                    }
+                }
             }
         }
     }
@@ -663,6 +705,7 @@ final class ItemListView: NSView {
         if !navigation.isAtTop {
             listOpenFolder(selecting: leaving, clearingFirst: true)
         } else {
+            folderEntries = []
             applyShelfItems()
             select(leaving)
         }
@@ -698,11 +741,13 @@ final class ItemListView: NSView {
             guard let self, navigation.finishListing(listing) else { return }
             switch listed {
             case .success(let children):
+                folderEntries = children
                 showEntries(ordered(children))
                 if let child {
                     select(child)
                 }
             case .failure(let error):
+                folderEntries = []
                 Log.shelf.error("Could not list folder: \(error.logCode, privacy: .public)")
                 showEntries([])
                 flashStatus("This folder can't be opened.")
@@ -734,6 +779,7 @@ final class ItemListView: NSView {
     // MARK: Chrome
 
     private func renderChrome() {
+        guard hasConfiguredSubviews else { return }
         backButton.isHidden = navigation.isAtTop
         guard shelfNameEditor == nil else { return renderBody() }
         if let folder = navigation.current {
@@ -783,6 +829,7 @@ final class ItemListView: NSView {
     }
 
     private func renderFooter() {
+        guard hasConfiguredSubviews else { return }
         if let activityMessage {
             footerField.isHidden = true
             activityBar.isHidden = false
@@ -839,6 +886,7 @@ final class ItemListView: NSView {
     }
 
     private func renderSortButton() {
+        guard hasConfiguredSubviews else { return }
         sortButton.contentTintColor = sort == .added ? .secondaryLabelColor : .controlAccentColor
         sortButton.toolTip = "Sort by \(sort.title)"
         sortButton.setAccessibilityValue(sort.title)

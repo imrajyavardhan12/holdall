@@ -27,17 +27,23 @@ public struct RemovalHistory: Sendable {
 
     public var isEmpty: Bool { batches.isEmpty }
     public var count: Int { batches.count }
+    /// All file URLs currently held in undo batches, so storage cleanup keeps materialized files while undoable.
+    public var referencedURLs: [URL] { batches.flatMap { $0.map(\.item.url) } }
 
     /// Records the items removed from `current` whose ids are in `ids`, keeping their original positions.
-    public mutating func record(removing ids: Set<UUID>, from current: [ShelfItem]) {
+    /// Returns any older entries evicted past `capacity` so callers can release resources kept only for them.
+    @discardableResult
+    public mutating func record(removing ids: Set<UUID>, from current: [ShelfItem]) -> [Entry] {
         let removed = current.enumerated().compactMap { index, item in
             ids.contains(item.id) ? Entry(index: index, item: item) : nil
         }
-        guard !removed.isEmpty else { return }
+        guard !removed.isEmpty else { return [] }
         batches.append(removed)
-        if batches.count > capacity {
-            batches.removeFirst(batches.count - capacity)
-        }
+        guard batches.count > capacity else { return [] }
+        let overflow = batches.count - capacity
+        let evicted = batches.prefix(overflow).flatMap { $0 }
+        batches.removeFirst(overflow)
+        return evicted
     }
 
     /// Removes and returns the most recent removal batch, if any.

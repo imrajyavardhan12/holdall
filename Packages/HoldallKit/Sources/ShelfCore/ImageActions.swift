@@ -156,16 +156,22 @@ public enum ImageActions {
 
     private static func loadOrientedImage(at url: URL) throws -> (image: CGImage, sourceType: UTType?) {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-            let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil)
+            CGImageSourceGetCount(source) > 0
         else { throw Failure.unreadableImage }
+        let primaryIndex = CGImageSourceGetPrimaryImageIndex(source)
+        guard let cgImage = CGImageSourceCreateImageAtIndex(source, primaryIndex, nil) else {
+            throw Failure.unreadableImage
+        }
         let type = (CGImageSourceGetType(source) as String?).flatMap(UTType.init)
-        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, primaryIndex, nil) as? [CFString: Any]
         let rawOrientation = properties?[kCGImagePropertyOrientation] as? UInt32 ?? 1
         let oriented = bakeOrientation(cgImage, rawOrientation: rawOrientation) ?? cgImage
         return (oriented, type)
     }
 
     /// Applies an EXIF orientation (`1...8`) to `image` pixels so no orientation metadata is needed.
+    /// Falls back to standard sRGB when the source color space (CMYK, Indexed, Lab, extended RGB) isn't accepted by an
+    /// 8-bit RGBA bitmap context.
     private static func bakeOrientation(_ image: CGImage, rawOrientation: UInt32) -> CGImage? {
         guard rawOrientation != 1, (2...8).contains(rawOrientation) else { return image }
         let width = image.width
@@ -173,11 +179,7 @@ public enum ImageActions {
         let swapsAxes = [5, 6, 7, 8].contains(rawOrientation)
         let targetWidth = swapsAxes ? height : width
         let targetHeight = swapsAxes ? width : height
-        let colorSpace = image.colorSpace ?? CGColorSpaceCreateDeviceRGB()
-        guard
-            let context = CGContext(
-                data: nil, width: targetWidth, height: targetHeight, bitsPerComponent: 8, bytesPerRow: 0,
-                space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        guard let context = makeRGBAContext(width: targetWidth, height: targetHeight, preferredSpace: image.colorSpace)
         else { return nil }
 
         let w = CGFloat(width)
@@ -212,14 +214,51 @@ public enum ImageActions {
         return context.makeImage()
     }
 
+    private static func makeRGBAContext(
+        width: Int, height: Int, preferredSpace: CGColorSpace?,
+        alphaInfo: CGImageAlphaInfo = .premultipliedLast
+    ) -> CGContext? {
+        if let preferredSpace, preferredSpace.model == .rgb, preferredSpace.supportsOutput,
+            let context = CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                space: preferredSpace, bitmapInfo: alphaInfo.rawValue)
+        {
+            return context
+        }
+        let fallback = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        return CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: fallback, bitmapInfo: alphaInfo.rawValue)
+    }
+
+    /// Composites an image with an alpha channel over opaque white before encoding to alpha-less formats like JPEG.
+    private static func flattenedOverWhiteIfNeeded(_ image: CGImage) -> CGImage {
+        switch image.alphaInfo {
+        case .none, .noneSkipFirst, .noneSkipLast:
+            return image
+        default:
+            break
+        }
+        guard
+            let context = makeRGBAContext(
+                width: image.width, height: image.height, preferredSpace: image.colorSpace, alphaInfo: .noneSkipLast)
+        else { return image }
+        let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(rect)
+        context.draw(image, in: rect)
+        return context.makeImage() ?? image
+    }
+
     private static func write(_ image: CGImage, to url: URL, type: UTType, quality: CGFloat?) throws {
         guard let destination = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil)
         else { throw Failure.encodingFailed }
+        let prepared = type.conforms(to: .jpeg) ? flattenedOverWhiteIfNeeded(image) : image
         var options: [CFString: Any] = [:]
         if let quality {
             options[kCGImageDestinationLossyCompressionQuality] = quality
         }
-        CGImageDestinationAddImage(destination, image, options.isEmpty ? nil : options as CFDictionary)
+        CGImageDestinationAddImage(destination, prepared, options.isEmpty ? nil : options as CFDictionary)
         guard CGImageDestinationFinalize(destination) else {
             try? FileManager.default.removeItem(at: url)
             throw Failure.encodingFailed

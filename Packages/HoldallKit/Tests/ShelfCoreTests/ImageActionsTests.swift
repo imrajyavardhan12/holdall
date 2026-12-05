@@ -105,6 +105,67 @@ struct ImageActionsTests {
         #expect(result.failed == 0)
         #expect(result.text.localizedCaseInsensitiveContains("HOLDALL"))
     }
+
+    @Test func stripMetadataPreservesOrientationForCMYKImages() throws {
+        let dir = try TemporaryDirectory()
+        // Build a 120×60 CMYK bitmap and save it with EXIF orientation 6 (90° CW → should become 60×120).
+        let cmykSpace = CGColorSpaceCreateDeviceCMYK()
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 120, pixelsHigh: 60, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: false, isPlanar: false, colorSpaceName: .deviceCMYK, bytesPerRow: 0, bitsPerPixel: 0)!
+        // Fill with solid cyan in CMYK so it's valid non-empty image data.
+        if let bytes = rep.bitmapData {
+            for offset in stride(from: 0, to: 120 * 60 * 4, by: 4) {
+                bytes[offset] = 200
+                bytes[offset + 1] = 0
+                bytes[offset + 2] = 0
+                bytes[offset + 3] = 0
+            }
+        }
+        let cgCMYK = CGImage(
+            width: 120, height: 60, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: rep.bytesPerRow,
+            space: cmykSpace, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+            provider: CGDataProvider(data: Data(bytes: rep.bitmapData!, count: 120 * 60 * 4) as CFData)!,
+            decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+        let source = dir.url.appendingPathComponent("cmyk.jpg")
+        let dest = CGImageDestinationCreateWithURL(source as CFURL, UTType.jpeg.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(dest, cgCMYK, [kCGImagePropertyOrientation: 6] as CFDictionary)
+        #expect(CGImageDestinationFinalize(dest))
+
+        let outDir = dir.url.appendingPathComponent("out", isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+        let cleaned = try ImageActions.stripMetadata(from: source, into: outDir)
+        let readBack = CGImageSourceCreateWithURL(cleaned as CFURL, nil)!
+        let rotated = CGImageSourceCreateImageAtIndex(readBack, 0, nil)!
+        #expect(rotated.width == 60)
+        #expect(rotated.height == 120)
+    }
+
+    @Test func convertingTransparentPNGToJPEGFlattensOverWhite() throws {
+        let dir = try TemporaryDirectory()
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 32, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        // Fully transparent pixels (all zeros).
+        memset(rep.bitmapData!, 0, 32 * 32 * 4)
+        let source = dir.url.appendingPathComponent("clear.png")
+        let dest = CGImageDestinationCreateWithURL(source as CFURL, UTType.png.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(dest, rep.cgImage!, nil)
+        #expect(CGImageDestinationFinalize(dest))
+
+        let outDir = dir.url.appendingPathComponent("out", isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+        let jpeg = try ImageActions.convert(source, to: .jpeg, into: outDir)
+        let readBack = CGImageSourceCreateWithURL(jpeg as CFURL, nil)!
+        let cg = CGImageSourceCreateImageAtIndex(readBack, 0, nil)!
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let ctx = CGContext(
+            data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        // White background, not black.
+        #expect(pixel[0] > 245 && pixel[1] > 245 && pixel[2] > 245)
+    }
 }
 
 @Suite("PDFActions")
@@ -142,5 +203,32 @@ struct PDFActionsTests {
         #expect(throws: PDFActions.Failure.nothingToMerge) {
             try PDFActions.merge([only], to: dir.url.appendingPathComponent("Merged.pdf"))
         }
+    }
+
+    @Test func refusesPasswordProtectedPDFsInsteadOfWritingBlankPages() throws {
+        let dir = try TemporaryDirectory()
+        let plain = dir.url.appendingPathComponent("plain.pdf")
+        let locked = dir.url.appendingPathComponent("locked.pdf")
+        try makePDF(pages: 1, at: plain)
+        let doc = PDFDocument()
+        let image = NSImage(size: NSSize(width: 80, height: 80), flipped: false) { rect in
+            NSColor.systemRed.setFill()
+            rect.fill()
+            return true
+        }
+        doc.insert(PDFPage(image: image)!, at: 0)
+        #expect(
+            doc.write(
+                to: locked,
+                withOptions: [
+                    PDFDocumentWriteOption.userPasswordOption: "secret",
+                    PDFDocumentWriteOption.ownerPasswordOption: "owner",
+                ]))
+
+        let out = dir.url.appendingPathComponent("Merged.pdf")
+        #expect(throws: PDFActions.Failure.lockedPDF) {
+            try PDFActions.merge([plain, locked], to: out)
+        }
+        #expect(!FileManager.default.fileExists(atPath: out.path))
     }
 }

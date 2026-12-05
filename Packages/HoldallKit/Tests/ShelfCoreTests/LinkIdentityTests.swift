@@ -134,4 +134,14 @@ struct DuplicatesTests {
             [item("/y/a.webloc"), item("/z/a2.webloc")], onShelf: [], links: [:], linkKey: linkKey)
         #expect(batch.fresh.map(\.url.path) == ["/y/a.webloc"])
     }
+
+    @Test func isLinkFileMatchesExtensionsCaseInsensitively() {
+        #expect(ShelfItem.isLinkFile(URL(fileURLWithPath: "/x/page.webloc")))
+        #expect(ShelfItem.isLinkFile(URL(fileURLWithPath: "/x/PAGE.WEBLOC")))
+        #expect(ShelfItem.isLinkFile(URL(fileURLWithPath: "/x/mail.InetLoc")))
+        #expect(!ShelfItem.isLinkFile(URL(fileURLWithPath: "/x/.webloc")))
+        #expect(!ShelfItem.isLinkFile(URL(fileURLWithPath: "/x/photo.png")))
+        #expect(!ShelfItem.isLinkFile(URL(fileURLWithPath: "/")))
+        #expect(Duplicates.comparablePath(of: URL(fileURLWithPath: "/private/var/a/x/../b/./c")) == "/var/a/b/c")
+    }
 }

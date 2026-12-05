@@ -50,8 +50,12 @@ final class ActionRunner {
     /// matches. Unreadable data from a newer version is left alone rather than overwritten.
     private static let recentKey = "recentActions"
     private static var recentStorage: (store: RecentActions, writable: Bool) = {
-        guard let data = UserDefaults.standard.data(forKey: recentKey) else {
+        guard let raw = UserDefaults.standard.object(forKey: recentKey) else {
             return (RecentActions(), true)
+        }
+        guard let data = raw as? Data else {
+            Log.actions.error("Saved recent actions unreadable: unexpected type")
+            return (RecentActions(), false)
         }
         do {
             return (try RecentActions(data: data), true)
@@ -239,25 +243,29 @@ final class ActionRunner {
     }
 
     private func extractText(from urls: [URL]) async {
-        let extracted = await Task {
-            try? await BlockingIO.fileSystem.run(until: .now + .seconds(30)) { cancellation in
-                ImageActions.extractText(from: urls, cancellation: cancellation)
-            }
-        }.value
+        let extracted: Result<ImageActions.ExtractedText, any Error>
+        do {
+            extracted = .success(
+                try await BlockingIO.fileSystem.run(until: .now + .seconds(30)) { cancellation in
+                    ImageActions.extractText(from: urls, cancellation: cancellation)
+                })
+        } catch {
+            extracted = .failure(error)
+        }
         guard !Task.isCancelled else { return }
-        guard let extracted else {
+        if case .failure(let error) = extracted, error is BlockingIO.TimedOut {
             NSSound.beep()
             onReport("Text recognition took too long.", true)
             return
         }
-        guard !extracted.text.isEmpty else {
+        guard case .success(let result) = extracted, !result.text.isEmpty else {
             NSSound.beep()
             onReport("No text found in \(urls.count == 1 ? "that image" : "those images").", true)
             return
         }
-        copyToClipboard(extracted.text)
+        copyToClipboard(result.text)
         Haptics.confirm()
-        onReport("Copied text from \(Self.count(extracted.processed))", extracted.failed > 0)
+        onReport("Copied text from \(Self.count(result.processed))", result.failed > 0)
     }
 
     private func transformImages(
@@ -267,6 +275,10 @@ final class ActionRunner {
         let storage = storage
         let io = BlockingIO.fileSystem
         var produced: [ShelfItem] = []
+        var protectedDirectories: [URL] = []
+        defer {
+            for directory in protectedDirectories { Self.archivesInProgress.remove(directory) }
+        }
         var failedCount = 0
         for url in urls {
             guard !Task.isCancelled else { break }
@@ -278,9 +290,16 @@ final class ActionRunner {
                 continue
             }
             Self.archivesInProgress.insert(directory)
+            protectedDirectories.append(directory)
+            if Task.isCancelled {
+                _ = try? await io.runToEnd { _ in try FileManager.default.removeItem(at: directory) }
+                Self.archivesInProgress.remove(directory)
+                break
+            }
             let result: Result<URL, any Error>
             do {
-                result = .success(try await io.run { _ in try transform(url, directory) })
+                // Waited to the end of the current image write before any cleanup removes `directory`.
+                result = .success(try await io.runToEnd { _ in try transform(url, directory) })
             } catch {
                 result = .failure(error)
             }
@@ -288,9 +307,9 @@ final class ActionRunner {
                 produced.append(ShelfItem(url: output, origin: .materialized))
             } else {
                 _ = try? await io.runToEnd { _ in try FileManager.default.removeItem(at: directory) }
+                Self.archivesInProgress.remove(directory)
                 if !Task.isCancelled { failedCount += 1 }
             }
-            Self.archivesInProgress.remove(directory)
         }
         if !produced.isEmpty {
             addItems(produced)
@@ -327,7 +346,7 @@ final class ActionRunner {
     }
 
     /// Creates one materialized output file in Holdall storage off the main thread, protecting it from cleanup while
-    /// it builds and deleting its directory if cancelled or failed.
+    /// it builds and waiting for the worker to exit before deleting its directory on cancellation or failure.
     private func buildSingleOutput(
         named name: String,
         failureMessage: String,
@@ -347,7 +366,7 @@ final class ActionRunner {
         defer { Self.archivesInProgress.remove(output) }
         do {
             try Task.checkCancellation()
-            let summary = try await io.run { cancellation in try work(output, cancellation) }
+            let summary = try await io.runToEnd { cancellation in try work(output, cancellation) }
             try Task.checkCancellation()
             addItems([ShelfItem(url: output, origin: .materialized)])
             Haptics.confirm()
@@ -356,6 +375,9 @@ final class ActionRunner {
             _ = try? await io.runToEnd { _ in try FileManager.default.removeItem(at: directory) }
             if error is CancellationError {
                 onReport("Stopped", false)
+            } else if let pdfError = error as? PDFActions.Failure, pdfError == .lockedPDF {
+                NSSound.beep()
+                onReport("Password-protected PDFs can't be merged.", true)
             } else {
                 failed(failureMessage, error)
             }

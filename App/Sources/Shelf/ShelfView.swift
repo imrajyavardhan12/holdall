@@ -200,8 +200,10 @@ final class ShelfView: NSView {
 
     func setItems(_ items: [ShelfItem]) {
         self.items = items
-        let ids = Set(items.map(\.id))
-        made = made.filter { ids.contains($0.key) }
+        if !made.isEmpty {
+            let ids = Set(items.map(\.id))
+            made = made.filter { ids.contains($0.key) }
+        }
         renderItems(animated: true)
         itemList.setShelfItems(items)
     }

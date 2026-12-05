@@ -44,15 +44,18 @@ struct RemovalHistoryTests {
         #expect(outcome.items.map(\.url) == [readdedA.url, b.url])
     }
 
-    @Test func dropsOldestBatchesPastCapacity() {
+    @Test func dropsOldestBatchesPastCapacityAndReportsEvictedAndReferencedURLs() {
         var history = RemovalHistory(capacity: 2)
         let items = (0..<3).map { item("file-\($0).txt") }
-        for current in items {
-            history.record(removing: [current.id], from: [current])
-        }
+        #expect(history.record(removing: [items[0].id], from: [items[0]]).isEmpty)
+        #expect(history.record(removing: [items[1].id], from: [items[1]]).isEmpty)
+        let evicted = history.record(removing: [items[2].id], from: [items[2]])
+        #expect(evicted.map(\.item) == [items[0]])
+        #expect(history.referencedURLs == [items[1].url, items[2].url])
         #expect(history.count == 2)
         #expect(history.pop()?.first?.item == items[2])
         #expect(history.pop()?.first?.item == items[1])
         #expect(history.pop() == nil)
+        #expect(history.referencedURLs.isEmpty)
     }
 }

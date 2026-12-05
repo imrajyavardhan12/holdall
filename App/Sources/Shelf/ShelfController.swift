@@ -630,15 +630,24 @@ final class ShelfController {
         noteChange()
     }
 
+    /// File URLs still held in undo history (⌘Z), so storage cleanup keeps materialized items while undoable.
+    var undoableURLs: [URL] { removalHistory.referencedURLs }
+
     /// Removes items from the shelf. Their files stay where they are.
     /// - Parameter recordUndo: `true` for user-initiated removals ("Remove from Shelf", Delete), so ⌘Z can put them
     ///   back along with their security-scoped access; `false` when items were moved away or trashed.
     private func remove(_ ids: Set<UUID>, recordUndo: Bool = false) {
         guard !ids.isEmpty else { return }
         if recordUndo {
-            removalHistory.record(removing: ids, from: items)
+            let evicted = removalHistory.record(removing: ids, from: items)
             for (key, id) in itemForLink where ids.contains(id) {
                 removedLinkKeys[id] = key
+            }
+            if !evicted.isEmpty {
+                for entry in evicted {
+                    removedLinkKeys[entry.item.id] = nil
+                }
+                pruneUnusedUndoTokens()
             }
         }
         items.removeAll { ids.contains($0.id) }
@@ -646,14 +655,16 @@ final class ShelfController {
             bookmarksMadeAhead[id] = nil
         }
         itemForLink = itemForLink.filter { !ids.contains($0.value) }
-        // Standardizing a path asks the disk: not for a thousand items when no access is held, as after most drops.
+        // Lexical path comparison: standardizing touches the disk and hangs on unresponsive volumes (ADR 0022).
         if !accessTokens.isEmpty {
-            let remaining = Set(items.map(\.url.standardizedFileURL))
+            let remaining = Set(items.map { Duplicates.comparablePath(of: $0.url) })
             if recordUndo {
-                let removedTokens = accessTokens.filter { !remaining.contains($0.fileURL.standardizedFileURL) }
+                let removedTokens = accessTokens.filter {
+                    !remaining.contains(Duplicates.comparablePath(of: $0.fileURL))
+                }
                 undoAccessTokens.append(contentsOf: removedTokens)
             }
-            accessTokens.removeAll { !remaining.contains($0.fileURL.standardizedFileURL) }
+            accessTokens.removeAll { !remaining.contains(Duplicates.comparablePath(of: $0.fileURL)) }
         }
         shelfView.setItems(items)
         // Items from under those removed come to the front.
@@ -664,13 +675,41 @@ final class ShelfController {
         noteChange()
     }
 
+    /// Drops undo access tokens no longer referenced by any item remaining in `removalHistory`.
+    private func pruneUnusedUndoTokens() {
+        guard !undoAccessTokens.isEmpty else { return }
+        let keptPaths = Set(removalHistory.referencedURLs.map { Duplicates.comparablePath(of: $0) })
+        undoAccessTokens.removeAll { !keptPaths.contains(Duplicates.comparablePath(of: $0.fileURL)) }
+    }
+
     /// Restores the most recent user removal from this shelf (⌘Z).
     func undoLastRemoval() {
         guard !isClosed else { return }
         while let batch = removalHistory.pop() {
-            let outcome = RemovalHistory.restore(batch, into: items)
-            guard !outcome.restored.isEmpty else { continue }
+            // Skip any link whose address is already back on the shelf under another file/identity.
+            let eligible = batch.filter { entry in
+                guard let key = removedLinkKeys[entry.item.id] else { return true }
+                return itemForLink[key] == nil
+            }
+            let outcome = RemovalHistory.restore(eligible, into: items)
+            let restoredIDs = Set(outcome.restored.map(\.id))
+            for entry in batch where !restoredIDs.contains(entry.item.id) {
+                removedLinkKeys.removeValue(forKey: entry.item.id)
+            }
+            guard !outcome.restored.isEmpty else {
+                pruneUnusedUndoTokens()
+                continue
+            }
             items = outcome.items
+            let restoredPaths = Set(outcome.restored.map { Duplicates.comparablePath(of: $0.url) })
+            if !undoAccessTokens.isEmpty {
+                let returning = undoAccessTokens.filter {
+                    restoredPaths.contains(Duplicates.comparablePath(of: $0.fileURL))
+                }
+                accessTokens.append(contentsOf: returning)
+                undoAccessTokens.removeAll { restoredPaths.contains(Duplicates.comparablePath(of: $0.fileURL)) }
+            }
+            pruneUnusedUndoTokens()
             for restored in outcome.restored {
                 if let key = removedLinkKeys.removeValue(forKey: restored.id) {
                     itemForLink[key] = restored.id
@@ -711,12 +750,17 @@ final class ShelfController {
             Haptics.align()
             return
         }
+        if dockedEdge == edge, !reveal.isOut {
+            return
+        }
         guard allowsDocking else {
             NSSound.beep()
             return
         }
         let currentFrame = animatingTo ?? panel.frame
-        if case .dock(let resolvedEdge, let docked) = EdgeDock.redocked(currentFrame, at: edge, screens: Self.screens) {
+        if case .dock(let resolvedEdge, let docked) = EdgeDock.docking(
+            currentFrame, toward: edge, screens: Self.screens)
+        {
             place(.dock(resolvedEdge, docked))
             Haptics.align()
         } else {
