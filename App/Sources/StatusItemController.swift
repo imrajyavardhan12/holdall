@@ -124,7 +124,7 @@ final class StatusItemController: NSObject {
             items.append(remove)
         }
         items.append(.separator())
-        items.append(item("Clear Recent Shelves", action: #selector(clearRecentShelves)))
+        items.append(item("Clear Recent Shelves…", action: #selector(clearRecentShelves)))
         return items
     }
 
@@ -197,7 +197,20 @@ final class StatusItemController: NSObject {
     }
 
     @objc private func clearRecentShelves() {
-        coordinator.clearRecent()
+        let count = coordinator.recentShelves.count
+        guard count > 0 else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = count == 1 ? "Clear 1 recent shelf?" : "Clear \(count) recent shelves?"
+        alert.informativeText =
+            "Items Holdall saved for these shelves—such as text clips, pasted images, and links—will be permanently removed. Your own files won't be affected."
+        let clear = alert.addButton(withTitle: "Clear")
+        clear.hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate()
+        if alert.runModal() == .alertFirstButtonReturn {
+            coordinator.clearRecent()
+        }
     }
 
     @objc private func closeAllShelves() {
@@ -254,6 +267,10 @@ private final class StatusDropView: NSView {
 
     override func rightMouseDown(with event: NSEvent) {
         superview?.rightMouseDown(with: event)
+    }
+
+    override func otherMouseDown(with event: NSEvent) {
+        superview?.otherMouseDown(with: event)
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
