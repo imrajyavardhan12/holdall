@@ -1,0 +1,42 @@
+# Changelog
+
+All notable changes to Holdall are documented here. Holdall is currently in pre-1.0 development built from source.
+
+## [Unreleased]
+
+### Added
+- **Batch Rename with live preview** for Holdall-created shelf items: Replace Text (case-insensitive or case-sensitive), Add Text (prefix or suffix before extension), and sequential Format numbering with automatic zero-padding and atomic same-folder swap/chain handling.
+- **Image actions**: Resize presets (`50%`, `1920 px`, `1280 px`), Shrink Image (JPEG), Convert to PNG/JPEG/HEIC, Strip Metadata (EXIF/GPS), Extract Text (OCR), and Images to PDF.
+- **PDF actions**: Merge PDFs and Password-Protect PDF (non-destructive encrypted copies).
+- **In-shelf instant filter (`⌘F`)** from collapsed or expanded shelves with layered `Esc` navigation.
+- **Move to New Shelf** action transferring selected items, security-scoped access tokens, warm bookmarks, and known link keys onto a new shelf.
+- **Shelf ergonomics**: Undo last item removal (`⌘Z`) with quiet status hints, paste onto shelf (`⌘V`), copy all (`⌘C`), edge docking shortcuts (`⌘←` / `⌘→`), label-tinted drop rings and hover highlights, sort options, and menu-bar icon drop target.
+- **Accessibility & onboarding**: Live Increase Contrast and Reduce Transparency backdrop support, VoiceOver parity in grid/list views and collapsed shelf custom actions, Welcome window, and About window.
+- **CI Release check**: GitHub Actions now verifies both Debug and Release builds alongside strict formatting lint and unit tests.
+
+### Performance & Reliability
+- **Sub-20ms large-shelf responsiveness**: Kept warm security-scoped bookmarks across restored shelves, switched shelf archives to compact JSON, animated incremental grid/list diffs (`ListDiff`) respecting Reduce Motion, and eliminated main-thread disk/UTF-16 scans on 1,000-item drops and table refreshes.
+- **Hung-volume resilience**: Hardened volume backoff, off-screen/on-screen read promotion, dead-drive open guards, and non-blocking scroll retries (ADR 0022).
+- **Recent Shelves safety**: Added confirmation prompt before clearing Recent Shelves.
+
+## [v0.3] — More Ways In
+
+- `holdall://` URL scheme for opening, showing, reopening shelves, and adding text/links; Copy Link for pinned shelves (ADR 0016).
+- macOS Services menu integration ("Add to Holdall Shelf") (ADR 0017).
+- Apple Shortcuts actions for creating shelves, adding files/links/text/images, showing pinned shelves, reopening, and closing all (ADR 0018).
+- macOS Share Extension ("Holdall") (ADR 0019).
+- Watched folders with filtering rules and built-in "Watch Screenshots…" preset (ADR 0020).
+- Command palette (`⌘K`) and Actions menus for file copy/move to saved folders, Zip compression, Move to Trash, Copy Path, and Copy Text (ADR 0021).
+
+## [v0.2] — Shelf Ergonomics
+
+- Expandable in-place Item List (grid and list modes) with Quick Look, inline rename for Holdall-created items, folder browsing, and single-item drag-out (ADR 0006).
+- Pin, rename, and color-code shelves; Recent and Pinned shelves in the menu bar (ADR 0010).
+- Screen-edge docking with snapping, fling-to-dock, and multi-shelf stacking (ADR 0009).
+- Global keyboard shortcuts, default shelf placement, ignored-apps list, notch drop target, automatic materialized-item cleanup, and native Settings window (ADR 0011–0015).
+
+## [v0.1] — Core Loop
+
+- Sandboxed, zero-permission macOS menu-bar app with shake-to-open and modifier-key drag triggers (ADR 0001–0003).
+- Floating non-activating Liquid Glass shelves (macOS 26+) with blurred fallback on macOS 14–15.
+- Support for files, file promises, inline images, text, and web links with rich previews, duplicate detection, and bookmark-based Recent Shelf restore (ADR 0004–0005, ADR 0007–0008, ADR 0014).

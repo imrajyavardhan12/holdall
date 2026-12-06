@@ -31,5 +31,8 @@ jobs:
       - name: Unit tests
         run: make test
 
-      - name: Build app
+      - name: Build app (Debug)
         run: make build
+
+      - name: Build app (Release)
+        run: make release

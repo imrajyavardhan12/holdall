@@ -21,8 +21,9 @@ there, go wherever you need it, and drag it back out. Shelves hold files, images
   Settings › General › Login Items & Extensions › Sharing.
 - **Watched folders.** New files in a folder you choose appear on a shelf of their own, filtered by name, extension,
   kind or size. "Watch Screenshots…" puts new screenshots on a shelf as you take them.
-- **Actions.** ⌘K on a shelf opens a command palette for the selected items: copy their paths or text, compress
-  them, move them to the Trash, or copy or move them to a folder, which is offered by name after the first time.
+- **Actions.** ⌘K on a shelf opens a command palette for the selected items: copy paths or text, compress (zip),
+  batch rename Holdall-created items with live preview, resize/shrink/convert/strip metadata/OCR images, combine
+  images to PDF, merge or password-protect PDFs, move to a new shelf, move to the Trash, or copy/move to saved folders.
 - **Shortcuts actions.** New shelf, add files or links, show a pinned shelf, reopen the last one, close all.
 - **`holdall://` links.** Open, reopen and show shelves, and add text and web links, from scripts and other apps.
   Links can only add and show, never read or remove.
@@ -35,8 +36,9 @@ there, go wherever you need it, and drag it back out. Shelves hold files, images
   show its preview image when the page has a good one, or the site's icon on the link otherwise.
 - **Sensible names.** Pictures dragged from a browser are named after their description or source file, not
   "Image".
-- **Item list.** Open a shelf into a grid or list of everything on it: Quick Look, rename, remove, show in
-  Finder, browse dropped folders, and drag single items out.
+- **Item list.** Open a shelf into a grid or list of everything on it: filter instantly (`⌘F`), sort, Quick Look,
+  rename, undo removals (`⌘Z`), move items to a new shelf, show in Finder, browse dropped folders, and drag single
+  items out.
 - **No duplicates.** Dropping a file or link that is already on the shelf points to it instead of adding it
   twice.
 - **Drag out to finish.** The shelf closes by itself when its items are moved out, and stays when they are copied.
@@ -57,7 +59,37 @@ there, go wherever you need it, and drag it back out. Shelves hold files, images
 - **Stays out of the way.** A menu bar app with no Dock icon; shelves float over every Space and full-screen apps
   without taking the keyboard from the app you are in.
 
-See [docs/ROADMAP.md](docs/ROADMAP.md) for what comes next.
+See [docs/ROADMAP.md](docs/ROADMAP.md) for what comes next and [CHANGELOG.md](CHANGELOG.md) for recent changes.
+
+## Keyboard Shortcuts
+
+**Global** (customizable in Settings)
+
+| Shortcut | Action |
+| --- | --- |
+| `⌃⌥⌘N` | New shelf |
+| `⌃⌥⌘V` | New shelf from clipboard |
+| `⌃⌥⌘R` | Reopen last shelf |
+| `⌃⌥⌘W` | Close all shelves |
+
+**On a shelf**
+
+| Shortcut | Action |
+| --- | --- |
+| `⌘K` | Open command palette (actions) |
+| `⌘F` | Filter items in shelf |
+| `⌘V` | Paste clipboard content onto shelf |
+| `⌘Z` | Undo last item removal |
+| `⌘C` | Copy all items (collapsed) or selected items (expanded) |
+| `⌘←` / `⌘→` | Dock collapsed shelf to left / right screen edge (or undock) |
+| `Space` | Quick Look |
+| `Return` | Expand collapsed shelf, or rename selected item in list |
+| `⌘O` / `⌘↓` | Open selected item or browse folder |
+| `⌘R` | Show selected item in Finder |
+| `⌘[` / `⌘↑` | Go back from a browsed folder |
+| `⌘A` | Select all items in list |
+| `Delete` | Remove selected items from shelf |
+| `Esc` | Layered back: stop action → close Quick Look → close filter → clear selection → exit folder → collapse / close |
 
 ## Requirements
 
@@ -90,6 +122,10 @@ Scripts/                  install, signing and icon scripts
 Scripts/qa/               the scripted checks' runner, and tools for driving QA with real mouse and keyboard input
 docs/                     roadmap and architecture decision records
 ```
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for local setup, architecture guidelines, and pull request checks.
 
 ## License
 
