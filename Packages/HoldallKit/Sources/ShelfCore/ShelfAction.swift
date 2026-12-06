@@ -18,6 +18,7 @@ public enum ShelfAction: Hashable, Sendable {
     case convertImage(ImageFormat)
     case imagesToPDF
     case mergePDFs
+    case protectPDF
     case compress
     case moveToTrash
     case copy(to: Destination)
@@ -36,7 +37,7 @@ public enum ShelfAction: Hashable, Sendable {
             + [.extractText, .stripMetadata, .compressImage]
             + ImageResizePreset.allCases.map { .resizeImage($0) }
             + ImageFormat.allCases.map { .convertImage($0) }
-            + [.imagesToPDF, .mergePDFs, .copy(to: .choose)]
+            + [.imagesToPDF, .mergePDFs, .protectPDF, .copy(to: .choose)]
             + savedFolders.map { .copy(to: .saved($0)) } + [.move(to: .choose)]
             + savedFolders.map { .move(to: .saved($0)) } + [.rename, .moveToNewShelf, .moveToTrash, .removeFromShelf]
     }
@@ -59,6 +60,7 @@ public enum ShelfAction: Hashable, Sendable {
         case .convertImage(let format): "Convert to \(format.title)"
         case .imagesToPDF: "Images to PDF"
         case .mergePDFs: "Merge PDFs"
+        case .protectPDF: "Password-Protect PDF"
         case .compress: "Compress"
         case .moveToTrash: "Move to Trash"
         case .copy(to: .choose): "Copy to Folder…"
@@ -86,6 +88,7 @@ public enum ShelfAction: Hashable, Sendable {
         case .convertImage(let format): ["image", "format", "export", format.rawValue, format.fileExtension]
         case .imagesToPDF: ["pdf", "image", "combine", "document"]
         case .mergePDFs: ["pdf", "combine", "join", "merge"]
+        case .protectPDF: ["pdf", "password", "lock", "encrypt", "protect", "secure"]
         case .compress: ["zip", "archive"]
         case .moveToTrash: ["delete", "bin", "trash"]
         case .copy: ["duplicate", "folder", "save"]
@@ -119,6 +122,7 @@ public enum ShelfAction: Hashable, Sendable {
         case .convertImage: "arrow.triangle.2.circlepath"
         case .imagesToPDF: "doc.richtext"
         case .mergePDFs: "doc.on.doc.fill"
+        case .protectPDF: "lock.doc"
         case .compress: "archivebox"
         case .moveToTrash: "trash"
         case .copy: "doc.on.doc"
@@ -156,6 +160,7 @@ public enum ShelfAction: Hashable, Sendable {
         case .convertImage(let format): "convertImage:\(format.rawValue)"
         case .imagesToPDF: "imagesToPDF"
         case .mergePDFs: "mergePDFs"
+        case .protectPDF: "protectPDF"
         case .compress: "compress"
         case .moveToTrash: "moveToTrash"
         case .copy(to: .choose): "copy:choose"
@@ -181,6 +186,7 @@ public enum ShelfAction: Hashable, Sendable {
         case "compressImage": self = .compressImage
         case "imagesToPDF": self = .imagesToPDF
         case "mergePDFs": self = .mergePDFs
+        case "protectPDF": self = .protectPDF
         case "compress": self = .compress
         case "moveToTrash": self = .moveToTrash
         case "copy:choose": self = .copy(to: .choose)
@@ -303,6 +309,9 @@ public enum ActionAvailability: Equatable, Sendable {
         case .mergePDFs:
             let eligible = all.filter { subjects[$0].isPDF }
             return eligible.count >= 2 ? .available(eligible: eligible, skipped: []) : .hidden
+        case .protectPDF:
+            let eligible = all.filter { subjects[$0].isPDF }
+            return eligible.isEmpty ? .hidden : .available(eligible: eligible, skipped: [])
         case .copy, .move:
             if case .move = action, !subjects.allSatisfy(\.isOnShelf) { return .hidden }
             let skipped = all.filter { subjects[$0].isApp }.map { Skipped(index: $0, reason: programReason) }

@@ -277,4 +277,28 @@ struct PDFActionsTests {
         }
         #expect(!FileManager.default.fileExists(atPath: out.path))
     }
+
+    @Test func protectsPDFWithPasswordAndRefusesEmptyOrAlreadyLocked() throws {
+        let dir = try TemporaryDirectory()
+        let plain = dir.url.appendingPathComponent("Contract.pdf")
+        try makePDF(pages: 2, at: plain)
+        let outDir = dir.url.appendingPathComponent("out", isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        #expect(throws: PDFActions.Failure.emptyPassword) {
+            try PDFActions.protect(plain, password: "", into: outDir)
+        }
+
+        let protected = try PDFActions.protect(plain, password: "holdall-test-pass", into: outDir)
+        #expect(protected.lastPathComponent == "Contract (Protected).pdf")
+        let lockedDoc = try #require(PDFDocument(url: protected))
+        #expect(lockedDoc.isLocked)
+        #expect(!lockedDoc.unlock(withPassword: "wrong"))
+        #expect(lockedDoc.unlock(withPassword: "holdall-test-pass"))
+        #expect(lockedDoc.pageCount == 2)
+
+        #expect(throws: PDFActions.Failure.lockedPDF) {
+            try PDFActions.protect(protected, password: "another", into: outDir)
+        }
+    }
 }

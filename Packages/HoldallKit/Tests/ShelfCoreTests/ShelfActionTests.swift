@@ -51,9 +51,12 @@ struct ShelfActionTests {
         #expect(ActionAvailability.of(.convertImage(.png), for: [png]) == .hidden)
         #expect(ActionAvailability.of(.convertImage(.jpeg), for: [png]).isAvailable)
         #expect(ActionAvailability.of(.convertImage(.png), for: [png, jpg]) == .available(eligible: [1], skipped: []))
-        // Merging PDFs requires at least two PDFs.
+        // Merging PDFs requires at least two PDFs; password-protecting works on one or more.
         #expect(ActionAvailability.of(.mergePDFs, for: [pdf]) == .hidden)
         #expect(ActionAvailability.of(.mergePDFs, for: [pdf, txt, pdf]) == .available(eligible: [0, 2], skipped: []))
+        #expect(ActionAvailability.of(.protectPDF, for: [txt]) == .hidden)
+        #expect(ActionAvailability.of(.protectPDF, for: [pdf]).isAvailable)
+        #expect(ShelfAction(storageKey: ShelfAction.protectPDF.storageKey) == .protectPDF)
     }
 
     @Test func renameIsForOneItemHoldallMade() {

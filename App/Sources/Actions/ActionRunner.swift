@@ -160,6 +160,13 @@ final class ActionRunner {
             start("Merging \(chosen.count) PDFs…", cancelsTask: true) { [weak self] in
                 await self?.mergePDFs(chosen.map(\.url))
             }
+        case .protectPDF:
+            guard let password = promptForPDFPassword(count: chosen.count) else { return }
+            start("Password-protecting \(Self.count(chosen.count))…", cancelsTask: true) { [weak self] in
+                await self?.transformImages(chosen.map(\.url), verb: "Password-protected") { url, dir in
+                    try PDFActions.protect(url, password: password, into: dir)
+                }
+            }
         case .compress:
             start("Compressing \(Self.count(chosen.count))…", cancelsTask: true) { [weak self] in
                 await self?.compress(chosen.map(\.url))
@@ -338,6 +345,47 @@ final class ActionRunner {
         } else {
             NSSound.beep()
             onReport("\(verb) \(produced.count) of \(Self.count(urls.count))", true)
+        }
+    }
+
+    /// Prompts for a password to encrypt one or more PDFs. Returns `nil` when cancelled; never logs the password.
+    private func promptForPDFPassword(count: Int) -> String? {
+        var note: String?
+        while true {
+            let alert = NSAlert()
+            alert.alertStyle = .informational
+            alert.messageText = count == 1 ? "Password-Protect PDF" : "Password-Protect \(count) PDFs"
+            alert.informativeText =
+                note
+                ?? "Holdall will create a password-protected copy on this shelf. Your original file won't be changed."
+            alert.addButton(withTitle: "Protect")
+            alert.addButton(withTitle: "Cancel")
+
+            let passwordField = NSSecureTextField(frame: NSRect(x: 0, y: 30, width: 240, height: 24))
+            passwordField.placeholderString = "Password"
+            let confirmField = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+            confirmField.placeholderString = "Confirm Password"
+            let container = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 56))
+            container.addSubview(passwordField)
+            container.addSubview(confirmField)
+            alert.accessoryView = container
+            alert.window.initialFirstResponder = passwordField
+
+            NSApp.activate()
+            guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+            let password = passwordField.stringValue
+            let confirm = confirmField.stringValue
+            if password.isEmpty {
+                NSSound.beep()
+                note = "Enter a password to protect the PDF."
+                continue
+            }
+            if password != confirm {
+                NSSound.beep()
+                note = "The passwords didn't match. Try again."
+                continue
+            }
+            return password
         }
     }
 

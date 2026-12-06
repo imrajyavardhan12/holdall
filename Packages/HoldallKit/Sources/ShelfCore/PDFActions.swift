@@ -8,6 +8,7 @@ public enum PDFActions {
         case nothingToMerge
         case unreadablePDF
         case lockedPDF
+        case emptyPassword
         case writeFailed
     }
 
@@ -40,5 +41,26 @@ public enum PDFActions {
             throw Failure.writeFailed
         }
         return merged.pageCount
+    }
+
+    /// Writes a password-protected copy of `url` into `directory` without modifying the original.
+    /// Refuses empty passwords and PDFs that are already locked.
+    public static func protect(_ url: URL, password: String, into directory: URL) throws -> URL {
+        guard !password.isEmpty else { throw Failure.emptyPassword }
+        guard let source = PDFDocument(url: url) else { throw Failure.unreadablePDF }
+        guard !source.isLocked else { throw Failure.lockedPDF }
+        guard source.pageCount > 0 else { throw Failure.unreadablePDF }
+        let base = url.deletingPathExtension().lastPathComponent
+        let name = base.isEmpty ? "Document" : base
+        let destination = directory.appendingPathComponent("\(name) (Protected).pdf")
+        let options: [PDFDocumentWriteOption: Any] = [
+            .userPasswordOption: password,
+            .ownerPasswordOption: password,
+        ]
+        guard source.write(to: destination, withOptions: options) else {
+            try? FileManager.default.removeItem(at: destination)
+            throw Failure.writeFailed
+        }
+        return destination
     }
 }
