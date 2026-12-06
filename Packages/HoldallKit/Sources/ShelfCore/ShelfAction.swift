@@ -13,6 +13,8 @@ public enum ShelfAction: Hashable, Sendable {
     case copyText
     case extractText
     case stripMetadata
+    case resizeImage(ImageResizePreset)
+    case compressImage
     case convertImage(ImageFormat)
     case imagesToPDF
     case mergePDFs
@@ -31,7 +33,8 @@ public enum ShelfAction: Hashable, Sendable {
     /// "choose" ones, most recently used first, as `savedFolders` lists them.
     public static func catalog(savedFolders: [UUID] = []) -> [ShelfAction] {
         [.open, .quickLook, .showInFinder, .copyPath, .copyText, .compress]
-            + [.extractText, .stripMetadata]
+            + [.extractText, .stripMetadata, .compressImage]
+            + ImageResizePreset.allCases.map { .resizeImage($0) }
             + ImageFormat.allCases.map { .convertImage($0) }
             + [.imagesToPDF, .mergePDFs, .copy(to: .choose)]
             + savedFolders.map { .copy(to: .saved($0)) } + [.move(to: .choose)]
@@ -51,6 +54,8 @@ public enum ShelfAction: Hashable, Sendable {
         case .copyText: "Copy Text"
         case .extractText: "Extract Text (OCR)"
         case .stripMetadata: "Strip Metadata"
+        case .resizeImage(let preset): preset.title
+        case .compressImage: "Shrink Image (JPEG)"
         case .convertImage(let format): "Convert to \(format.title)"
         case .imagesToPDF: "Images to PDF"
         case .mergePDFs: "Merge PDFs"
@@ -76,6 +81,8 @@ public enum ShelfAction: Hashable, Sendable {
         case .copyText: ["text", "contents", "url", "address", "clipboard"]
         case .extractText: ["ocr", "recognize", "scan", "text", "image", "clipboard"]
         case .stripMetadata: ["exif", "gps", "privacy", "clean", "metadata", "image"]
+        case .resizeImage(let preset): preset.keywords
+        case .compressImage: ["optimize", "smaller", "shrink", "reduce", "web", "jpeg", "jpg", "image"]
         case .convertImage(let format): ["image", "format", "export", format.rawValue, format.fileExtension]
         case .imagesToPDF: ["pdf", "image", "combine", "document"]
         case .mergePDFs: ["pdf", "combine", "join", "merge"]
@@ -107,6 +114,8 @@ public enum ShelfAction: Hashable, Sendable {
         case .copyText: "text.alignleft"
         case .extractText: "text.viewfinder"
         case .stripMetadata: "eye.slash"
+        case .resizeImage: "arrow.down.right.and.arrow.up.left"
+        case .compressImage: "arrow.down.circle"
         case .convertImage: "arrow.triangle.2.circlepath"
         case .imagesToPDF: "doc.richtext"
         case .mergePDFs: "doc.on.doc.fill"
@@ -142,6 +151,8 @@ public enum ShelfAction: Hashable, Sendable {
         case .copyText: "copyText"
         case .extractText: "extractText"
         case .stripMetadata: "stripMetadata"
+        case .resizeImage(let preset): "resizeImage:\(preset.rawValue)"
+        case .compressImage: "compressImage"
         case .convertImage(let format): "convertImage:\(format.rawValue)"
         case .imagesToPDF: "imagesToPDF"
         case .mergePDFs: "mergePDFs"
@@ -167,6 +178,7 @@ public enum ShelfAction: Hashable, Sendable {
         case "copyText": self = .copyText
         case "extractText": self = .extractText
         case "stripMetadata": self = .stripMetadata
+        case "compressImage": self = .compressImage
         case "imagesToPDF": self = .imagesToPDF
         case "mergePDFs": self = .mergePDFs
         case "compress": self = .compress
@@ -178,6 +190,10 @@ public enum ShelfAction: Hashable, Sendable {
                 self = .copy(to: .saved(id))
             } else if storageKey.hasPrefix("move:"), let id = UUID(uuidString: String(storageKey.dropFirst(5))) {
                 self = .move(to: .saved(id))
+            } else if storageKey.hasPrefix("resizeImage:"),
+                let preset = ImageResizePreset(rawValue: String(storageKey.dropFirst(12)))
+            {
+                self = .resizeImage(preset)
             } else if storageKey.hasPrefix("convertImage:"),
                 let format = ImageFormat(rawValue: String(storageKey.dropFirst(13)))
             {
@@ -276,7 +292,7 @@ public enum ActionAvailability: Equatable, Sendable {
         case .copyText:
             let eligible = all.filter { subjects[$0].isText || subjects[$0].isLink }
             return eligible.isEmpty ? .hidden : .available(eligible: eligible, skipped: [])
-        case .extractText, .stripMetadata, .imagesToPDF:
+        case .extractText, .stripMetadata, .resizeImage, .compressImage, .imagesToPDF:
             let eligible = all.filter { subjects[$0].isImage }
             return eligible.isEmpty ? .hidden : .available(eligible: eligible, skipped: [])
         case .convertImage(let format):

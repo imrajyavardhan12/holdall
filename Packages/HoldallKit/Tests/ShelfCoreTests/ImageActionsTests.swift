@@ -166,6 +166,52 @@ struct ImageActionsTests {
         // White background, not black.
         #expect(pixel[0] > 245 && pixel[1] > 245 && pixel[2] > 245)
     }
+
+    @Test func resizeScalesProportionallyAndNeverUpscalesForMaxEdgePresets() throws {
+        let dir = try TemporaryDirectory()
+        let outDir = dir.url.appendingPathComponent("out", isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        // 2400×1200 landscape image -> 50% gives 1200×600; max1920 gives 1920×960; max1280 gives 1280×640.
+        let wide = try makeTestImage(width: 2400, height: 1200, type: .png, in: dir.url, name: "wide.png")
+        let half = try ImageActions.resize(wide, preset: .half, into: outDir)
+        let hd = try ImageActions.resize(wide, preset: .max1920, into: outDir)
+        let web = try ImageActions.resize(wide, preset: .max1280, into: outDir)
+
+        #expect(half.lastPathComponent == "wide (50%).png")
+        #expect(hd.lastPathComponent == "wide (1920px).png")
+        #expect(web.lastPathComponent == "wide (1280px).png")
+
+        func dimensions(_ url: URL) -> (Int, Int) {
+            let src = CGImageSourceCreateWithURL(url as CFURL, nil)!
+            let cg = CGImageSourceCreateImageAtIndex(src, 0, nil)!
+            return (cg.width, cg.height)
+        }
+        #expect(dimensions(half) == (1200, 600))
+        #expect(dimensions(hd) == (1920, 960))
+        #expect(dimensions(web) == (1280, 640))
+
+        // Small 400×200 image is never upscaled by max1920 / max1280.
+        let small = try makeTestImage(width: 400, height: 200, type: .png, in: dir.url, name: "small.png")
+        let kept = try ImageActions.resize(small, preset: .max1920, into: outDir)
+        #expect(dimensions(kept) == (400, 200))
+    }
+
+    @Test func compressWritesValidWebJPEGWithoutModifyingOriginal() throws {
+        let dir = try TemporaryDirectory()
+        let outDir = dir.url.appendingPathComponent("out", isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        let source = try makeTestImage(width: 600, height: 400, type: .png, in: dir.url, name: "shot.png")
+        let compressed = try ImageActions.compress(source, into: outDir)
+        #expect(compressed.lastPathComponent == "shot (Compressed).jpg")
+        #expect(FileManager.default.fileExists(atPath: source.path))
+        let src = CGImageSourceCreateWithURL(compressed as CFURL, nil)!
+        let type = (CGImageSourceGetType(src) as String?).flatMap(UTType.init)
+        #expect(type?.conforms(to: .jpeg) == true)
+        let cg = CGImageSourceCreateImageAtIndex(src, 0, nil)!
+        #expect(cg.width == 600 && cg.height == 400)
+    }
 }
 
 @Suite("PDFActions")

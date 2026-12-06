@@ -53,6 +53,37 @@ public enum ImageFormat: String, CaseIterable, Hashable, Sendable {
     }
 }
 
+/// Target dimensions for the Resize Image action. Never upscales an image that already fits.
+public enum ImageResizePreset: String, CaseIterable, Hashable, Sendable {
+    case half
+    case max1920
+    case max1280
+
+    public var title: String {
+        switch self {
+        case .half: "Resize to 50%"
+        case .max1920: "Resize to 1920 px"
+        case .max1280: "Resize to 1280 px"
+        }
+    }
+
+    public var filenameSuffix: String {
+        switch self {
+        case .half: "50%"
+        case .max1920: "1920px"
+        case .max1280: "1280px"
+        }
+    }
+
+    public var keywords: [String] {
+        switch self {
+        case .half: ["resize", "scale", "shrink", "half", "50%", "smaller", "image"]
+        case .max1920: ["resize", "scale", "shrink", "hd", "1920", "smaller", "image"]
+        case .max1280: ["resize", "scale", "shrink", "web", "1280", "smaller", "image"]
+        }
+    }
+}
+
 /// On-device image transforms and text recognition using Apple frameworks (`Vision`, `ImageIO`, `PDFKit`).
 /// Every transform writes a new file and never modifies the user's originals. Blocking: run off the main thread.
 public enum ImageActions {
@@ -111,6 +142,59 @@ public enum ImageActions {
         let base = cleanBaseName(of: url)
         let output = directory.appendingPathComponent("\(base).\(format.fileExtension)")
         try write(oriented, to: output, type: format.utType, quality: format.compressionQuality)
+        return output
+    }
+
+    /// Computes output pixel dimensions for `preset`, preserving aspect ratio and never upscaling for max-edge presets.
+    public static func targetSize(for width: Int, height: Int, preset: ImageResizePreset) -> (width: Int, height: Int) {
+        guard width > 0, height > 0 else { return (max(1, width), max(1, height)) }
+        let scale: Double
+        switch preset {
+        case .half:
+            scale = 0.5
+        case .max1920:
+            let longest = max(width, height)
+            scale = longest > 1920 ? 1920.0 / Double(longest) : 1.0
+        case .max1280:
+            let longest = max(width, height)
+            scale = longest > 1280 ? 1280.0 / Double(longest) : 1.0
+        }
+        if scale >= 1.0 { return (width, height) }
+        return (max(1, Int((Double(width) * scale).rounded())), max(1, Int((Double(height) * scale).rounded())))
+    }
+
+    /// Resizes `url` according to `preset`, writing a new file into `directory` without modifying the original.
+    public static func resize(_ url: URL, preset: ImageResizePreset, into directory: URL) throws -> URL {
+        let (oriented, sourceType) = try loadOrientedImage(at: url)
+        let target = targetSize(for: oriented.width, height: oriented.height, preset: preset)
+        let scaled: CGImage
+        if target.width == oriented.width, target.height == oriented.height {
+            scaled = oriented
+        } else {
+            guard
+                let context = makeRGBAContext(
+                    width: target.width, height: target.height, preferredSpace: oriented.colorSpace)
+            else { throw Failure.encodingFailed }
+            context.interpolationQuality = .high
+            context.draw(oriented, in: CGRect(x: 0, y: 0, width: target.width, height: target.height))
+            guard let made = context.makeImage() else { throw Failure.encodingFailed }
+            scaled = made
+        }
+        let destinationType = writableType(for: sourceType)
+        let ext = destinationType.preferredFilenameExtension ?? "png"
+        let base = cleanBaseName(of: url)
+        let output = directory.appendingPathComponent("\(base) (\(preset.filenameSuffix)).\(ext)")
+        let quality: CGFloat? = destinationType == .jpeg ? 0.88 : (destinationType == .heic ? 0.85 : nil)
+        try write(scaled, to: output, type: destinationType, quality: quality)
+        return output
+    }
+
+    /// Writes a web-compressed JPEG copy of `url` into `directory` (quality 0.72, alpha flattened over white).
+    public static func compress(_ url: URL, into directory: URL) throws -> URL {
+        let (oriented, _) = try loadOrientedImage(at: url)
+        let base = cleanBaseName(of: url)
+        let output = directory.appendingPathComponent("\(base) (Compressed).jpg")
+        try write(oriented, to: output, type: .jpeg, quality: 0.72)
         return output
     }
 

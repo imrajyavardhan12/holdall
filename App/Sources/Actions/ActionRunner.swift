@@ -134,6 +134,18 @@ final class ActionRunner {
                     try ImageActions.stripMetadata(from: url, into: dir)
                 }
             }
+        case .resizeImage(let preset):
+            start("Resizing \(Self.count(chosen.count))…", cancelsTask: true) { [weak self] in
+                await self?.transformImages(chosen.map(\.url), verb: "Resized") { url, dir in
+                    try ImageActions.resize(url, preset: preset, into: dir)
+                }
+            }
+        case .compressImage:
+            start("Compressing \(Self.count(chosen.count))…", cancelsTask: true) { [weak self] in
+                await self?.transformImages(chosen.map(\.url), verb: "Compressed") { url, dir in
+                    try ImageActions.compress(url, into: dir)
+                }
+            }
         case .convertImage(let format):
             start("Converting \(Self.count(chosen.count)) to \(format.title)…", cancelsTask: true) { [weak self] in
                 await self?.transformImages(chosen.map(\.url), verb: "Converted") { url, dir in

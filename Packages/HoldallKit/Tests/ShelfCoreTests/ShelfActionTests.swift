@@ -40,6 +40,12 @@ struct ShelfActionTests {
         #expect(ActionAvailability.of(.extractText, for: [txt]) == .hidden)
         #expect(ActionAvailability.of(.extractText, for: [txt, png]) == .available(eligible: [1], skipped: []))
         #expect(ActionAvailability.of(.stripMetadata, for: [png]).isAvailable)
+        #expect(ActionAvailability.of(.compressImage, for: [png]).isAvailable)
+        #expect(ActionAvailability.of(.compressImage, for: [txt]) == .hidden)
+        #expect(ActionAvailability.of(.resizeImage(.half), for: [png]).isAvailable)
+        #expect(ActionAvailability.of(.resizeImage(.max1280), for: [txt]) == .hidden)
+        #expect(ShelfAction(storageKey: ShelfAction.resizeImage(.max1920).storageKey) == .resizeImage(.max1920))
+        #expect(ShelfAction(storageKey: ShelfAction.compressImage.storageKey) == .compressImage)
         #expect(ActionAvailability.of(.imagesToPDF, for: [png, jpg]).isAvailable)
         // Converting a PNG to PNG is hidden; converting to JPEG or HEIC is offered.
         #expect(ActionAvailability.of(.convertImage(.png), for: [png]) == .hidden)
