@@ -532,6 +532,11 @@ final class ShelfCoordinator {
                     height: ShelfController.size.height)
             }
         }
+        shelf.onMoveToNewShelf = { [weak self] _, movedItems, movedTokens, movedBookmarks in
+            guard let self, !movedItems.isEmpty else { return }
+            let split = makeShelf(items: movedItems, accessTokens: movedTokens, bookmarks: movedBookmarks)
+            present(split, at: nil)
+        }
         shelves.append(shelf)
     }
 

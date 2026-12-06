@@ -30,6 +30,8 @@ final class ShelfController {
     var onMoved: ((ShelfController) -> Void)?
     /// Docked frames of other open shelves on `edge`, so docking along the same edge stacks instead of overlapping.
     var otherDockedFrames: ((ShelfController, EdgeDock.Edge) -> [CGRect])?
+    /// Splits the given items (with their security-scoped tokens and warm bookmarks) onto a new shelf.
+    var onMoveToNewShelf: ((ShelfController, [ShelfItem], [SecurityScopedAccess], [UUID: ItemBookmark]) -> Void)?
     /// How many of a pinned shelf's items were out of reach when it showed; they stay pinned until forgotten.
     var unavailableItemCount = 0
     /// Whether the shelf is pinned (ADR 0010): closing it hides it, and moving its items away leaves it in place.
@@ -101,6 +103,7 @@ final class ShelfController {
     /// Whether the slide `revealTask` waits for is out (`true`) or in.
     private var pendingSlide: Bool?
     private var screenObserver: NSObjectProtocol?
+    private var displayObserver: NSObjectProtocol?
     private var accessTokens: [SecurityScopedAccess]
     /// Access tokens held for items removed by the user while they stay undoable (⌘Z); released on close.
     private var undoAccessTokens: [SecurityScopedAccess] = []
@@ -162,6 +165,11 @@ final class ShelfController {
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.screensDidChange() }
+        }
+        displayObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.shelfView.refreshAccessibilityDisplay() }
         }
     }
 
@@ -274,6 +282,9 @@ final class ShelfController {
         cancelSlide()
         if let screenObserver {
             NotificationCenter.default.removeObserver(screenObserver)
+        }
+        if let displayObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(displayObserver)
         }
         itemList.didDisappear()
         itemList.reset()
@@ -643,6 +654,8 @@ final class ShelfController {
     ///   back along with their security-scoped access; `false` when items were moved away or trashed.
     private func remove(_ ids: Set<UUID>, recordUndo: Bool = false) {
         guard !ids.isEmpty else { return }
+        let removedCount = items.count { ids.contains($0.id) }
+        guard removedCount > 0 else { return }
         if recordUndo {
             let evicted = removalHistory.record(removing: ids, from: items)
             for (key, id) in itemForLink where ids.contains(id) {
@@ -678,6 +691,32 @@ final class ShelfController {
             collapse()
         }
         noteChange()
+        if recordUndo {
+            let plural = removedCount == 1 ? "1 item" : "\(removedCount) items"
+            if isExpanded {
+                itemList.showReport("Removed \(plural) · ⌘Z to undo", isError: false)
+            } else {
+                shelfView.showNotice("Removed \(removedCount) · ⌘Z")
+            }
+        }
+    }
+
+    /// Moves `ids` off this shelf onto a brand-new shelf, transferring their security-scoped tokens and warm bookmarks.
+    private func moveToNewShelf(_ ids: Set<UUID>) {
+        guard !isClosed else { return }
+        let movedItems = items.filter { ids.contains($0.id) }
+        guard !movedItems.isEmpty else { return }
+        let movedPaths = Set(movedItems.map { Duplicates.comparablePath(of: $0.url) })
+        let movedTokens = accessTokens.filter { movedPaths.contains(Duplicates.comparablePath(of: $0.fileURL)) }
+        var movedBookmarks: [UUID: ItemBookmark] = [:]
+        for item in movedItems {
+            if let bookmark = bookmarksMadeAhead[item.id] {
+                movedBookmarks[item.id] = bookmark
+            }
+        }
+        remove(ids, recordUndo: false)
+        onMoveToNewShelf?(self, movedItems, movedTokens, movedBookmarks)
+        Haptics.confirm()
     }
 
     /// Drops undo access tokens no longer referenced by any item remaining in `removalHistory`.
@@ -1085,7 +1124,7 @@ extension ShelfController: ShelfViewDelegate {
     private func actionsMenu() -> NSMenuItem? {
         let targets = items.map { ActionRunner.Target(url: $0.url, item: $0) }
         let choices = actions.choices(for: targets).filter {
-            ![.quickLook, .rename, .removeFromShelf].contains($0.action)
+            ![.quickLook, .rename, .moveToNewShelf, .removeFromShelf].contains($0.action)
         }
         guard !choices.isEmpty else { return nil }
         let submenu = NSMenu()
@@ -1154,6 +1193,10 @@ extension ShelfController: ShelfViewDelegate {
 extension ShelfController: ItemListViewDelegate {
     func itemListView(_ view: ItemListView, removeItemsWithIDs ids: Set<UUID>) {
         remove(ids, recordUndo: true)
+    }
+
+    func itemListView(_ view: ItemListView, moveItemsToNewShelf ids: Set<UUID>) {
+        moveToNewShelf(ids)
     }
 
     func itemListView(_ view: ItemListView, renameItemWithID id: UUID, to name: String) throws {

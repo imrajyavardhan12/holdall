@@ -61,6 +61,7 @@ final class ShelfView: NSView {
         didSet {
             guard label != oldValue else { return }
             backdrop.tint = label.color.map(Self.tint(for:))
+            dropHighlight.tintColor = label.color.map(Self.color(for:))
             itemList.shelfName = label.name
             renderPinButton()
             renderChrome()
@@ -346,6 +347,45 @@ final class ShelfView: NSView {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         updateBackdropForAppearance()
+    }
+
+    /// Re-renders the surface when system Increase Contrast or Reduce Transparency settings change.
+    func refreshAccessibilityDisplay() {
+        backdrop.render()
+    }
+
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        guard !isExpanded else { return super.accessibilityCustomActions() }
+        var actions: [NSAccessibilityCustomAction] = []
+        if !items.isEmpty {
+            actions.append(
+                NSAccessibilityCustomAction(name: "Show All Items") { [weak self] in
+                    guard let self else { return false }
+                    delegate?.shelfViewDidRequestExpand(self)
+                    return true
+                })
+            actions.append(
+                NSAccessibilityCustomAction(name: "Copy All Items") { [weak self] in
+                    guard let self else { return false }
+                    delegate?.shelfViewDidRequestCopyAll(self)
+                    return true
+                })
+        }
+        if isPinned || canPin {
+            actions.append(
+                NSAccessibilityCustomAction(name: isPinned ? "Unpin Shelf" : "Pin Shelf") { [weak self] in
+                    guard let self else { return false }
+                    delegate?.shelfViewDidTogglePin(self)
+                    return true
+                })
+        }
+        actions.append(
+            NSAccessibilityCustomAction(name: isPinned ? "Hide Shelf" : "Close Shelf") { [weak self] in
+                guard let self else { return false }
+                delegate?.shelfViewDidRequestClose(self)
+                return true
+            })
+        return actions
     }
 
     private func updateBackdropForAppearance() {

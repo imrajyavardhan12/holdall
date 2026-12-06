@@ -63,13 +63,21 @@ final class ShelfBackdrop {
     private static func makeGlass(cornerRadius: CGFloat) -> ShelfBackdrop {
         let glass = NSGlassEffectView()
         glass.cornerRadius = cornerRadius
+        glass.wantsLayer = true
         return ShelfBackdrop(
             view: glass,
             drawsOwnShadow: true,
             renderer: { backdrop in
-                glass.style = backdrop.style == .clear ? .clear : .regular
+                let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+                let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+                glass.style = (backdrop.style == .clear && !reduceTransparency) ? .clear : .regular
                 if backdrop.isHighlighted {
                     glass.tintColor = highlightTint
+                } else if reduceTransparency {
+                    let base = NSColor.windowBackgroundColor
+                    glass.tintColor =
+                        backdrop.tint.flatMap { base.blended(withFraction: 0.2, of: $0) }
+                        ?? base.withAlphaComponent(0.96)
                 } else if let tint = backdrop.tint {
                     glass.tintColor = tint
                 } else if backdrop.style == .glass, backdrop.isDark {
@@ -78,6 +86,11 @@ final class ShelfBackdrop {
                     glass.tintColor = NSColor.black.withAlphaComponent(0.3)
                 } else {
                     glass.tintColor = nil
+                }
+                glass.effectiveAppearance.performAsCurrentDrawingAppearance {
+                    glass.layer?.borderWidth = increaseContrast ? 1.5 : 0
+                    glass.layer?.borderColor =
+                        increaseContrast ? NSColor.labelColor.withAlphaComponent(0.35).cgColor : nil
                 }
             },
             installContent: { content in
@@ -104,11 +117,30 @@ final class ShelfBackdrop {
             view: effect,
             drawsOwnShadow: false,
             renderer: { backdrop in
-                effect.material = backdrop.style == .clear ? .fullScreenUI : .popover
+                let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+                let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+                effect.material =
+                    reduceTransparency ? .windowBackground : (backdrop.style == .clear ? .fullScreenUI : .popover)
                 tintLayer.frame = effect.bounds
-                tintLayer.backgroundColor = backdrop.tint?.cgColor
-                effect.layer?.borderColor =
-                    backdrop.isHighlighted ? highlightTint.withAlphaComponent(0.8).cgColor : NSColor.clear.cgColor
+                effect.effectiveAppearance.performAsCurrentDrawingAppearance {
+                    if reduceTransparency {
+                        let solid = NSColor.windowBackgroundColor
+                        tintLayer.backgroundColor =
+                            (backdrop.tint.flatMap { solid.blended(withFraction: 0.18, of: $0) } ?? solid).cgColor
+                    } else {
+                        tintLayer.backgroundColor = backdrop.tint?.cgColor
+                    }
+                    if backdrop.isHighlighted {
+                        effect.layer?.borderWidth = 2
+                        effect.layer?.borderColor = highlightTint.withAlphaComponent(0.8).cgColor
+                    } else if increaseContrast {
+                        effect.layer?.borderWidth = 1.5
+                        effect.layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.35).cgColor
+                    } else {
+                        effect.layer?.borderWidth = 0
+                        effect.layer?.borderColor = NSColor.clear.cgColor
+                    }
+                }
             },
             installContent: { content in
                 effect.addSubview(content)

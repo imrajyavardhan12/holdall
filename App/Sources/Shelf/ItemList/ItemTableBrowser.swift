@@ -125,10 +125,16 @@ final class ItemTableBrowser: NSScrollView, ItemBrowser {
         guard let host, row < host.entries.count else { return }
         let entry = host.entries[row]
         let (image, isPreview) = host.image(for: entry)
-        cell.show(image: image, isPreview: isPreview, detail: host.detail(for: entry))
+        let detail = host.detail(for: entry)
+        cell.show(image: image, isPreview: isPreview, detail: detail)
         if updatingName {
             cell.setName(entry.displayName)
         }
+        cell.toolTip = "\(entry.displayName)\n\(detail)"
+        cell.setAccessibilityElement(true)
+        cell.setAccessibilityRole(.cell)
+        cell.setAccessibilityLabel(entry.displayName)
+        cell.setAccessibilityHelp(detail)
     }
 }
 

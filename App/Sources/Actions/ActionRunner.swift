@@ -161,7 +161,7 @@ final class ActionRunner {
             start(nil) { [weak self] in
                 await self?.transfer(chosen, skipped: skippedOutcomes, to: destination, mode: mode)
             }
-        case .quickLook, .rename, .removeFromShelf:
+        case .quickLook, .rename, .moveToNewShelf, .removeFromShelf:
             // The item list's own.
             break
         }

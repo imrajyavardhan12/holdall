@@ -14,6 +14,10 @@ final class DropHighlightView: NSView {
     private let gradientLayer = CAGradientLayer()
 
     private(set) var isActive = false
+    /// Optional shelf label color to tint the drop ring instead of the default system accent.
+    var tintColor: NSColor? {
+        didSet { if tintColor != oldValue { updateColors() } }
+    }
 
     init(cornerRadius: CGFloat) {
         self.cornerRadius = cornerRadius
@@ -130,7 +134,7 @@ final class DropHighlightView: NSView {
 
     private func updateColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            let accent = NSColor.controlAccentColor
+            let accent = tintColor ?? NSColor.controlAccentColor
             let light = accent.blended(withFraction: 0.55, of: .white) ?? accent
             gradientLayer.colors = [accent, light, NSColor.white, light, accent, accent].map(\.cgColor)
             gradientLayer.locations = [0, 0.18, 0.25, 0.32, 0.5, 1]

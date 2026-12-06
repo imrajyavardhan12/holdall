@@ -5,6 +5,7 @@ import ShelfCore
 @MainActor
 protocol ItemListViewDelegate: AnyObject {
     func itemListView(_ view: ItemListView, removeItemsWithIDs ids: Set<UUID>)
+    func itemListView(_ view: ItemListView, moveItemsToNewShelf ids: Set<UUID>)
     /// Throws when the name is refused or the file can't be renamed.
     func itemListView(_ view: ItemListView, renameItemWithID id: UUID, to name: String) throws
     func itemListView(_ view: ItemListView, didDragOutItemsWithIDs ids: Set<UUID>, operation: NSDragOperation)
@@ -1235,6 +1236,16 @@ final class ItemListView: NSView {
         delegate?.itemListView(self, removeItemsWithIDs: ids)
     }
 
+    @objc func moveSelectionToNewShelf(_ sender: Any?) {
+        finishRename()
+        let ids = Set(selectedEntries.compactMap(\.item?.id))
+        guard !ids.isEmpty, navigation.isAtTop else {
+            NSSound.beep()
+            return
+        }
+        delegate?.itemListView(self, moveItemsToNewShelf: ids)
+    }
+
     @objc func renameSelection(_ sender: Any?) {
         let selection = browser.selectedIndexes
         guard selection.count == 1, let index = selection.first, entries[index].canRename,
@@ -1285,7 +1296,9 @@ final class ItemListView: NSView {
     // MARK: Actions (ADR 0021)
 
     /// The actions this list runs itself; the rest go to the delegate.
-    private static let ownActions: Set<ShelfAction> = [.open, .quickLook, .showInFinder, .rename, .removeFromShelf]
+    private static let ownActions: Set<ShelfAction> = [
+        .open, .quickLook, .showInFinder, .rename, .moveToNewShelf, .removeFromShelf,
+    ]
 
     /// Opens the command palette for the selection, or for every entry when nothing is selected.
     func showActions() {
@@ -1346,6 +1359,7 @@ final class ItemListView: NSView {
         case .quickLook: quickLookSelection(nil)
         case .showInFinder: revealSelection(nil)
         case .rename: renameSelection(nil)
+        case .moveToNewShelf: moveSelectionToNewShelf(nil)
         case .removeFromShelf: removeSelection(nil)
         default: break
         }
@@ -1536,6 +1550,9 @@ extension ItemListView: ItemBrowserHost {
         }
         if navigation.isAtTop {
             menu.addItem(.separator())
+            add(
+                "Move to New Shelf", #selector(moveSelectionToNewShelf(_:)),
+                enabled: selection.allSatisfy(\.canRemove))
             add("Remove from Shelf", #selector(removeSelection(_:)), enabled: selection.allSatisfy(\.canRemove))
         }
         return menu

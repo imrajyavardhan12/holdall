@@ -59,6 +59,8 @@ struct ShelfActionTests {
 
     @Test func actionsThatChangeTheShelfNeedItemsOnIt() {
         let inFolder = [subject(onShelf: false)]
+        #expect(ActionAvailability.of(.moveToNewShelf, for: inFolder) == .hidden)
+        #expect(ActionAvailability.of(.moveToNewShelf, for: [subject(onShelf: true)]).isAvailable)
         #expect(ActionAvailability.of(.removeFromShelf, for: inFolder) == .hidden)
         #expect(ActionAvailability.of(.moveToTrash, for: inFolder) == .hidden)
         #expect(ActionAvailability.of(.move(to: .choose), for: inFolder) == .hidden)
