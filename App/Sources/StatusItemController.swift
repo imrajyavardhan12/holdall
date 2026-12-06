@@ -224,6 +224,25 @@ final class StatusItemController: NSObject {
     @objc private func quit() {
         NSApp.terminate(nil)
     }
+
+    #if DEBUG
+        func debugCheckMenuBar() -> (hasOverlay: Bool, coversButton: Bool, menuRebuilds: Bool) {
+            guard let button = statusItem.button,
+                let overlay = button.subviews.first(where: { $0 is StatusDropView }),
+                let menu = statusItem.menu
+            else { return (false, false, false) }
+            menuNeedsUpdate(menu)
+            let covers = overlay.frame == button.bounds
+            let rebuilds = menu.items.contains { $0.title == "New Shelf" }
+            return (true, covers, rebuilds)
+        }
+
+        func debugSimulateDrop(_ content: DroppedContent) {
+            if let overlay = statusItem.button?.subviews.first(where: { $0 is StatusDropView }) as? StatusDropView {
+                overlay.onDrop?(content)
+            }
+        }
+    #endif
 }
 
 extension StatusItemController: NSMenuDelegate {

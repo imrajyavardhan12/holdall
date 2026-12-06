@@ -107,6 +107,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DebugHung.performIfRequested(coordinator: coordinator)
             DebugWatch.performIfRequested(folders: watchedFolders, coordinator: coordinator)
             DebugActions.performIfRequested(savedFolders: savedFolders, coordinator: coordinator)
+            if let statusItemController {
+                DebugShelfUX.performIfRequested(coordinator: coordinator, statusItem: statusItemController)
+            }
             DebugIntents.performIfRequested(coordinator: coordinator)
         #else
             let isDebugCheck = false

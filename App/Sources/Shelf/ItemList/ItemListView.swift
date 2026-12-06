@@ -366,6 +366,13 @@ final class ItemListView: NSView {
             guard let id = shelfItems.first?.id else { return }
             delegate?.itemListView(self, removeItemsWithIDs: [id])
         }
+        func debugSetFilter(_ query: String) {
+            configureSubviewsIfNeeded()
+            filterField.stringValue = query
+            filterQuery = query
+            filterClearButton.isHidden = query.isEmpty
+            applyFilter()
+        }
         var debugVisibleCount: Int { browser.visibleIndexes.count }
 
         func debugScroll(to index: Int) {

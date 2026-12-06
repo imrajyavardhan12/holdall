@@ -1,6 +1,9 @@
 #if DEBUG
     import AppKit
+    import ImageIO
+    import PDFKit
     import ShelfCore
+    import UniformTypeIdentifiers
 
     /// QA hook, Debug builds only: puts files from a scratch folder in the app's own storage on a shelf, saves a
     /// folder there as a destination (which needs no consent), and runs every file action through the shelf's
@@ -60,7 +63,7 @@
             /// Runs `action` on the named items and waits for it to end.
             func run(_ action: ShelfAction, on names: [String], of shelf: ShelfController) async {
                 shelf.debugActions.run(action, on: targets(shelf, named: names))
-                _ = await wait(seconds: 30) { !shelf.debugActions.isRunning }
+                _ = await wait(seconds: 60) { !shelf.debugActions.isRunning }
             }
 
             func makeFixtures() throws {
@@ -119,6 +122,7 @@
                 await checkClipboard(shelf, textName: textName)
                 await checkCompress(shelf)
                 await checkTransfers(shelf, saved: saved)
+                await checkImageAndPDFActions()
 
                 shelf.collapse()
                 shelf.close()
@@ -242,6 +246,106 @@
                     "Move to Trash: gone from the shelf, in the Trash",
                     !shelf.items.contains { $0.url.lastPathComponent == "Docs" } && contents(of: bin) == ["Docs"],
                     "bin [\(contents(of: bin).joined(separator: ", "))]")
+            }
+
+            func checkImageAndPDFActions() async {
+                guard let ocrImage = makeTextPNG(text: "HOLDALL 2026", named: "ocr.png", withExif: true),
+                    let secondImage = makeTextPNG(text: "SECOND PAGE", named: "second.png", withExif: false)
+                else {
+                    check("image fixtures", false, "could not write PNGs")
+                    return
+                }
+                let shelf = coordinator.openShelf(holding: .files([ocrImage, secondImage]), at: nil)
+                defer { shelf.close() }
+
+                let pngChoices = shelf.debugActions.choices(for: targets(shelf, named: ["ocr.png"])).map(\.action)
+                check(
+                    "PNG choices hide redundant Convert to PNG",
+                    pngChoices.contains(.stripMetadata) && pngChoices.contains(.extractText)
+                        && pngChoices.contains(.convertImage(.jpeg)) && !pngChoices.contains(.convertImage(.png)),
+                    "\(pngChoices.count) choice(s)")
+
+                // Strip Metadata
+                await run(.stripMetadata, on: ["ocr.png"], of: shelf)
+                let stripped = shelf.items.first {
+                    $0.origin == .materialized && $0.url.pathExtension.lowercased() == "png"
+                }
+                let strippedComment: String? = stripped.flatMap { item in
+                    guard let source = CGImageSourceCreateWithURL(item.url as CFURL, nil),
+                        let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                        let exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any]
+                    else { return nil }
+                    return exif[kCGImagePropertyExifUserComment] as? String
+                }
+                check(
+                    "Strip Metadata produces clean PNG",
+                    stripped != nil && strippedComment == nil,
+                    "produced=\(stripped != nil), exifCommentNil=\(strippedComment == nil)")
+
+                // Convert Image -> JPEG
+                await run(.convertImage(.jpeg), on: ["ocr.png"], of: shelf)
+                let jpeg = shelf.items.first {
+                    $0.origin == .materialized && $0.url.pathExtension.lowercased() == "jpg"
+                }
+                check("Convert to JPEG", jpeg != nil, "produced=\(jpeg != nil)")
+
+                // Extract Text (OCR)
+                NSPasteboard.general.clearContents()
+                await run(.extractText, on: ["ocr.png"], of: shelf)
+                let recognized = (NSPasteboard.general.string(forType: .string) ?? "").uppercased()
+                check("Extract Text (OCR)", recognized.contains("HOLDALL"), "chars=\(recognized.count)")
+
+                // Images to PDF (2 pages) + second 1-page PDF -> Merge PDFs (3 pages)
+                await run(.imagesToPDF, on: ["ocr.png", "second.png"], of: shelf)
+                let firstPDF = shelf.items.first {
+                    $0.origin == .materialized && $0.url.pathExtension.lowercased() == "pdf"
+                }
+                let firstPages = firstPDF.flatMap { PDFDocument(url: $0.url)?.pageCount } ?? 0
+                check("Images to PDF", firstPages == 2, "pages=\(firstPages)")
+
+                await run(.imagesToPDF, on: ["second.png"], of: shelf)
+                let pdfs = shelf.items.filter {
+                    $0.origin == .materialized && $0.url.pathExtension.lowercased() == "pdf"
+                }
+                if pdfs.count >= 2 {
+                    let pdfTargets = pdfs.prefix(2).map { ActionRunner.Target(url: $0.url, item: $0) }
+                    shelf.debugActions.run(.mergePDFs, on: pdfTargets)
+                    _ = await wait(seconds: 30) { !shelf.debugActions.isRunning }
+                    let merged = shelf.items.last {
+                        $0.origin == .materialized && $0.url.pathExtension.lowercased() == "pdf"
+                            && !pdfs.contains($0)
+                    }
+                    let mergedPages = merged.flatMap { PDFDocument(url: $0.url)?.pageCount } ?? 0
+                    check("Merge PDFs", mergedPages == 3, "pages=\(mergedPages)")
+                } else {
+                    check("Merge PDFs", false, "only \(pdfs.count) PDF(s)")
+                }
+            }
+
+            private func makeTextPNG(text: String, named name: String, withExif: Bool) -> URL? {
+                let size = NSSize(width: 480, height: 140)
+                let image = NSImage(size: size)
+                image.lockFocus()
+                NSColor.white.setFill()
+                NSRect(origin: .zero, size: size).fill()
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.boldSystemFont(ofSize: 44),
+                    .foregroundColor: NSColor.black,
+                ]
+                NSAttributedString(string: text, attributes: attrs).draw(at: NSPoint(x: 32, y: 42))
+                image.unlockFocus()
+                guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+                let url = root.appendingPathComponent(name)
+                guard
+                    let dest = CGImageDestinationCreateWithURL(
+                        url as CFURL, UTType.png.identifier as CFString, 1, nil)
+                else { return nil }
+                let props: CFDictionary? =
+                    withExif
+                    ? [kCGImagePropertyExifDictionary: [kCGImagePropertyExifUserComment: "secret-note"]] as CFDictionary
+                    : nil
+                CGImageDestinationAddImage(dest, cgImage, props)
+                return CGImageDestinationFinalize(dest) ? url : nil
             }
 
             private var storageRoot: URL {

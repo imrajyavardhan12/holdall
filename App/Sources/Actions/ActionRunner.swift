@@ -244,9 +244,10 @@ final class ActionRunner {
 
     private func extractText(from urls: [URL]) async {
         let extracted: Result<ImageActions.ExtractedText, any Error>
+        let deadline: Duration = .seconds(max(60, urls.count * 15))
         do {
             extracted = .success(
-                try await BlockingIO.fileSystem.run(until: .now + .seconds(30)) { cancellation in
+                try await BlockingIO.fileSystem.run(until: .now + deadline) { cancellation in
                     ImageActions.extractText(from: urls, cancellation: cancellation)
                 })
         } catch {

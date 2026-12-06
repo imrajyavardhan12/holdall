@@ -171,6 +171,9 @@ final class ShelfController {
         var debugDockState: String {
             dockedEdge.map { "docked=\($0.rawValue) revealed=\(reveal.isOut)" } ?? "undocked"
         }
+        func debugRemove(itemIDs: Set<UUID>) {
+            remove(itemIDs, recordUndo: true)
+        }
     #endif
 
     var appearance: ShelfAppearance {

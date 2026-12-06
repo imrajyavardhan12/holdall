@@ -16,7 +16,7 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
 - Debug builds are "Holdall Debug" (`HoldallDebug`, bundle ID `io.github.imrajyavardhan12.Holdall.dev`): their own
   sandbox container, defaults and logs, so they never see the installed copy's shelves (ADR 0008)
 - `make check-app`: build the Debug app and run its scripted checks one after another (snapshot, dock, pin, placement,
-  notch, links, services, share, intents, restore, late, promise, memory `many`, stalls, hung, watch, actions; `CHECKS="pin links"` for some). It fails on
+  notch, links, services, share, intents, restore, late, promise, memory `many`, stalls, hung, watch, actions, ux; `CHECKS="pin links"` for some). It fails on
   an `UNEXPECTED` line, a crash, or a check that never logs its `… check done` line. It takes about five minutes, opens
   shelves on screen and beeps; don't click while `memory` runs
 - `make qa-tools`: build the scripted-input tools into `.build/qa/`
@@ -102,11 +102,15 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
   lines (ADR 0020). `-HoldallDebugWatch relaunch`, launched twice with a normal quit between, checks that watching and
   the folder's shelf come back. Real folders need the user's open panel: Settings › Folders.
 - Actions and the palette: `-HoldallDebugActions YES` puts files from a scratch folder on a shelf, saves a folder there
-  as a destination, and runs every file action through the shelf's runner and palette (⌘K, typing, Return), and logs
+  as a destination, and runs every file, image and PDF action through the shelf's runner and palette (⌘K, typing, Return,
+  Compress, copy/move/Trash, Strip Metadata, Convert Image, Extract Text OCR, Images to PDF, Merge PDFs), and logs
   `Actions check ok` or `UNEXPECTED` lines (ADR 0021): the clipboard (put back afterwards), the archive's contents, a
-  stopped Compress leaving nothing, copies and moves with name clashes, a tool skipped. Move to Trash goes to a folder
-  of the check's own (`ActionRunner.trash`), never the user's Trash. The snapshot run renders the palette
-  (`palette-*.png`).
+  stopped Compress leaving nothing, copies and moves with name clashes, a tool skipped, and produced image/PDF outputs.
+  Move to Trash goes to a folder of the check's own (`ActionRunner.trash`), never the user's Trash. The snapshot run
+  renders the palette (`palette-*.png`).
+- Shelf UX: `-HoldallDebugUX YES` checks welcome-window suppression during debug launches, undo removal (⌘Z), clipboard
+  paste (⌘V), list sorting, inline filter (⌘F), and menu-bar icon drop/menu rebuild, logging `UX check ok` or
+  `UNEXPECTED` lines.
 - Snapshot, drop, dock-check, pin-check, link, service, share, watch, actions, hung, restore, late, promise, memory and intent runs leave the installed copy running.
   `make run`, and drag and shake tests, need it quit: it would open shelves for the same shakes. For tests, quit it
   normally (`make quit-installed`) so its shelves are archived, and relaunch it afterwards
