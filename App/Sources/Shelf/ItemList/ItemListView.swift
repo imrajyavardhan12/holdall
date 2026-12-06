@@ -87,8 +87,12 @@ final class ItemListView: NSView {
     private var guessedKinds: [String: String] = [:]
     // Images and facts load separately: facts can wait long for a turn.
     private var imageLoads: [URL: Task<Void, Never>] = [:]
-    /// Loads started for entries off screen, which wait behind those on screen: moved up when they come into view.
+    /// Loads started for entries off screen, which wait behind those on screen: promoted in place when they come into
+    /// view without cancelling work Quick Look has already started.
     private var loadsAhead: Set<URL> = []
+    /// Entries whose file couldn't be read (missing, permission denied, or unreachable volume): held in the viewport
+    /// window so scrolling doesn't re-query them on every tick.
+    private var unreadableImages: Set<URL> = []
     /// An open waiting to learn whether its entry is a folder (`openSelection`).
     private var pendingOpen: (id: UUID, task: Task<Void, Never>)?
     /// What the browser last said it shows, for the moments it can't say (just after a reload).
@@ -273,6 +277,7 @@ final class ItemListView: NSView {
         for task in factsLoads.values { task.cancel() }
         imageLoads = [:]
         loadsAhead = []
+        unreadableImages = []
         factsLoads = [:]
         factsOrder.restart()
         listingTask?.cancel()
@@ -655,6 +660,7 @@ final class ItemListView: NSView {
         renameEditor?.cancel()
         // Work for entries that are no longer shown (a folder left behind) is stopped.
         let shown = Set(newEntries.map(\.url))
+        unreadableImages.formIntersection(shown)
         for (url, task) in imageLoads where !shown.contains(url) {
             task.cancel()
             imageLoads[url] = nil
@@ -707,14 +713,13 @@ final class ItemListView: NSView {
         }
         let plan = PreviewKeeping.plan(
             wanted: PreviewKeeping.wanted(visible: lastVisibleIndexes, count: entries.count).map { entries[$0].url },
-            held: Set(images.keys), loading: Set(imageLoads.keys))
+            held: Set(images.keys).union(unreadableImages), loading: Set(imageLoads.keys))
         let onScreen = Set(lastVisibleIndexes.compactMap { entries.indices.contains($0) ? entries[$0].url : nil })
-        // A load that started off screen waits behind those on screen; once in view, it starts again among them.
-        var load = plan.load
+        // A load that started off screen moves up in `VolumeReads` in place, keeping any Quick Look work already started.
+        let load = plan.load
         for url in loadsAhead.intersection(onScreen) where imageLoads[url] != nil {
-            imageLoads.removeValue(forKey: url)?.cancel()
             loadsAhead.remove(url)
-            load.insert(url, at: 0)
+            thumbnails.promote(url)
         }
         if knowsWhatIsShown {
             for url in plan.stop {
@@ -723,6 +728,7 @@ final class ItemListView: NSView {
             }
             for url in plan.drop {
                 images[url] = nil
+                unreadableImages.remove(url)
             }
         }
         let scale = scale
@@ -736,8 +742,10 @@ final class ItemListView: NSView {
                 guard let self, let picture, !Task.isCancelled else { return }
                 imageLoads[url] = nil
                 loadsAhead.remove(url)
-                // A stand-in isn't held, so the next look at what is shown asks again.
-                if !picture.isStandIn {
+                if picture.isStandIn {
+                    unreadableImages.insert(url)
+                } else {
+                    unreadableImages.remove(url)
                     images[url] = (picture.image, picture.isPreview)
                 }
                 refresh(url)
@@ -1125,13 +1133,23 @@ final class ItemListView: NSView {
     @objc func openSelection(_ sender: Any?) {
         let selection = selectedEntries
         guard selection.count == 1, let entry = selection.first else {
-            selection.forEach { NSWorkspace.shared.open($0.url) }
+            let reachable = selection.filter { !thumbnails.isHeldBack($0.url) }
+            reachable.forEach { NSWorkspace.shared.open($0.url) }
+            if reachable.count < selection.count {
+                NSSound.beep()
+                flashStatus("The disk some items are on isn't answering.")
+            }
             return
         }
         switch isFolder(entry) {
         case true?:
             enter(entry.url)
         case false?:
+            guard !thumbnails.isHeldBack(entry.url) else {
+                NSSound.beep()
+                flashStatus("The disk it's on isn't answering.")
+                return
+            }
             NSWorkspace.shared.open(entry.url)
         case nil:
             // Not known yet: asking the disk could wait on a volume that doesn't answer, so it is asked off the main
@@ -1144,7 +1162,12 @@ final class ItemListView: NSView {
                 let look = await thumbnails.look(of: entry.url)
                 guard let self, !Task.isCancelled, pendingOpen?.id == id else { return }
                 pendingOpen = nil
-                if look?.isFolder == true {
+                guard let look else {
+                    NSSound.beep()
+                    flashStatus("This item can't be opened right now.")
+                    return
+                }
+                if look.isFolder {
                     enter(entry.url)
                 } else {
                     NSWorkspace.shared.open(entry.url)

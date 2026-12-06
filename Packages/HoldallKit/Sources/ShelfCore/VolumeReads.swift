@@ -27,7 +27,8 @@ public final class VolumeReads: Sendable {
     /// A read waiting for its turn. It hands its outcome to its caller, unless the volume couldn't be reached.
     private struct Job: Sendable {
         let id: UInt64
-        let urgency: Urgency
+        let path: String
+        var urgency: Urgency
         /// Reads and hands over the outcome; `false` when the volume couldn't be reached and nothing was handed over.
         let run: @Sendable () -> Bool
         /// Whether the caller still waits.
@@ -94,6 +95,20 @@ public final class VolumeReads: Sendable {
         mutating func remove(_ id: UInt64) {
             guard waiting.removeValue(forKey: id) != nil else { return }
             tidy()
+        }
+
+        /// Moves queued `ahead` reads for `path` into the `now` queue in place, without cancelling them.
+        mutating func promote(_ path: String) {
+            var promoted: [UInt64] = []
+            for id in ahead.ids[ahead.head...] {
+                guard var job = waiting[id], job.urgency == .ahead, job.path == path else { continue }
+                job.urgency = .now
+                waiting[id] = job
+                promoted.append(id)
+            }
+            if !promoted.isEmpty {
+                now.ids.append(contentsOf: promoted)
+            }
         }
 
         /// Up to `limit` reads whose callers still wait, `now` ones first.
@@ -178,7 +193,7 @@ public final class VolumeReads: Sendable {
             return $0.lastID
         }
         let job = Job(
-            id: id, urgency: urgency,
+            id: id, path: url.path, urgency: urgency,
             run: {
                 pause(url)
                 do {
@@ -205,6 +220,13 @@ public final class VolumeReads: Sendable {
                 if $0.lines[volume]?.isEmpty == true { $0.lines[volume] = nil }
             }
         }
+    }
+
+    /// Moves any queued `ahead` reads for `url` into the `now` queue without cancelling work already started.
+    public func promote(_ url: URL) {
+        let volume = volume(url)
+        let path = url.path
+        state.withLock { $0.lines[volume]?.promote(path) }
     }
 
     /// Whether the volume `url` is on stopped answering and hasn't answered since.
@@ -282,9 +304,15 @@ public final class VolumeReads: Sendable {
                     }
                 }
                 if batch.wasAbandoned {
-                    state.health.returnedLate(volume, at: now, answering: outcome == .answered || gaveUp)
-                } else if outcome == .answered || gaveUp {
+                    if gaveUp {
+                        state.health.gaveUp(volume, late: true)
+                    } else {
+                        state.health.returnedLate(volume, at: now, answering: outcome == .answered)
+                    }
+                } else if outcome == .answered {
                     state.health.answered(volume)
+                } else if gaveUp {
+                    state.health.gaveUp(volume)
                 } else {
                     state.health.failed(volume, at: now)
                 }

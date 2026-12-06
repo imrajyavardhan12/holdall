@@ -63,6 +63,12 @@ final class ThumbnailProvider {
         reads.isUnresponsive(at: url)
     }
 
+    /// Moves any queued off-screen read for `url` ahead of other off-screen reads without cancelling Quick Look work
+    /// that has already started.
+    func promote(_ url: URL) {
+        reads.promote(url)
+    }
+
     /// The file's look as last read, if it was.
     func knownLook(of url: URL) -> FileLook? {
         looks[url.path]

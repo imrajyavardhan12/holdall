@@ -151,6 +151,26 @@ struct VolumeReadsTests {
         #expect(order.withLock { $0 } == ["first", "now", "ahead"])
     }
 
+    @Test func promotingAnAheadReadMovesItAheadWithoutCancelling() async throws {
+        let hang = Hang()
+        let reads = reads(hang, timeout: .seconds(20))
+        let order = OSAllocatedUnfairLock(initialState: [String]())
+        let blocker = Task { try await reads.read(hung[0]) { _ in order.withLock { $0.append("blocker") } } }
+        try await waitUntil { hang.blocked == 1 }
+        let firstAhead = Task {
+            try await reads.read(hung[1], urgency: .ahead) { _ in order.withLock { $0.append("firstAhead") } }
+        }
+        try await Task.sleep(for: .milliseconds(30))
+        let promoted = Task {
+            try await reads.read(hung[2], urgency: .ahead) { _ in order.withLock { $0.append("promoted") } }
+        }
+        try await Task.sleep(for: .milliseconds(30))
+        reads.promote(hung[2])
+        hang.answer()
+        _ = try await (blocker.value, firstAhead.value, promoted.value)
+        #expect(order.withLock { $0 } == ["blocker", "promoted", "firstAhead"])
+    }
+
     @Test func aReadThatSaysTheVolumeIsGoneIsTriedAgainLater() async throws {
         let reads = reads(Hang())
         let attempts = OSAllocatedUnfairLock(initialState: 0)

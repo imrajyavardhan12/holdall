@@ -57,7 +57,9 @@ public struct VolumeHealth: Sendable {
         /// A call started since the volume stopped answering, to see whether it answers again.
         var trying = false
 
-        var isIdle: Bool { running <= 0 && stuck <= 0 && retryAt == nil }
+        var isIdle: Bool {
+            running <= 0 && stuck <= 0 && retryAt == nil && nextDelay == VolumeHealth.firstRetry
+        }
 
         mutating func holdBack(at now: ContinuousClock.Instant) {
             retryAt = now + nextDelay
@@ -121,6 +123,22 @@ public struct VolumeHealth: Sendable {
         update(volume) {
             $0.running -= 1
             $0.holdBack(at: now)
+        }
+    }
+
+    /// One read gave up after repeated unreachable errors: lets the next waiting file probe the volume immediately
+    /// without resetting `nextDelay`, so a truly dead volume keeps backing off instead of retrying every `firstRetry`.
+    public mutating func gaveUp(_ volume: String, late: Bool = false) {
+        update(volume) {
+            if late {
+                $0.stuck -= 1
+            } else {
+                $0.running -= 1
+            }
+            if !late || $0.stuck == 0 {
+                $0.retryAt = nil
+                $0.trying = false
+            }
         }
     }
 

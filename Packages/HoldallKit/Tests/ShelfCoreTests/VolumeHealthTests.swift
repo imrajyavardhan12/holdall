@@ -155,6 +155,38 @@ struct VolumeHealthTests {
         #expect(health.turn(of: volume, at: start + VolumeHealth.firstRetry) == .start)
     }
 
+    @Test func givingUpProbesImmediatelyWithoutResettingBackoff() {
+        var health = VolumeHealth()
+        // Fail twice so nextDelay backs off (firstRetry -> 2x -> 4x).
+        health.started(volume)
+        health.failed(volume, at: start)
+        let first = start + VolumeHealth.firstRetry
+        health.started(volume)
+        health.failed(volume, at: first)
+        let second = first + VolumeHealth.firstRetry * 2
+        // Third attempt gives up on one file: lets the next file probe immediately, keeping the 4x backoff intact.
+        health.started(volume)
+        health.gaveUp(volume)
+        #expect(!health.isUnresponsive(volume))
+        #expect(health.turn(of: volume, at: second) == .start)
+        // If the next file also fails, backoff continues from 4x instead of resetting to 1x.
+        health.started(volume)
+        health.failed(volume, at: second)
+        #expect(health.turn(of: volume, at: second) == .retry(at: second + VolumeHealth.firstRetry * 4))
+
+        // A late give-up while a newer batch is still stuck preserves the newer batch's backoff window.
+        var late = VolumeHealth()
+        late.started(volume)
+        late.timedOut(volume, at: start)
+        let retry1 = start + VolumeHealth.firstRetry
+        late.started(volume)
+        late.timedOut(volume, at: retry1)
+        let retry2 = retry1 + VolumeHealth.firstRetry * 2
+        late.gaveUp(volume, late: true)
+        #expect(late.isUnresponsive(volume))
+        #expect(late.turn(of: volume, at: retry1 + .milliseconds(100)) == .retry(at: retry2))
+    }
+
     @Test func forgetsVolumesThatAnswerAndHaveNothingRunning() {
         var health = VolumeHealth()
         for index in 0..<100 {
