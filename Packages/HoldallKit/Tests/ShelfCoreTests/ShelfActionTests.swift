@@ -66,6 +66,21 @@ struct ShelfActionTests {
         #expect(ActionAvailability.of(.rename, for: [subject(owned: true, onShelf: false)]) == .hidden)
     }
 
+    @Test func batchRenameIsForMultipleShelfItemsWithOwnedFiles() {
+        #expect(ActionAvailability.of(.batchRename, for: [subject(owned: true)]) == .hidden)
+        #expect(
+            ActionAvailability.of(
+                .batchRename, for: [subject(owned: true, onShelf: false), subject(owned: true, onShelf: false)])
+                == .hidden)
+        #expect(
+            ActionAvailability.of(.batchRename, for: [subject(), subject()])
+                == .refused(ActionAvailability.renameReason))
+        #expect(
+            ActionAvailability.of(.batchRename, for: [subject(owned: true), subject(), subject(owned: true)])
+                == .available(eligible: [0, 2], skipped: [.init(index: 1, reason: ActionAvailability.renameReason)]))
+        #expect(ShelfAction(storageKey: ShelfAction.batchRename.storageKey) == .batchRename)
+    }
+
     @Test func actionsThatChangeTheShelfNeedItemsOnIt() {
         let inFolder = [subject(onShelf: false)]
         #expect(ActionAvailability.of(.moveToNewShelf, for: inFolder) == .hidden)

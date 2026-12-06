@@ -55,11 +55,10 @@ Built. Two checks need doing by hand before it counts as done, marked below.
 - [x] Command palette over shelf items (⌘K), and an Actions submenu in the item and shelf menus (ADR 0021)
 - [x] Files: compress (zip), copy/move to a saved folder, move to Trash, copy path/text (ADR 0021). Moving real
   files to the Trash, and Put Back, still need a check by hand
-- Files: batch rename
-- [x] Image: convert (PNG, JPEG, HEIC), to PDF, strip metadata, extract text (OCR)
-- Image: resize, compress, stitch
-- [x] PDF: merge
-- PDF: password-protect
+- [x] Files: batch rename (Holdall-created items, with live preview)
+- [x] Image: convert (PNG, JPEG, HEIC), to PDF, strip metadata, extract text (OCR), resize presets, shrink (JPEG)
+- Image: stitch
+- [x] PDF: merge, password-protect
 - User scripts (sandbox-approved script folder), saved presets and chained actions
 
 ## v0.5 — Sharing

@@ -7,6 +7,7 @@ public enum ShelfAction: Hashable, Sendable {
     case quickLook
     case showInFinder
     case rename
+    case batchRename
     case moveToNewShelf
     case removeFromShelf
     case copyPath
@@ -39,7 +40,8 @@ public enum ShelfAction: Hashable, Sendable {
             + ImageFormat.allCases.map { .convertImage($0) }
             + [.imagesToPDF, .mergePDFs, .protectPDF, .copy(to: .choose)]
             + savedFolders.map { .copy(to: .saved($0)) } + [.move(to: .choose)]
-            + savedFolders.map { .move(to: .saved($0)) } + [.rename, .moveToNewShelf, .moveToTrash, .removeFromShelf]
+            + savedFolders.map { .move(to: .saved($0)) }
+            + [.rename, .batchRename, .moveToNewShelf, .moveToTrash, .removeFromShelf]
     }
 
     /// The action's name; a saved folder's name comes from `folderName`.
@@ -49,6 +51,7 @@ public enum ShelfAction: Hashable, Sendable {
         case .quickLook: "Quick Look"
         case .showInFinder: "Show in Finder"
         case .rename: "Rename"
+        case .batchRename: "Batch Rename…"
         case .moveToNewShelf: "Move to New Shelf"
         case .removeFromShelf: "Remove from Shelf"
         case .copyPath: "Copy Path"
@@ -77,6 +80,7 @@ public enum ShelfAction: Hashable, Sendable {
         case .quickLook: ["preview", "look"]
         case .showInFinder: ["reveal", "finder", "locate"]
         case .rename: ["name"]
+        case .batchRename: ["rename", "bulk", "multiple", "replace", "prefix", "suffix", "number", "sequence"]
         case .moveToNewShelf: ["split", "shelf", "separate", "new"]
         case .removeFromShelf: ["delete", "clear"]
         case .copyPath: ["path", "location", "posix"]
@@ -111,6 +115,7 @@ public enum ShelfAction: Hashable, Sendable {
         case .quickLook: "eye"
         case .showInFinder: "folder"
         case .rename: "pencil"
+        case .batchRename: "pencil.and.list.clipboard"
         case .moveToNewShelf: "rectangle.badge.plus"
         case .removeFromShelf: "minus.circle"
         case .copyPath: "doc.on.clipboard"
@@ -149,6 +154,7 @@ public enum ShelfAction: Hashable, Sendable {
         case .quickLook: "quickLook"
         case .showInFinder: "showInFinder"
         case .rename: "rename"
+        case .batchRename: "batchRename"
         case .moveToNewShelf: "moveToNewShelf"
         case .removeFromShelf: "removeFromShelf"
         case .copyPath: "copyPath"
@@ -177,6 +183,7 @@ public enum ShelfAction: Hashable, Sendable {
         case "quickLook": self = .quickLook
         case "showInFinder": self = .showInFinder
         case "rename": self = .rename
+        case "batchRename": self = .batchRename
         case "moveToNewShelf": self = .moveToNewShelf
         case "removeFromShelf": self = .removeFromShelf
         case "copyPath": self = .copyPath
@@ -293,6 +300,12 @@ public enum ActionAvailability: Equatable, Sendable {
         case .rename:
             guard subjects.count == 1, subjects[0].isOnShelf else { return .hidden }
             return subjects[0].isOwned ? .available(eligible: all, skipped: []) : .refused(renameReason)
+        case .batchRename:
+            guard subjects.count >= 2, subjects.allSatisfy(\.isOnShelf) else { return .hidden }
+            let eligible = all.filter { subjects[$0].isOwned }
+            guard !eligible.isEmpty else { return .refused(renameReason) }
+            let skipped = all.filter { !subjects[$0].isOwned }.map { Skipped(index: $0, reason: renameReason) }
+            return .available(eligible: eligible, skipped: skipped)
         case .moveToNewShelf, .removeFromShelf, .moveToTrash:
             return subjects.allSatisfy(\.isOnShelf) ? .available(eligible: all, skipped: []) : .hidden
         case .copyText:

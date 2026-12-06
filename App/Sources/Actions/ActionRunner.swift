@@ -167,6 +167,24 @@ final class ActionRunner {
                     try PDFActions.protect(url, password: password, into: dir)
                 }
             }
+        case .batchRename:
+            let inputs: [BatchRename.Input] = chosen.compactMap { target in
+                guard let item = target.item else { return nil }
+                let fileName = target.url.lastPathComponent
+                let displayName =
+                    ShelfItem.isLinkFile(target.url)
+                    ? target.url.deletingPathExtension().lastPathComponent
+                    : fileName
+                let folder = target.url.deletingLastPathComponent().path
+                return BatchRename.Input(
+                    id: item.id, fileName: fileName, displayName: displayName, directoryPath: folder)
+            }
+            guard let plan = BatchRenameDialog.prompt(for: inputs, skippedCount: skippedOutcomes.count) else {
+                return
+            }
+            start("Renaming \(Self.count(plan.changedCount))…") { [weak self] in
+                await self?.batchRename(chosen, plan: plan, skipped: skippedOutcomes)
+            }
         case .compress:
             start("Compressing \(Self.count(chosen.count))…", cancelsTask: true) { [weak self] in
                 await self?.compress(chosen.map(\.url))
@@ -482,6 +500,54 @@ final class ActionRunner {
                 failed("The archive couldn't be made.", error)
             }
         }
+    }
+
+    private func batchRename(
+        _ targets: [Target], plan: BatchRename.Plan, skipped: [FileTransfer.Outcome]
+    ) async {
+        let targetsByID = Dictionary(
+            targets.compactMap { target -> (UUID, Target)? in
+                guard let id = target.item?.id else { return nil }
+                return (id, target)
+            },
+            uniquingKeysWith: { first, _ in first })
+
+        var planned: [(id: UUID, url: URL, proposedName: String)] = []
+        for entry in plan.entries {
+            guard case .rename(let proposedName, _) = entry.status, let target = targetsByID[entry.id] else {
+                continue
+            }
+            planned.append((entry.id, target.url, proposedName))
+        }
+        guard !planned.isEmpty else { return }
+
+        let pairs = planned.map { ($0.url, $0.proposedName) }
+        let storage = storage
+        guard
+            let results = await Task(operation: {
+                try? await BlockingIO.fileSystem.run { storage.batchRename(pairs) }
+            }).value
+        else { return }
+
+        var renamed: [(id: UUID, url: URL, origin: ShelfItem.Origin)] = []
+        var outcomes: [FileTransfer.Outcome] = []
+        for (item, result) in zip(planned, results) {
+            switch result {
+            case .success(let newURL):
+                renamed.append((item.id, newURL, .materialized))
+                outcomes.append(.done(newURL))
+            case .failure(let error):
+                let reason =
+                    (error as? FileRename.Failure).map(BatchRename.reason(for:)) ?? "Couldn’t be renamed"
+                outcomes.append(.failed(reason))
+                Log.actions.error("Batch rename failed: \(error.logCode, privacy: .public)")
+            }
+        }
+        if !renamed.isEmpty {
+            replaceItems(renamed)
+            Haptics.confirm()
+        }
+        report(ActionReport(verb: "Renamed", outcomes: outcomes + skipped))
     }
 
     private func trash(_ targets: [Target], skipped: [FileTransfer.Outcome]) async {

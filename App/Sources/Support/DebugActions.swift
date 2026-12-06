@@ -317,9 +317,36 @@
                     }
                     let mergedPages = merged.flatMap { PDFDocument(url: $0.url)?.pageCount } ?? 0
                     check("Merge PDFs", mergedPages == 3, "pages=\(mergedPages)")
+
+                    // Password-Protect PDF and Batch Rename offered for materialized items.
+                    let pdfChoices = shelf.debugActions.choices(for: pdfTargets)
+                    let offersProtect = pdfChoices.contains { $0.action == .protectPDF && $0.isEnabled }
+                    let offersBatchRename = pdfChoices.contains { $0.action == .batchRename && $0.isEnabled }
+                    check(
+                        "Protect PDF and Batch Rename offered", offersProtect && offersBatchRename,
+                        "protect=\(offersProtect) batchRename=\(offersBatchRename)")
                 } else {
                     check("Merge PDFs", false, "only \(pdfs.count) PDF(s)")
                 }
+
+                // Resize Image (50%) and Shrink Image (JPEG).
+                let beforeResize = Set(shelf.items.map(\.id))
+                await run(.resizeImage(.half), on: ["second.png"], of: shelf)
+                let resized = shelf.items.first { !beforeResize.contains($0.id) }
+                let resizedWidth = resized.flatMap { url -> Int? in
+                    guard let src = CGImageSourceCreateWithURL(url.url as CFURL, nil),
+                        let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
+                    else { return nil }
+                    return props[kCGImagePropertyPixelWidth] as? Int
+                }
+                check("Resize Image (50%)", resizedWidth == 240, "width=\(resizedWidth ?? -1)")
+
+                let beforeShrink = Set(shelf.items.map(\.id))
+                await run(.compressImage, on: ["second.png"], of: shelf)
+                let shrunk = shelf.items.first { !beforeShrink.contains($0.id) }
+                check(
+                    "Shrink Image (JPEG)", shrunk?.url.pathExtension.lowercased() == "jpg",
+                    "ext=\(shrunk?.url.pathExtension ?? "none")")
             }
 
             private func makeTextPNG(text: String, named name: String, withExif: Bool) -> URL? {
