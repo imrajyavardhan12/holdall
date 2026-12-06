@@ -9,6 +9,7 @@ public enum PDFActions {
         case unreadablePDF
         case lockedPDF
         case emptyPassword
+        case unsupportedPassword
         case writeFailed
     }
 
@@ -43,10 +44,16 @@ public enum PDFActions {
         return merged.pageCount
     }
 
+    /// PDFKit's standard encryption accepts printable ASCII characters (`0x20...0x7E`).
+    public static func isSupportedPassword(_ password: String) -> Bool {
+        !password.isEmpty && password.unicodeScalars.allSatisfy { $0.value >= 0x20 && $0.value <= 0x7E }
+    }
+
     /// Writes a password-protected copy of `url` into `directory` without modifying the original.
-    /// Refuses empty passwords and PDFs that are already locked.
+    /// Refuses empty or non-ASCII passwords and PDFs that are already locked.
     public static func protect(_ url: URL, password: String, into directory: URL) throws -> URL {
         guard !password.isEmpty else { throw Failure.emptyPassword }
+        guard isSupportedPassword(password) else { throw Failure.unsupportedPassword }
         guard let source = PDFDocument(url: url) else { throw Failure.unreadablePDF }
         guard !source.isLocked else { throw Failure.lockedPDF }
         guard source.pageCount > 0 else { throw Failure.unreadablePDF }

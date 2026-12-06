@@ -269,31 +269,95 @@ extension ItemStorage {
             }
 
             // Two-phase move for same-folder swaps/chains:
-            // Refuse any destination already occupied by an unrelated file on disk before staging.
-            var staged: [(item: Planned, temp: URL)] = []
-            for item in group {
-                let isBatchSource = sourceNames.contains(item.destLower)
-                if !isBatchSource, fileManager.fileExists(atPath: item.destination.path) {
-                    results[item.index] = .failure(FileRename.Failure.nameTaken)
-                    continue
+            // 1. Pre-validate the entire group iteratively before moving anything on disk.
+            //    If any item fails (duplicate target or unrelated file occupying its destination),
+            //    its source stays occupied, which can in turn block an upstream item in a chain.
+            var active = group
+            while true {
+                var removedAny = false
+                let targetCounts = Dictionary(grouping: active, by: \.destLower).mapValues(\.count)
+                let activeSources = Set(active.map(\.sourceLower))
+                var next: [Planned] = []
+                next.reserveCapacity(active.count)
+                for item in active {
+                    if (targetCounts[item.destLower] ?? 0) > 1 {
+                        results[item.index] = .failure(FileRename.Failure.nameTaken)
+                        removedAny = true
+                        continue
+                    }
+                    let isBatchSource = activeSources.contains(item.destLower)
+                    if !isBatchSource, fileManager.fileExists(atPath: item.destination.path) {
+                        results[item.index] = .failure(FileRename.Failure.nameTaken)
+                        removedAny = true
+                        continue
+                    }
+                    next.append(item)
                 }
+                active = next
+                if !removedAny { break }
+            }
+            guard !active.isEmpty else { continue }
+
+            // 2. Phase 1: stage every active item in the group to a unique temporary file.
+            //    If any staging move fails, roll back everything already staged so no file is lost.
+            var staged: [(item: Planned, temp: URL)] = []
+            var phase1Error: (index: Int, error: any Error)?
+            for item in active {
                 let temp = item.source.deletingLastPathComponent()
                     .appendingPathComponent(".batch-rename-\(UUID().uuidString)", isDirectory: false)
                 do {
                     try fileManager.moveItem(at: item.source, to: temp)
                     staged.append((item, temp))
                 } catch {
-                    results[item.index] = .failure(error)
+                    phase1Error = (item.index, error)
+                    break
                 }
             }
+            if let failure = phase1Error {
+                for entry in staged {
+                    try? fileManager.moveItem(at: entry.temp, to: entry.item.source)
+                }
+                for item in active {
+                    if item.index == failure.index {
+                        results[item.index] = .failure(failure.error)
+                    } else {
+                        results[item.index] = .failure(FileRename.Failure.nameTaken)
+                    }
+                }
+                continue
+            }
 
+            // 3. Phase 2: move staged temps to their final destinations.
+            //    If any move fails, re-stage already-committed entries back to their temps and
+            //    restore every item in the group to its original source so nothing is stranded.
+            var committed: [(item: Planned, temp: URL)] = []
+            var phase2Error: (index: Int, error: any Error)?
             for entry in staged {
                 do {
                     try fileManager.moveItem(at: entry.temp, to: entry.item.destination)
-                    results[entry.item.index] = .success(entry.item.destination)
+                    committed.append(entry)
                 } catch {
+                    phase2Error = (entry.item.index, error)
+                    break
+                }
+            }
+            if let failure = phase2Error {
+                for entry in committed {
+                    try? fileManager.moveItem(at: entry.item.destination, to: entry.temp)
+                }
+                for entry in staged {
                     try? fileManager.moveItem(at: entry.temp, to: entry.item.source)
-                    results[entry.item.index] = .failure(error)
+                }
+                for entry in staged {
+                    if entry.item.index == failure.index {
+                        results[entry.item.index] = .failure(failure.error)
+                    } else {
+                        results[entry.item.index] = .failure(FileRename.Failure.nameTaken)
+                    }
+                }
+            } else {
+                for entry in committed {
+                    results[entry.item.index] = .success(entry.item.destination)
                 }
             }
         }

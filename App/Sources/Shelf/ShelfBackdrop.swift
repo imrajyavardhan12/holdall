@@ -56,8 +56,10 @@ final class ShelfBackdrop {
         return backdrop
     }
 
-    /// Highlight tint while a drag hovers over the shelf.
-    private static var highlightTint: NSColor { NSColor.controlAccentColor.withAlphaComponent(0.35) }
+    /// Highlight tint while a drag hovers over the shelf; matches the shelf's label color when set.
+    private var highlightTint: NSColor {
+        (tint?.withAlphaComponent(1) ?? NSColor.controlAccentColor).withAlphaComponent(0.35)
+    }
 
     @available(macOS 26.0, *)
     private static func makeGlass(cornerRadius: CGFloat) -> ShelfBackdrop {
@@ -72,7 +74,7 @@ final class ShelfBackdrop {
                 let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
                 glass.style = (backdrop.style == .clear && !reduceTransparency) ? .clear : .regular
                 if backdrop.isHighlighted {
-                    glass.tintColor = highlightTint
+                    glass.tintColor = backdrop.highlightTint
                 } else if reduceTransparency {
                     let base = NSColor.windowBackgroundColor
                     glass.tintColor =
@@ -132,7 +134,7 @@ final class ShelfBackdrop {
                     }
                     if backdrop.isHighlighted {
                         effect.layer?.borderWidth = 2
-                        effect.layer?.borderColor = highlightTint.withAlphaComponent(0.8).cgColor
+                        effect.layer?.borderColor = backdrop.highlightTint.withAlphaComponent(0.8).cgColor
                     } else if increaseContrast {
                         effect.layer?.borderWidth = 1.5
                         effect.layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.35).cgColor

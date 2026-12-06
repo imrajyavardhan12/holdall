@@ -288,6 +288,10 @@ struct PDFActionsTests {
         #expect(throws: PDFActions.Failure.emptyPassword) {
             try PDFActions.protect(plain, password: "", into: outDir)
         }
+        #expect(!PDFActions.isSupportedPassword("café123"))
+        #expect(throws: PDFActions.Failure.unsupportedPassword) {
+            try PDFActions.protect(plain, password: "café123", into: outDir)
+        }
 
         let protected = try PDFActions.protect(plain, password: "holdall-test-pass", into: outDir)
         #expect(protected.lastPathComponent == "Contract (Protected).pdf")

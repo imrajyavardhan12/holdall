@@ -220,13 +220,8 @@ private final class AccessoryView: NSView, NSTextFieldDelegate, NSTableViewDataS
         baseNameField.setAccessibilityLabel("Custom base name")
 
         let startLabel = makeRowLabel("Start numbers:")
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .none
-        formatter.minimum = 0
-        formatter.maximum = 999_999
-        formatter.allowsFloats = false
-        startNumberField.formatter = formatter
         startNumberField.stringValue = "1"
+        startNumberField.placeholderString = "1"
         startNumberField.delegate = self
         startNumberField.setAccessibilityLabel("Starting number")
 
@@ -304,7 +299,9 @@ private final class AccessoryView: NSView, NSTextFieldDelegate, NSTableViewDataS
             let position: BatchRename.Position = positionControl.selectedSegment == 0 ? .beforeName : .afterName
             return .addText(addTextField.stringValue, position: position)
         case .format:
-            let start = max(0, Int(startNumberField.stringValue.trimmingCharacters(in: .whitespaces)) ?? 1)
+            let raw = (startNumberField.currentEditor()?.string ?? startNumberField.stringValue)
+                .trimmingCharacters(in: .whitespaces)
+            let start = min(999_999, max(0, Int(raw) ?? 1))
             return .format(baseName: baseNameField.stringValue, startNumber: start)
         }
     }

@@ -173,5 +173,31 @@ struct BatchRenameTests {
         #expect(newB.lastPathComponent == "a.txt")
         #expect(try String(contentsOf: newA, encoding: .utf8) == "A")
         #expect(try String(contentsOf: newB, encoding: .utf8) == "B")
+
+        // Blocked chain (a -> b, b -> c while unrelated c already exists): neither moves, no temp files left behind.
+        let chainDir = try storage.makeItemDirectory()
+        let ca = chainDir.appendingPathComponent("a.txt")
+        let cb = chainDir.appendingPathComponent("b.txt")
+        let cc = chainDir.appendingPathComponent("c.txt")
+        try Data("A".utf8).write(to: ca)
+        try Data("B".utf8).write(to: cb)
+        try Data("C".utf8).write(to: cc)
+
+        let blocked = storage.batchRename([
+            (ca, "b.txt"),
+            (cb, "c.txt"),
+        ])
+        for result in blocked {
+            if case .failure(let error) = result {
+                #expect(error as? FileRename.Failure == .nameTaken)
+            } else {
+                Issue.record("Expected blocked chain entry to fail with .nameTaken")
+            }
+        }
+        let remainingNames = try FileManager.default.contentsOfDirectory(atPath: chainDir.path).sorted()
+        #expect(remainingNames == ["a.txt", "b.txt", "c.txt"])
+        #expect(try String(contentsOf: ca, encoding: .utf8) == "A")
+        #expect(try String(contentsOf: cb, encoding: .utf8) == "B")
+        #expect(try String(contentsOf: cc, encoding: .utf8) == "C")
     }
 }

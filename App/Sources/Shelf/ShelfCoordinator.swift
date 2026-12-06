@@ -459,10 +459,12 @@ final class ShelfCoordinator {
 
     private func makeShelf(
         id: UUID = UUID(), items: [ShelfItem] = [], accessTokens: [SecurityScopedAccess] = [],
-        bookmarks: [UUID: ItemBookmark] = [:], label: ShelfLabel = ShelfLabel()
+        bookmarks: [UUID: ItemBookmark] = [:], knownLinks: [String: UUID] = [:], preDeduplicated: Bool = false,
+        label: ShelfLabel = ShelfLabel()
     ) -> ShelfController {
         ShelfController(
-            id: id, items: items, accessTokens: accessTokens, bookmarks: bookmarks, label: label,
+            id: id, items: items, accessTokens: accessTokens, bookmarks: bookmarks, knownLinks: knownLinks,
+            preDeduplicated: preDeduplicated, label: label,
             bookmarkPolicy: archive?.bookmarkPolicy ?? pinned?.bookmarkPolicy, appearance: appearance,
             docksAtEdges: docksShelves,
             ingestor: ingestor,
@@ -532,9 +534,11 @@ final class ShelfCoordinator {
                     height: ShelfController.size.height)
             }
         }
-        shelf.onMoveToNewShelf = { [weak self] _, movedItems, movedTokens, movedBookmarks in
+        shelf.onMoveToNewShelf = { [weak self] _, movedItems, movedTokens, movedBookmarks, movedLinks in
             guard let self, !movedItems.isEmpty else { return }
-            let split = makeShelf(items: movedItems, accessTokens: movedTokens, bookmarks: movedBookmarks)
+            let split = makeShelf(
+                items: movedItems, accessTokens: movedTokens, bookmarks: movedBookmarks, knownLinks: movedLinks,
+                preDeduplicated: true)
             present(split, at: nil)
         }
         shelves.append(shelf)

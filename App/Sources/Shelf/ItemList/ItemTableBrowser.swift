@@ -127,13 +127,17 @@ final class ItemTableBrowser: NSScrollView, ItemBrowser {
         let (image, isPreview) = host.image(for: entry)
         let detail = host.detail(for: entry)
         cell.show(image: image, isPreview: isPreview, detail: detail)
+        let displayName: String
         if updatingName {
-            cell.setName(entry.displayName)
+            displayName = entry.displayName
+            cell.setName(displayName)
+        } else {
+            displayName = cell.cachedDisplayName
         }
-        cell.toolTip = "\(entry.displayName)\n\(detail)"
+        cell.toolTip = "\(displayName)\n\(detail)"
         cell.setAccessibilityElement(true)
         cell.setAccessibilityRole(.cell)
-        cell.setAccessibilityLabel(entry.displayName)
+        cell.setAccessibilityLabel(displayName)
         cell.setAccessibilityHelp(detail)
     }
 }
@@ -257,13 +261,17 @@ private final class ListCell: NSTableCellView {
         detailField.stringValue = detail
     }
 
+    private(set) var cachedDisplayName = ""
+
     override func prepareForReuse() {
         super.prepareForReuse()
+        cachedDisplayName = ""
         // Scrolled away mid-rename: end that rename, keeping what was typed, before the field shows another item.
         (nameField.delegate as? RenameEditor)?.commit()
     }
 
     func setName(_ name: String) {
+        cachedDisplayName = name
         guard nameField.currentEditor() == nil else { return }
         nameField.stringValue = name
         nameField.lineBreakMode = .forName(name)

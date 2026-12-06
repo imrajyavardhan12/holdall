@@ -33,10 +33,14 @@ final class ActionRunner {
     /// A message while an action runs (`nil` once it ended), and the line it leaves when done.
     var onActivity: (String?) -> Void = { _ in }
     var onReport: (_ message: String, _ isError: Bool) -> Void = { _, _ in }
+    /// Whether the shelf is still open (checked after modal prompts before starting file work).
+    var isShelfOpen: () -> Bool = { true }
 
     private let storage: ItemStorage
     private let savedFolders: SavedFolders?
     private var running: Task<Void, Never>?
+    /// True while a modal action prompt is on screen, so the shelf treats the action as in flight.
+    private var isPrompting = false
     /// Tells file work in progress to stop after the item it's on: waiting for it isn't abandoned, so the shelf
     /// learns what was done.
     private var stopFlag: OSAllocatedUnfairLock<Bool>?
@@ -78,7 +82,7 @@ final class ActionRunner {
         self.savedFolders = savedFolders
     }
 
-    var isRunning: Bool { running != nil }
+    var isRunning: Bool { running != nil || isPrompting }
 
     /// The actions offered for `targets`, in catalog order, hidden ones left out.
     func choices(for targets: [Target]) -> [Choice] {
@@ -110,60 +114,85 @@ final class ActionRunner {
             NSSound.beep()
             return
         }
-        Self.recordRecent(action)
         let chosen = eligible.map { targets[$0] }
         let skippedOutcomes = skipped.map { FileTransfer.Outcome.skipped($0.reason) }
-        Log.actions.notice("Running \(action.logName, privacy: .public) on \(chosen.count, privacy: .public) item(s)")
+        func beginAction() {
+            Self.recordRecent(action)
+            Log.actions.notice(
+                "Running \(action.logName, privacy: .public) on \(chosen.count, privacy: .public) item(s)")
+        }
         switch action {
         case .open:
+            beginAction()
             chosen.forEach { NSWorkspace.shared.open($0.url) }
         case .showInFinder:
+            beginAction()
             NSWorkspace.shared.activateFileViewerSelecting(chosen.map(\.url))
         case .copyPath:
+            beginAction()
             copyToClipboard(ActionText.paths(of: chosen.map(\.url)))
             onReport(chosen.count == 1 ? "Copied the path" : "Copied \(chosen.count) paths", false)
         case .copyText:
+            beginAction()
             start("Copying text…", cancelsTask: true) { [weak self] in await self?.copyText(of: chosen.map(\.url)) }
         case .extractText:
+            beginAction()
             start("Extracting text…", cancelsTask: true) { [weak self] in
                 await self?.extractText(from: chosen.map(\.url))
             }
         case .stripMetadata:
+            beginAction()
             start("Stripping metadata from \(Self.count(chosen.count))…", cancelsTask: true) { [weak self] in
-                await self?.transformImages(chosen.map(\.url), verb: "Stripped metadata from") { url, dir in
+                await self?.transformFiles(chosen.map(\.url), verb: "Stripped metadata from", noun: ("image", "images"))
+                { url, dir in
                     try ImageActions.stripMetadata(from: url, into: dir)
                 }
             }
         case .resizeImage(let preset):
+            beginAction()
             start("Resizing \(Self.count(chosen.count))…", cancelsTask: true) { [weak self] in
-                await self?.transformImages(chosen.map(\.url), verb: "Resized") { url, dir in
+                await self?.transformFiles(chosen.map(\.url), verb: "Resized", noun: ("image", "images")) { url, dir in
                     try ImageActions.resize(url, preset: preset, into: dir)
                 }
             }
         case .compressImage:
+            beginAction()
             start("Compressing \(Self.count(chosen.count))…", cancelsTask: true) { [weak self] in
-                await self?.transformImages(chosen.map(\.url), verb: "Compressed") { url, dir in
+                await self?.transformFiles(chosen.map(\.url), verb: "Compressed", noun: ("image", "images")) {
+                    url, dir in
                     try ImageActions.compress(url, into: dir)
                 }
             }
         case .convertImage(let format):
+            beginAction()
             start("Converting \(Self.count(chosen.count)) to \(format.title)…", cancelsTask: true) { [weak self] in
-                await self?.transformImages(chosen.map(\.url), verb: "Converted") { url, dir in
+                await self?.transformFiles(chosen.map(\.url), verb: "Converted", noun: ("image", "images")) {
+                    url, dir in
                     try ImageActions.convert(url, to: format, into: dir)
                 }
             }
         case .imagesToPDF:
+            beginAction()
             start("Creating PDF from \(Self.count(chosen.count))…", cancelsTask: true) { [weak self] in
                 await self?.imagesToPDF(chosen.map(\.url))
             }
         case .mergePDFs:
+            beginAction()
             start("Merging \(chosen.count) PDFs…", cancelsTask: true) { [weak self] in
                 await self?.mergePDFs(chosen.map(\.url))
             }
         case .protectPDF:
-            guard let password = promptForPDFPassword(count: chosen.count) else { return }
+            isPrompting = true
+            let password = promptForPDFPassword(count: chosen.count)
+            isPrompting = false
+            onActivity(nil)
+            guard let password, isShelfOpen() else { return }
+            beginAction()
             start("Password-protecting \(Self.count(chosen.count))…", cancelsTask: true) { [weak self] in
-                await self?.transformImages(chosen.map(\.url), verb: "Password-protected") { url, dir in
+                await self?.transformFiles(
+                    chosen.map(\.url), verb: "Password-protected", noun: ("PDF", "PDFs"),
+                    failureVerb: "protected"
+                ) { url, dir in
                     try PDFActions.protect(url, password: password, into: dir)
                 }
             }
@@ -179,21 +208,27 @@ final class ActionRunner {
                 return BatchRename.Input(
                     id: item.id, fileName: fileName, displayName: displayName, directoryPath: folder)
             }
-            guard let plan = BatchRenameDialog.prompt(for: inputs, skippedCount: skippedOutcomes.count) else {
-                return
-            }
+            isPrompting = true
+            let plan = BatchRenameDialog.prompt(for: inputs, skippedCount: skippedOutcomes.count)
+            isPrompting = false
+            onActivity(nil)
+            guard let plan, isShelfOpen() else { return }
+            beginAction()
             start("Renaming \(Self.count(plan.changedCount))…") { [weak self] in
                 await self?.batchRename(chosen, plan: plan, skipped: skippedOutcomes)
             }
         case .compress:
+            beginAction()
             start("Compressing \(Self.count(chosen.count))…", cancelsTask: true) { [weak self] in
                 await self?.compress(chosen.map(\.url))
             }
         case .moveToTrash:
+            beginAction()
             start("Moving \(Self.count(chosen.count)) to the Trash…") { [weak self] in
                 await self?.trash(chosen, skipped: skippedOutcomes)
             }
         case .copy(let destination), .move(let destination):
+            beginAction()
             let mode: FileTransfer.Mode = if case .copy = action { .copy } else { .move }
             start(nil) { [weak self] in
                 await self?.transfer(chosen, skipped: skippedOutcomes, to: destination, mode: mode)
@@ -306,8 +341,9 @@ final class ActionRunner {
         onReport("Copied text from \(Self.count(result.processed))", result.failed > 0)
     }
 
-    private func transformImages(
-        _ urls: [URL], verb: String,
+    private func transformFiles(
+        _ urls: [URL], verb: String, noun: (singular: String, plural: String),
+        failureVerb: String = "processed",
         transform: @escaping @Sendable (URL, URL) throws -> URL
     ) async {
         let storage = storage
@@ -318,6 +354,7 @@ final class ActionRunner {
             for directory in protectedDirectories { Self.archivesInProgress.remove(directory) }
         }
         var failedCount = 0
+        var lockedPDFCount = 0
         for url in urls {
             guard !Task.isCancelled else { break }
             let directory = await Task {
@@ -336,7 +373,7 @@ final class ActionRunner {
             }
             let result: Result<URL, any Error>
             do {
-                // Waited to the end of the current image write before any cleanup removes `directory`.
+                // Waited to the end of the current write before any cleanup removes `directory`.
                 result = .success(try await io.runToEnd { _ in try transform(url, directory) })
             } catch {
                 result = .failure(error)
@@ -346,7 +383,15 @@ final class ActionRunner {
             } else {
                 _ = try? await io.runToEnd { _ in try FileManager.default.removeItem(at: directory) }
                 Self.archivesInProgress.remove(directory)
-                if !Task.isCancelled { failedCount += 1 }
+                if !Task.isCancelled {
+                    failedCount += 1
+                    if case .failure(let error) = result {
+                        if let pdfError = error as? PDFActions.Failure, pdfError == .lockedPDF {
+                            lockedPDFCount += 1
+                        }
+                        Log.actions.error("Transform failed: \(error.logCode, privacy: .public)")
+                    }
+                }
             }
         }
         if !produced.isEmpty {
@@ -359,7 +404,14 @@ final class ActionRunner {
             onReport("\(verb) \(Self.count(produced.count))", false)
         } else if produced.isEmpty {
             NSSound.beep()
-            onReport("The \(urls.count == 1 ? "image" : "images") couldn't be processed.", true)
+            if lockedPDFCount == failedCount {
+                onReport(
+                    urls.count == 1
+                        ? "That PDF is already password-protected."
+                        : "Those PDFs are already password-protected.", true)
+            } else {
+                onReport("The \(urls.count == 1 ? noun.singular : noun.plural) couldn't be \(failureVerb).", true)
+            }
         } else {
             NSSound.beep()
             onReport("\(verb) \(produced.count) of \(Self.count(urls.count))", true)
@@ -396,6 +448,11 @@ final class ActionRunner {
             if password.isEmpty {
                 NSSound.beep()
                 note = "Enter a password to protect the PDF."
+                continue
+            }
+            if !PDFActions.isSupportedPassword(password) {
+                NSSound.beep()
+                note = "Use standard ASCII letters, numbers, and symbols for PDF passwords."
                 continue
             }
             if password != confirm {

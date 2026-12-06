@@ -30,8 +30,9 @@ final class ShelfController {
     var onMoved: ((ShelfController) -> Void)?
     /// Docked frames of other open shelves on `edge`, so docking along the same edge stacks instead of overlapping.
     var otherDockedFrames: ((ShelfController, EdgeDock.Edge) -> [CGRect])?
-    /// Splits the given items (with their security-scoped tokens and warm bookmarks) onto a new shelf.
-    var onMoveToNewShelf: ((ShelfController, [ShelfItem], [SecurityScopedAccess], [UUID: ItemBookmark]) -> Void)?
+    /// Splits the given items (with their security-scoped tokens, warm bookmarks, and known link keys) onto a new shelf.
+    var onMoveToNewShelf:
+        ((ShelfController, [ShelfItem], [SecurityScopedAccess], [UUID: ItemBookmark], [String: UUID]) -> Void)?
     /// How many of a pinned shelf's items were out of reach when it showed; they stay pinned until forgotten.
     var unavailableItemCount = 0
     /// Whether the shelf is pinned (ADR 0010): closing it hides it, and moving its items away leaves it in place.
@@ -127,6 +128,8 @@ final class ShelfController {
         items: [ShelfItem] = [],
         accessTokens: [SecurityScopedAccess] = [],
         bookmarks: [UUID: ItemBookmark] = [:],
+        knownLinks: [String: UUID] = [:],
+        preDeduplicated: Bool = false,
         label: ShelfLabel = ShelfLabel(),
         bookmarkPolicy: BookmarkPolicy?,
         appearance: ShelfAppearance,
@@ -159,7 +162,15 @@ final class ShelfController {
         shelfView.label = label
         shelfView.delegate = self
         itemList.delegate = self
-        add(items)
+        if preDeduplicated {
+            self.items = items
+            self.itemForLink = knownLinks
+            shelfView.setItems(self.items)
+            updatePilePreviews()
+            bookmarkAhead(self.items)
+        } else {
+            add(items)
+        }
         configureActions()
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
@@ -714,9 +725,13 @@ final class ShelfController {
                 movedBookmarks[item.id] = bookmark
             }
         }
+        let movedLinks = itemForLink.filter { ids.contains($0.value) }
         remove(ids, recordUndo: false)
-        onMoveToNewShelf?(self, movedItems, movedTokens, movedBookmarks)
+        onMoveToNewShelf?(self, movedItems, movedTokens, movedBookmarks, movedLinks)
         Haptics.confirm()
+        if items.isEmpty, !isPinned {
+            close()
+        }
     }
 
     /// Drops undo access tokens no longer referenced by any item remaining in `removalHistory`.
@@ -1110,6 +1125,7 @@ extension ShelfController: ShelfViewDelegate {
                 close()
             }
         }
+        actions.isShelfOpen = { [weak self] in self?.isClosed == false }
         actions.onReport = { [weak self] message, isError in
             guard let self, !isClosed else { return }
             if isExpanded {
