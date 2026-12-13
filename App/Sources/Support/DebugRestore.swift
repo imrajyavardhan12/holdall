@@ -140,8 +140,97 @@
                 for shelf in coordinator.debugOpenShelves where opened.contains(shelf.id) {
                     shelf.close()
                 }
+                do {
+                    try await checkQuit(at: center, check: check)
+                } catch {
+                    Log.app.error("Restore check UNEXPECTED: quit fixtures: \(error.logCode, privacy: .public)")
+                }
                 Log.app.notice("Restore check done")
             }
+        }
+
+        /// The real quit path with scripted choices and scratch stores, not the user's shelves or a modal alert.
+        @MainActor
+        private static func checkQuit(at center: CGPoint, check: (String, Bool, String) -> Void) async throws {
+            let fm = FileManager.default
+            let root = fm.temporaryDirectory.appendingPathComponent("QuitCheck-\(UUID().uuidString)")
+            let folder = root.appendingPathComponent("Recent")
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer { try? fm.removeItem(at: root) }
+            let recent = RecentShelfArchive(
+                fileURL: folder.appendingPathComponent("recent.json"), policy: .securityScoped)
+            let pins = PinnedShelfStore(fileURL: root.appendingPathComponent("pins.json"), policy: .securityScoped)
+            let coordinator = ShelfCoordinator(
+                storage: ItemStorage(rootDirectory: root.appendingPathComponent("Items")),
+                archive: recent, pinned: pins, preferences: Preferences())
+
+            let temporary = root.appendingPathComponent("temporary.txt")
+            func quit(_ choices: [ShelfCoordinator.QuitChoice]) async -> (Bool?, [ShelfCoordinator.QuitProblem]) {
+                var decisions = choices.makeIterator()
+                var asked: [ShelfCoordinator.QuitProblem] = []
+                coordinator.decideQuit = { problem in
+                    asked.append(problem)
+                    let choice = decisions.next() ?? .cancel
+                    if choice == .retry { try? Data("back".utf8).write(to: temporary) }
+                    return choice
+                }
+                var allowed: Bool?
+                let reply = coordinator.requestQuit { allowed = $0 }
+                if reply != .terminateLater { allowed = reply == .terminateNow }
+                for _ in 0..<100 where allowed == nil {
+                    try? await Task.sleep(for: .milliseconds(20))
+                }
+                return (allowed, asked)
+            }
+
+            let good = root.appendingPathComponent("good.txt")
+            try Data("keep".utf8).write(to: good)
+            try Data("temp".utf8).write(to: temporary)
+            let healthy = coordinator.openShelf(holding: .files([good]), at: center)
+            let mixed = coordinator.openShelf(holding: .files([good, temporary]), at: center)
+            let pin = coordinator.openShelf(at: center)
+            pin.onPinChange?(pin, true)
+            pin.ingest(.files([good, temporary]))
+            pin.label = ShelfLabel(name: "Updated")
+            // The background bookmark task cannot start until we yield.
+            try fm.removeItem(at: temporary)
+            let cancel = await quit([.cancel])
+            try recent.load()
+            try pins.load()
+            check(
+                "cancel quit preserves all open shelves",
+                cancel == (false, [.missingItems])
+                    && !healthy.isClosed && !mixed.isClosed && !pin.isClosed && recent.shelves.isEmpty,
+                "open=\(coordinator.debugOpenShelves.count)")
+            let saved = pins.shelf(id: pin.id)
+            check(
+                "a missing item does not stop pin saves",
+                saved?.items.count == 1
+                    && saved?.label.name == "Updated" && pin.items.count == 2, "saved=\(saved?.items.count ?? 0)")
+
+            // An independent write failure still needs consent after accepting a missing item.
+            try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+            let refused = await quit([.quit, .cancel])
+            try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+            check(
+                "cancel on archive failure keeps windows",
+                refused == (false, [.missingItems, .writeFailed])
+                    && coordinator.debugOpenShelves.count == 3, "prompts=\(refused.1.count)")
+            let accepted = await quit([.quit])
+            try recent.load()
+            check(
+                "quit anyway saves every reachable item",
+                accepted == (true, [.missingItems])
+                    && !coordinator.hasOpenShelves && recent.shelves.map(\.items.count) == [1, 1],
+                "shelves=\(recent.shelves.count)")
+
+            let retry = coordinator.openShelf(holding: .files([temporary]), at: center)
+            let recovered = await quit([.retry])
+            try recent.load()
+            check(
+                "retry bookmarks a returning file",
+                recovered == (true, [.missingItems]) && recent.shelves.first?.id == retry.id,
+                "prompts=\(recovered.1.count)")
         }
     }
 #endif
