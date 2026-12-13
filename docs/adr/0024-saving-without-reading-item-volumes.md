@@ -14,8 +14,9 @@ stalled the UI for 830 ms. Even a single network file can take minutes.
   Finder name, or the last usable bookmark and a name from the URL after a move (ADR 0021). It never
   retries an item read on the main thread, even to reconcile unavailable pins.
 - Wait for the existing background batches while retaining access to the items. Pin before close
-  when both were requested. A new item with no bookmark at all prevents a partial write; leave the
-  shelf open and retry on the next explicit save. This supersedes skipping such items in ADR 0010.
+  when both were requested. An open pin saves the other items, label and placement even when a new
+  file has no bookmark. Keep the unsaved item visible and report the failure. Closing or hiding still
+  needs a complete save; retry on the next explicit save.
 - Quit uses AppKit's deferred termination reply when bookmarks are in flight. Only quit once every
   shelf closed successfully. A pinned shelf saved at quit still reopens on launch. The menu schedules
   termination on the next run-loop turn: calling `terminate` inside a main-queue task enters AppKit's

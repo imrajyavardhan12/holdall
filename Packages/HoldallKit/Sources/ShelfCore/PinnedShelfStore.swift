@@ -109,7 +109,8 @@ public final class PinnedShelfStore {
     /// The file is written first: if that fails, nothing changes.
     ///
     /// - Parameter known: Bookmarks made ahead for the shelf's items, including moves to a new destination.
-    /// - Parameter preparedOnly: Do not consult an item's volume. Refuse an incomplete save before changing the pin.
+    /// - Parameter preparedOnly: Never consult an item's volume. An open shelf keeps unsaved items
+    ///   for retry. Hiding it requires a complete save.
     @discardableResult
     public func save(
         id: UUID, label: ShelfLabel, items: [ShelfItem], placement: PinnedShelf.Placement?, isOpen: Bool,
@@ -125,7 +126,7 @@ public final class PinnedShelfStore {
         var unsaved: [ShelfItem] = []
         for item in items {
             let previous = fresh[item.id] ?? byID[item.id]
-            if let new = try ArchivedShelf.Item.saving(
+            if let new = ArchivedShelf.Item.saving(
                 item, known: known, policy: preparedOnly ? nil : policy, previous: previous)
             {
                 saved.append(new)
@@ -133,6 +134,7 @@ public final class PinnedShelfStore {
                 unsaved.append(item)
             }
         }
+        if preparedOnly, !isOpen, !unsaved.isEmpty { throw ItemBookmark.NotPrepared() }
         let stillAway = insertUnavailable(of: id, into: &saved, items: items)
 
         let shelf = PinnedShelf(id: id, label: label, items: saved, placement: placement, isOpen: isOpen)
@@ -158,10 +160,12 @@ public final class PinnedShelfStore {
         -> [ArchivedShelf.Item]
     {
         guard let (unavailable, order) = away[id], !unavailable.isEmpty else { return [] }
-        let paths = Set(items.map { Self.comparablePath(of: $0.url) })
+        // A new drop only replaces an unavailable pin once the replacement is itself durable.
+        let savedIDs = Set(saved.compactMap(\.id))
+        let paths = Set(items.lazy.filter { savedIDs.contains($0.id) }.map { Self.comparablePath(of: $0.url) })
         var stillAway: [ArchivedShelf.Item] = []
         for item in unavailable {
-            let sameItem = saved.contains { $0.id != nil && $0.id == item.id }
+            let sameItem = item.id.map(savedIDs.contains) ?? false
             let sameFile =
                 item.recordedLocation.map { paths.contains(Self.comparablePath(of: $0)) } ?? false
             guard !sameItem, !sameFile else { continue }

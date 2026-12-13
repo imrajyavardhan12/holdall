@@ -680,10 +680,14 @@ final class ShelfCoordinator {
     private func save(_ shelf: ShelfController, isOpen: Bool = true) -> Bool {
         guard let pinned, shelf.isPinned else { return false }
         do {
-            try pinned.save(
+            let saved = try pinned.save(
                 id: shelf.id, label: shelf.label, items: shelf.items, placement: shelf.placement, isOpen: isOpen,
                 known: shelf.bookmarksMadeAhead, preparedOnly: true)
             shelf.unavailableItemCount = pinned.unavailableCount(id: shelf.id)
+            if !saved.unsaved.isEmpty {
+                shelf.reportMissingBookmark()
+                return !isQuitting
+            }
             return true
         } catch {
             if error is ItemBookmark.NotPrepared { shelf.reportMissingBookmark() }

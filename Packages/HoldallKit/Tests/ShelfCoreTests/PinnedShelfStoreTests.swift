@@ -505,6 +505,27 @@ struct PinnedShelfStoreTests {
         #expect(try reloaded().shelf(id: id) == saved.shelf)
     }
 
+    @Test func autosaveKeepsPreparedChangesWithoutForgettingAnUnavailablePin() throws {
+        let store = makeStore()
+        let id = UUID()
+        let old = ShelfItem(url: try scratch.makeFile(named: "old.txt"), origin: .userFile)
+        let initial = try store.save(id: id, label: ShelfLabel(), items: [old], placement: nil, isOpen: true)
+        try FileManager.default.removeItem(at: old.url)
+        #expect(store.restore(initial.shelf).unavailableCount == 1)
+
+        let pending = ShelfItem(url: old.url, origin: .userFile)
+        let good = ShelfItem(url: try scratch.makeFile(named: "new.txt"), origin: .userFile)
+        let label = ShelfLabel(name: "Invoices")
+        let result = try store.save(
+            id: id, label: label, items: [pending, good], placement: nil, isOpen: true,
+            known: ArchivedShelf.Item.bookmarks(for: [good], policy: .plain), preparedOnly: true)
+
+        #expect(result.unsaved == [pending])
+        let saved = try #require(try reloaded().shelf(id: id))
+        #expect(saved.label == label)
+        #expect(saved.items.map(\.id) == [old.id, good.id])
+    }
+
     @Test func pinningUsesBookmarksMadeAhead() throws {
         // A thousand items bookmarked as the shelf was pinned froze it for most of a second.
         let file = try scratch.makeFile(named: "report.pdf")

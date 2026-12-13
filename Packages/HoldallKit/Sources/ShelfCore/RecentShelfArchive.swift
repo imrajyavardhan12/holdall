@@ -60,7 +60,7 @@ extension ArchivedShelf.Item {
     /// (its drive went away), the old bookmark stands in: an item out of reach shows as such, one left out is gone.
     static func saving(
         _ item: ShelfItem, known: [UUID: ItemBookmark], policy: BookmarkPolicy?, previous: Self? = nil
-    ) throws -> Self? {
+    ) -> Self? {
         let ahead = known[item.id]
         if let ahead, ahead.isCurrent(for: item) { return ahead.saved }
         // No policy on the UI path: even asking Finder for the name can wait indefinitely.
@@ -75,10 +75,7 @@ extension ArchivedShelf.Item {
         }
         // During back-to-back moves the live shelf may already have a more recent bookmark than the pin.
         let fallback = item.locationRevision > 0 ? (ahead?.saved ?? previous) : (previous ?? ahead?.saved)
-        guard let fallback else {
-            if policy == nil { throw ItemBookmark.NotPrepared() }
-            return nil
-        }
+        guard let fallback else { return nil }
         return Self(
             bookmark: fallback.bookmark, origin: item.origin, displayName: ShelfItem.displayName(of: item.url),
             id: item.id, movedTo: item.url.path)
@@ -134,7 +131,7 @@ extension ArchivedShelf.Item {
 
 /// A shelf item's bookmark and name, made ahead of the shelf being saved (`ArchivedShelf.Item.bookmarks`).
 public struct ItemBookmark: Equatable, Sendable {
-    /// A save without file access must wait, not write a partial shelf.
+    /// Closing would lose an item that has no usable bookmark.
     public struct NotPrepared: Error {}
 
     /// Where the item's file was when this was made. A save takes the name from here only while the item is still
@@ -293,9 +290,10 @@ public final class RecentShelfArchive {
         id: UUID = UUID(), items: [ShelfItem], label: ShelfLabel = ShelfLabel(), closedAt: Date = Date(),
         known: [UUID: ItemBookmark] = [:], preparedOnly: Bool = false
     ) throws -> ArchivedShelf? {
-        let archivedItems = try items.compactMap {
-            try ArchivedShelf.Item.saving($0, known: known, policy: preparedOnly ? nil : policy)
+        let archivedItems = items.compactMap {
+            ArchivedShelf.Item.saving($0, known: known, policy: preparedOnly ? nil : policy)
         }
+        if preparedOnly, archivedItems.count != items.count { throw ItemBookmark.NotPrepared() }
         return try archive(id: id, saved: archivedItems, label: label, closedAt: closedAt)
     }
 
