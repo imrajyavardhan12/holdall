@@ -76,11 +76,11 @@ public enum ActionText {
     /// `bytes` without a UTF-8 character's first bytes at the very end, its last ones cut off by a read's limit.
     static func withoutSplitCharacter(_ bytes: [UInt8]) -> [UInt8] {
         // The last lead byte, at most three back: what follows it is its continuation bytes, maybe not all of them.
-        for back in 1...min(3, bytes.count) {
-            let lead = bytes[bytes.count - back]
+        for index in bytes.indices.suffix(3).reversed() {
+            let lead = bytes[index]
             guard lead & 0xC0 == 0x80 else {
                 let length = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1
-                return length > back ? Array(bytes.dropLast(back)) : bytes
+                return length > bytes.count - index ? Array(bytes[..<index]) : bytes
             }
         }
         return bytes
