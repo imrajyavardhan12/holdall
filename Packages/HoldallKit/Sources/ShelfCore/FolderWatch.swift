@@ -53,8 +53,10 @@ public struct FolderWatch: Sendable {
     }
 
     /// Takes in a listing made at `time` (seconds, on any steady clock) and returns the names, sorted, of the files
-    /// that arrived and have settled since the last look.
-    public mutating func look(at listing: [Entry], time: TimeInterval) -> [String] {
+    /// that settled and matched the rules. A nil decision (metadata unavailable) leaves the file pending.
+    public mutating func look(
+        at listing: [Entry], time: TimeInterval, matches: (String) -> Bool? = { _ in true }
+    ) -> [String] {
         let present = Set(listing.map(\.name))
         // Gone: a file of that name arriving later is a new one.
         known.formIntersection(present)
@@ -69,8 +71,8 @@ public struct FolderWatch: Sendable {
                 seen.entry = entry
                 seen.changedAt = time
                 arriving[entry.name] = seen
-            } else if time - seen.changedAt >= Self.settlingTime {
-                settled.append(entry.name)
+            } else if time - seen.changedAt >= Self.settlingTime, let take = matches(entry.name) {
+                if take { settled.append(entry.name) }
                 known.insert(entry.name)
                 arriving[entry.name] = nil
             }

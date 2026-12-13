@@ -27,6 +27,19 @@ struct FolderWatchTests {
         #expect(watch.look(at: [entry("new.pdf")], time: 5).isEmpty)
     }
 
+    @Test func onlyUnreadableFilesAreRetriedAfterSettling() {
+        var watch = FolderWatch(existing: [])
+        let files = [entry("ready.txt"), entry("ignored.jpg"), entry("waiting.txt")]
+        _ = watch.look(at: files, time: 0)
+        let taken = watch.look(at: files, time: 1) { name in
+            name == "waiting.txt" ? nil : name.hasSuffix(".txt")
+        }
+        #expect(taken == ["ready.txt"])
+        #expect(watch.isWaiting)
+        #expect(watch.look(at: files, time: 2) == ["waiting.txt"])
+        #expect(!watch.isWaiting)
+    }
+
     @Test func aFileStillGrowingWaits() {
         var watch = FolderWatch(existing: [])
         _ = watch.look(at: [entry("big.zip", size: 0)], time: 0)

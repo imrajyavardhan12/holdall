@@ -42,8 +42,6 @@ final class FolderWatcher {
     /// The generation of the look under way. A look of an earlier one, still running, leaves this one alone.
     private var lookingGeneration: Int?
     private var needsAnotherLook = false
-    /// Files settled and being checked against the rules, not yet handed on.
-    private var handingOn: Set<String> = []
     private var retry: Task<Void, Never>?
 
     /// How long finding and opening the folder, or looking at it, may take: a network share that doesn't answer
@@ -97,7 +95,6 @@ final class FolderWatcher {
         nextLook?.cancel()
         nextLook = nil
         needsAnotherLook = false
-        handingOn = []
         retry?.cancel()
         retry = nil
     }
@@ -205,7 +202,7 @@ final class FolderWatcher {
         if !event.isDisjoint(with: [.rename, .delete, .revoke]) {
             // Moved, deleted or unmounted: found again through its bookmark, or missing.
             Log.watch.notice("Watched folder \(self.id, privacy: .public) moved or went; finding it again")
-            begin(carrying: (watch?.arrivingNames ?? []).union(handingOn))
+            begin(carrying: watch?.arrivingNames ?? [])
             return
         }
         scheduleLook(after: Self.gatherDelay)
@@ -222,47 +219,36 @@ final class FolderWatcher {
 
     private func look() async {
         nextLook = nil
-        guard state == .watching, let location else { return }
+        guard state == .watching, let location, let watch else { return }
         let generation = generation
         guard lookingGeneration != generation else {
             needsAnotherLook = true
             return
         }
         lookingGeneration = generation
-        let listing = try? await BlockingIO.fileSystem.run(until: .now + Self.deadline) {
-            try FolderWatch.listing(of: location)
+        // Commit the look and its rule decisions together. On timeout the previous watch still has the
+        // pending files, including any being checked when the folder moved.
+        let rules = rules
+        let result = try? await BlockingIO.fileSystem.run(until: .now + Self.deadline) {
+            let listing = try FolderWatch.listing(of: location)
+            var next = watch
+            let names = next.look(at: listing, time: ProcessInfo.processInfo.systemUptime) { name in
+                WatchedFile.read(location.appending(path: name)).map(rules.matches)
+            }
+            return (next, names.map { location.appending(path: $0) })
         }
-        // Started again meanwhile (turned off and on, moved): the new watch looks for itself.
-        guard generation == self.generation, var watch else { return }
-        guard let listing else {
-            // Unreadable for now: its events will say if it went.
-            lookingGeneration = nil
+        guard generation == self.generation else { return }
+        lookingGeneration = nil
+        guard let (next, files) = result else {
             scheduleLook(after: .seconds(FolderWatch.settlingTime * 5))
             return
         }
-        let settled = watch.look(at: listing, time: ProcessInfo.processInfo.systemUptime)
-        self.watch = watch
-        if !settled.isEmpty {
-            let urls = settled.map { location.appendingPathComponent($0) }
-            handingOn = Set(settled)
-            let rules = rules
-            let taken =
-                (try? await BlockingIO.fileSystem.run(until: .now + Self.deadline) {
-                    urls.filter { url in WatchedFile.read(url).map(rules.matches) ?? false }
-                }) ?? []
-            Log.watch.notice(
-                "Watched folder \(self.id, privacy: .public): \(settled.count, privacy: .public) new, \(taken.count, privacy: .public) meet its rules"
-            )
-            // Paused or stopped meanwhile: left alone. Moved: carried over, and taken where the folder went.
-            guard generation == self.generation else { return }
-            handingOn = []
-            if !taken.isEmpty { onFiles?(taken) }
-        }
-        lookingGeneration = nil
+        self.watch = next
+        if !files.isEmpty { onFiles?(files) }
         if needsAnotherLook {
             needsAnotherLook = false
             scheduleLook(after: Self.gatherDelay)
-        } else if self.watch?.isWaiting == true {
+        } else if next.isWaiting {
             scheduleLook(after: .seconds(FolderWatch.settlingTime))
         }
     }
