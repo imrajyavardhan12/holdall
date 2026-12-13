@@ -22,8 +22,8 @@ final class ShelfController {
     /// Called with items that arrived after the shelf closed (a file promise, a link preview), for whichever shelf now
     /// holds them: open again, pinned and hidden, or in Recent.
     var onLateItems: ((ShelfController, [ShelfItem]) -> Void)?
-    /// Called when the bookmarks being made ahead are all made, or given up on.
-    var onBookmarksMadeAhead: ((ShelfController) -> Void)?
+    /// File drops have been identified and their bookmarks made, or given up on.
+    var onSavePrepared: ((ShelfController) -> Void)?
     /// Asked before the shelf closes; `false` keeps it open (it couldn't be saved: as hidden, pinned, or to Recent).
     var shouldClose: ((ShelfController) -> Bool)?
     /// Called when the user forgets the pinned items that were out of reach (`unavailableItemCount`).
@@ -69,7 +69,8 @@ final class ShelfController {
     var bookmarksMadeAhead: [UUID: ItemBookmark] { contents.bookmarks }
     /// Bookmark batches still being made (`bookmarkAhead`). Saves wait for them, never for disk on the main thread.
     private var bookmarkingAhead = 0
-    var isBookmarkingAhead: Bool { bookmarkingAhead > 0 }
+    private var identifyingDrops = 0
+    var isPreparingSave: Bool { identifyingDrops > 0 || (!items.isEmpty && bookmarkingAhead > 0) }
     var pinAfterBookmarks = false
     var closeAfterBookmarks = false
     /// Pictures being made for the pile, by item.
@@ -728,12 +729,11 @@ final class ShelfController {
 
     /// Retry a missing bookmark on the next explicit save, not in a loop when a drive is unreachable.
     func needsBookmarksForSave() -> Bool {
-        guard !items.isEmpty else { return false }
-        if !isBookmarkingAhead, !pinAfterBookmarks, !closeAfterBookmarks, contents.bookmarks.count < items.count {
+        if !isPreparingSave, !pinAfterBookmarks, !closeAfterBookmarks, contents.bookmarks.count < items.count {
             bookmarkAhead(items)
         }
-        if isBookmarkingAhead { shelfView.showNotice("Saving…") }
-        return isBookmarkingAhead
+        if isPreparingSave { shelfView.showNotice("Saving…") }
+        return isPreparingSave
     }
 
     func reportMissingBookmark() {
@@ -774,7 +774,7 @@ final class ShelfController {
 
     private func finishedBookmarkingAhead() {
         bookmarkingAhead -= 1
-        if bookmarkingAhead == 0 { onBookmarksMadeAhead?(self) }
+        if !isPreparingSave { onSavePrepared?(self) }
     }
 
     /// Shows that dropped items were already on the shelf: the list selects them, the pile says so.
@@ -1176,10 +1176,18 @@ extension ShelfController {
         }
         // Held strongly until it settles (promises and link previews have deadlines): a shelf closed meanwhile then
         // passes what arrives on through `onLateItems`, rather than drop it.
+        // Mixed file drops are already in hand. Wait for their bounded identification before saving,
+        // but don't keep quit waiting for network previews or promises from another app.
+        let isFileDrop = if case .files = content { true } else { false }
         let ingestion = ingestor.ingest(content) { [self] delivered, settles in
             if settles { pendingDeliveries -= 1 }
             add(delivered)
+            if isFileDrop, settles {
+                identifyingDrops -= 1
+                if !isPreparingSave { onSavePrepared?(self) }
+            }
         }
+        if isFileDrop { identifyingDrops += ingestion.pendingCount }
         pendingDeliveries += ingestion.pendingCount
         add(ingestion.immediate)
     }

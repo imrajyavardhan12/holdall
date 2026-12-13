@@ -145,7 +145,7 @@
             var quitAllowed: Bool?
             let reply = coordinator.requestQuit { quitAllowed = $0 }
             try? await Task.sleep(for: .milliseconds(300))
-            if cold.isClosed || !cold.isBookmarkingAhead || reply != .terminateLater || quitAllowed != nil {
+            if cold.isClosed || !cold.isPreparingSave || reply != .terminateLater || quitAllowed != nil {
                 problems.append("close or quit ran ahead of a missing bookmark")
             }
             step("close and quit while bookmarking")

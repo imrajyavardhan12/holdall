@@ -472,7 +472,7 @@ final class ShelfCoordinator {
     }
 
     private var preparingSaves: Bool {
-        preparingLateItems > 0 || shelves.contains { !$0.items.isEmpty && $0.isBookmarkingAhead }
+        preparingLateItems > 0 || shelves.contains(where: \.isPreparingSave)
     }
 
     private func finishQuitIfReady() {
@@ -582,7 +582,7 @@ final class ShelfCoordinator {
             guard changed.isPinned else { return }
             self?.scheduleSave(of: changed)
         }
-        shelf.onBookmarksMadeAhead = { [weak self] shelf in
+        shelf.onSavePrepared = { [weak self] shelf in
             guard let self, !shelf.isClosed else { return }
             // Pin first: a close requested in the meantime should hide it, not send it to Recent.
             if shelf.pinAfterBookmarks {
@@ -727,7 +727,7 @@ final class ShelfCoordinator {
         unsavedShelves = []
         for shelf in shelves where changed.contains(shelf.id) {
             // Save once the current drop has bookmarks, not a partial shelf.
-            if shelf.isBookmarkingAhead {
+            if shelf.isPreparingSave {
                 unsavedShelves.insert(shelf.id)
                 continue
             }

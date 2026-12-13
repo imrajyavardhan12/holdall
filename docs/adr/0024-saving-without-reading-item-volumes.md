@@ -13,7 +13,8 @@ stalled the UI for 830 ms. Even a single network file can take minutes.
 - The app uses the prepared-only path through both stores. A save uses the current bookmark and
   Finder name, or the last usable bookmark and a name from the URL after a move (ADR 0021). It never
   retries an item read on the main thread, even to reconcile unavailable pins.
-- Wait for the existing background batches while retaining access to the items. Pin before close
+- Wait for mixed file drops to finish identification (ADR 0023), then for the existing background
+  bookmark batches while retaining access to the items. Pin before close
   when both were requested. An open pin saves the other items, label and placement even when a new
   file has no bookmark. Keep the unsaved item visible and report the failure. Closing or hiding still
   needs a complete save; retry on the next explicit save.

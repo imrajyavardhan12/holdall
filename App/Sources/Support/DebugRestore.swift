@@ -231,6 +231,21 @@
                 "retry bookmarks a returning file",
                 recovered == (true, [.missingItems]) && recent.shelves.first?.id == retry.id,
                 "prompts=\(recovered.1.count)")
+
+            // Link identification defers the entire drop, including ordinary files alongside a link.
+            let link = root.appendingPathComponent("site.webloc")
+            try PropertyListSerialization.data(
+                fromPropertyList: ["URL": "https://example.com"], format: .xml, options: 0
+            ).write(to: link)
+            let open = coordinator.openShelf(holding: .files([good, link]), at: center)
+            let closing = coordinator.openShelf(holding: .files([link, good]), at: center)
+            closing.close()
+            let immediate = await quit([])
+            try recent.load()
+            let counts = [open, closing].map { shelf in recent.shelves.first { $0.id == shelf.id }?.items.count ?? 0 }
+            check(
+                "quit waits for mixed file drops",
+                immediate == (true, []) && counts == [2, 2], "saved=\(counts)")
         }
     }
 #endif
