@@ -18,6 +18,9 @@ stalled the UI for 830 ms. Even a single network file can take minutes.
   shelf open and retry on the next explicit save. This supersedes skipping such items in ADR 0010.
 - Quit uses AppKit's deferred termination reply when bookmarks are in flight. Only quit once every
   shelf closed successfully. A pinned shelf saved at quit still reopens on launch.
+- Reopening Recent doesn't consume an unresolved move fallback. If only part of a shelf opens, leave
+  the unresolved moves in its place with a separate ID, so closing the open part cannot overwrite them.
+  The existing rule for ordinary missing files is unchanged.
 - Files arriving after a close are bookmarked off the main thread. Check where the shelf is **after**
   that read: it can have reopened in the meantime. As before, late items with no usable bookmark
   are reported by count, never by path.

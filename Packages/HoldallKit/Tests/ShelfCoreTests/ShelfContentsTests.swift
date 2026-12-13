@@ -129,6 +129,27 @@ struct ShelfContentsTests {
         #expect(again?.items.map(\.id) == [recent.item.id])
     }
 
+    @Test(arguments: [false, true])
+    func reopeningWhileAwayKeepsOnlyTheMissingMoveForRetry(alongsideAnotherFile: Bool) throws {
+        let scratch = try TemporaryDirectory()
+        let other = ShelfItem(url: try scratch.makeFile(named: "other.txt"), origin: .userFile)
+        let recent = try Moved(alongside: alongsideAnotherFile ? [other] : [])
+        // The old location is occupied by another file, so the fallback cannot be trusted yet.
+        _ = try recent.home.makeFile(named: "a.txt", contents: "unrelated")
+        let opened = RecentShelfArchive.resolve(recent.closed, policy: .plain, mounts: false)
+        #expect(opened.items.map(\.id) == (alongsideAnotherFile ? [other.id] : []))
+        try recent.archive.didRestore(recent.closed, opened)
+        if alongsideAnotherFile {
+            // Closing the opened portion cannot overwrite the unresolved one.
+            try recent.archive.archive(id: recent.closed.id, items: opened.items, known: opened.bookmarks)
+        }
+        try recent.archive.load()
+        let waiting = try #require(recent.archive.shelves.first { $0.items.first?.id == recent.item.id })
+        #expect(waiting.items.count == 1)
+        try FileManager.default.removeItem(at: recent.oldPlace)
+        #expect(recent.reopen(waiting).items.map(\.id) == [recent.item.id])
+    }
+
     @Test func undoThenSplitKeepsAFallbackBookmarkWhenTheDriveGoesAway() throws {
         let recent = try Moved()
         var shelf = recent.reopen(recent.closed)

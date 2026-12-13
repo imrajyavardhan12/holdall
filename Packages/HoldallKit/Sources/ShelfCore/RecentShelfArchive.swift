@@ -337,6 +337,19 @@ public final class RecentShelfArchive {
         return unsaved
     }
 
+    /// A failed move fallback isn't a deletion. Keep it in Recent without duplicating any items now open.
+    public func didRestore(_ shelf: ArchivedShelf, _ restored: RestoredShelf) throws {
+        let waiting = restored.unavailableItems.filter { $0.movedTo != nil }
+        guard let index = shelves.firstIndex(of: shelf), waiting.count != shelf.items.count else { return }
+        if waiting.isEmpty { return try remove(id: shelf.id) }
+        var next = shelves
+        // The open shelf keeps its ID for late arrivals and its next close.
+        next[index] = ArchivedShelf(
+            id: restored.items.isEmpty ? shelf.id : UUID(), closedAt: shelf.closedAt, items: waiting, label: shelf.label
+        )
+        try save(next)
+    }
+
     public func remove(id: UUID) throws {
         try save(shelves.filter { $0.id != id })
     }

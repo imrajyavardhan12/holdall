@@ -225,9 +225,9 @@ final class ShelfCoordinator {
             restoreRecent(id: saved.id)
             return
         }
-        // Opened only once out of Recent: open and still listed, it could be reopened a second time.
+        // Only the items that opened leave Recent when a moved file still needs its fallback.
         do {
-            try archive.remove(id: saved.id)
+            try archive.didRestore(saved, restored)
         } catch {
             Log.shelf.error("Not reopening a recent shelf: \(error.logCode, privacy: .public)")
             NSSound.beep()
