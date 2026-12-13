@@ -350,18 +350,24 @@
             }
 
             private func makeTextPNG(text: String, named name: String, withExif: Bool) -> URL? {
-                let size = NSSize(width: 480, height: 140)
-                let image = NSImage(size: size)
-                image.lockFocus()
+                // The resize check measures pixels. lockFocus() would double the fixture on Retina.
+                guard
+                    let bitmap = NSBitmapImageRep(
+                        bitmapDataPlanes: nil, pixelsWide: 480, pixelsHigh: 140, bitsPerSample: 8, samplesPerPixel: 4,
+                        hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+                    let context = NSGraphicsContext(bitmapImageRep: bitmap)
+                else { return nil }
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = context
                 NSColor.white.setFill()
-                NSRect(origin: .zero, size: size).fill()
+                NSRect(origin: .zero, size: bitmap.size).fill()
                 let attrs: [NSAttributedString.Key: Any] = [
                     .font: NSFont.boldSystemFont(ofSize: 44),
                     .foregroundColor: NSColor.black,
                 ]
                 NSAttributedString(string: text, attributes: attrs).draw(at: NSPoint(x: 32, y: 42))
-                image.unlockFocus()
-                guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+                NSGraphicsContext.restoreGraphicsState()
+                guard let cgImage = bitmap.cgImage else { return nil }
                 let url = root.appendingPathComponent(name)
                 guard
                     let dest = CGImageDestinationCreateWithURL(
