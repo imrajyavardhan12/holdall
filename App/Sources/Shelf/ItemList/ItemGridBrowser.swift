@@ -93,17 +93,13 @@ final class ItemGridBrowser: NSScrollView, ItemBrowser {
             collectionView.needsVisibilityReport = true
             collectionView.needsLayout = true
         }
-        for index in reloaded {
-            if let tile = collectionView.item(at: IndexPath(item: index, section: 0)) as? GridTile {
-                configure(tile, at: index, updatingName: true)
-            }
-        }
+        refresh(at: reloaded)
     }
 
     func refresh(at indexes: IndexSet) {
         for index in indexes {
             guard let tile = collectionView.item(at: IndexPath(item: index, section: 0)) as? GridTile else { continue }
-            configure(tile, at: index, updatingName: false)
+            configure(tile, at: index)
         }
     }
 
@@ -137,19 +133,18 @@ final class ItemGridBrowser: NSScrollView, ItemBrowser {
         return window.convertToScreen(tile.view.convert(well, to: nil))
     }
 
-    fileprivate func configure(_ tile: GridTile, at index: Int, updatingName: Bool) {
+    fileprivate func configure(_ tile: GridTile, at index: Int) {
         guard let host, index < host.entries.count else { return }
         let entry = host.entries[index]
         let (image, isPreview) = host.image(for: entry)
         tile.show(image: image, isPreview: isPreview, summary: host.summary(for: entry))
-        if updatingName {
-            tile.setName(entry.displayName)
-        }
+        let displayName = host.displayName(for: entry.url)
+        tile.setName(displayName)
         let detail = host.detail(for: entry)
-        tile.view.toolTip = "\(entry.displayName)\n\(detail)"
+        tile.view.toolTip = "\(displayName)\n\(detail)"
         tile.view.setAccessibilityElement(true)
         tile.view.setAccessibilityRole(.cell)
-        tile.view.setAccessibilityLabel(entry.displayName)
+        tile.view.setAccessibilityLabel(displayName)
         tile.view.setAccessibilityHelp(detail)
     }
 }
@@ -164,7 +159,7 @@ extension ItemGridBrowser: NSCollectionViewDataSource, NSCollectionViewDelegate 
     {
         let tile = collectionView.makeItem(withIdentifier: GridTile.identifier, for: indexPath)
         if let tile = tile as? GridTile {
-            configure(tile, at: indexPath.item, updatingName: true)
+            configure(tile, at: indexPath.item)
         }
         return tile
     }
@@ -328,7 +323,7 @@ private final class GridTile: NSCollectionViewItem {
     }
 
     func setName(_ name: String) {
-        guard nameField.currentEditor() == nil else { return }
+        guard nameField.currentEditor() == nil, nameField.stringValue != name else { return }
         nameField.stringValue = name
         nameField.lineBreakMode = .forName(name)
     }

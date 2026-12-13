@@ -27,12 +27,8 @@ struct ItemListEntry: Equatable, Sendable {
     /// Stable across renames for shelf items, so selection survives a reload.
     var id: String { item?.id.uuidString ?? url.path }
 
-    var displayName: String { ShelfItem.displayName(of: url) }
-
     /// Lexical name used for sorting without touching the disk (ADR 0022).
-    var sortName: String {
-        ShelfItem.isLinkFile(url) ? url.deletingPathExtension().lastPathComponent : url.lastPathComponent
-    }
+    var sortName: String { ShelfItem.displayName(of: url) }
 
     /// Only files Holdall created are renamed; the user's own files stay as they are (ADR 0006).
     var canRename: Bool { item?.origin == .materialized }
@@ -45,6 +41,7 @@ struct ItemListEntry: Equatable, Sendable {
 @MainActor
 protocol ItemBrowserHost: AnyObject {
     var entries: [ItemListEntry] { get }
+    func displayName(for url: URL) -> String
     func image(for entry: ItemListEntry) -> (image: NSImage, isPreview: Bool)
     /// A tile's line under the name: site, dimensions and size, or item count.
     func summary(for entry: ItemListEntry) -> String

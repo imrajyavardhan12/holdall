@@ -51,7 +51,7 @@ struct FileRenameTests {
         #expect(ShelfItem.displayName(of: URL(fileURLWithPath: "/tmp/Server.inetloc")) == "Server")
 
         let file = URL(fileURLWithPath: "/tmp/Holiday.png")
-        #expect(ShelfItem.displayName(of: file) == FileManager.default.displayName(atPath: file.path))
+        #expect(ShelfItem.displayName(of: file) == "Holiday.png")
     }
 
     @Test func renamingEditsTheNameAsShown() {

@@ -37,11 +37,13 @@ public struct ShelfItem: Identifiable, Hashable, Sendable {
         linkAddress(of: url).map(LinkIdentity.key(for:))
     }
 
-    public var displayName: String { Self.displayName(of: url) }
-
-    /// The name to show for a file: as Finder shows it, except that link files never show their
-    /// extension. A link is named after its page, and ".webloc" adds nothing but length.
+    /// The name available without consulting the disk. Links never show their extension.
     public static func displayName(of url: URL) -> String {
+        isLinkFile(url) ? url.deletingPathExtension().lastPathComponent : url.lastPathComponent
+    }
+
+    /// Ask Finder how to show the name. Like a bookmark or a file look, read this off the main thread.
+    static func readDisplayName(of url: URL) -> String {
         isLinkFile(url)
             ? url.deletingPathExtension().lastPathComponent : FileManager.default.displayName(atPath: url.path)
     }

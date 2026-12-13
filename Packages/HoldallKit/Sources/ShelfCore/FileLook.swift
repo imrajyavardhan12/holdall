@@ -9,11 +9,7 @@ public struct FileLook: Equatable, Sendable {
     /// When its content or its attributes last changed: setting an icon changes the attributes only.
     public var changed: Date?
 
-    public init(isFolder: Bool = false, customIcon: CustomIconKind? = nil, changed: Date? = nil) {
-        self.isFolder = isFolder
-        self.customIcon = customIcon
-        self.changed = changed
-    }
+    public let displayName: String
 
     /// Reads the look of the file at `url`; `nil` when it isn't there or can't be read. Throws
     /// `VolumeReads.Unreachable` when its volume can't be reached. Blocks while its volume doesn't answer: read it
@@ -34,7 +30,8 @@ public struct FileLook: Equatable, Sendable {
         return FileLook(
             isFolder: values.isDirectory == true && values.isPackage != true,
             customIcon: CustomIconKind.recorded(on: url),
-            changed: [values.contentModificationDate, values.attributeModificationDate].compactMap { $0 }.max())
+            changed: [values.contentModificationDate, values.attributeModificationDate].compactMap { $0 }.max(),
+            displayName: ShelfItem.readDisplayName(of: url))
     }
 
     /// Whether `error` says the file's volume couldn't be reached, rather than that the file isn't there or can't be

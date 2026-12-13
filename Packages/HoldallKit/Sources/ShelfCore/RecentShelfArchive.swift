@@ -23,7 +23,8 @@ extension ArchivedShelf.Item {
     /// `item` saved as a bookmark, or `nil` when its file can't be bookmarked any more.
     static func bookmarking(_ item: ShelfItem, policy: BookmarkPolicy) -> Self? {
         guard let bookmark = policy.bookmark(for: item.url) else { return nil }
-        return Self(bookmark: bookmark, origin: item.origin, displayName: item.displayName, id: item.id)
+        return Self(
+            bookmark: bookmark, origin: item.origin, displayName: ShelfItem.readDisplayName(of: item.url), id: item.id)
     }
 
     /// Bookmarks for `items`, by item, leaving out those that can't be bookmarked: made ahead, while a shelf is open,
@@ -56,7 +57,7 @@ extension ArchivedShelf.Item {
     }
 
     func standing(for item: ShelfItem) -> Self {
-        Self(bookmark: bookmark, origin: item.origin, displayName: item.displayName, id: item.id)
+        Self(bookmark: bookmark, origin: item.origin, displayName: ShelfItem.readDisplayName(of: item.url), id: item.id)
     }
 
     private var recordedURL: URL? {
