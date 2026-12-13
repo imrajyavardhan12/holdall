@@ -10,6 +10,9 @@ public struct ArchivedShelf: Codable, Identifiable, Equatable, Sendable {
         /// The shelf item's identity, kept so the same item is known again when it is saved after being shown;
         /// absent in files saved before items had one.
         public let id: UUID?
+        /// Where the file was moved, when no bookmark could be made there and `bookmark` is still the one for its
+        /// old place; absent otherwise. A file found at the old place may then be another (`isAmbiguous`).
+        public var movedTo: String?
     }
 
     public let id: UUID
@@ -39,21 +42,46 @@ extension ArchivedShelf.Item {
         return made
     }
 
-    /// A move to another folder can be a copy and delete. Keep the item's identity, not the old file's
-    /// bookmark or ownership. Closing before the destination bookmark is ready must work too.
+    /// A move to another folder can be a copy and delete: the item keeps its identity, not the old file's bookmark or
+    /// ownership, even when the shelf closes before the destination's bookmark is ready. When none can be made there
+    /// (its drive went away), the old bookmark stands in: an item out of reach shows as such, one left out is gone.
     static func saving(
         _ item: ShelfItem, known: [UUID: ItemBookmark], policy: BookmarkPolicy, previous: Self? = nil
     ) -> Self? {
-        if let ahead = known[item.id], ahead.url == item.url { return ahead.saved }
+        let ahead = known[item.id]
+        if let ahead, ahead.isCurrent(for: item) { return ahead.saved }
         // A pinned file can be reachable only through its saved bookmark. Keep it for a rename in place.
-        guard let previous, previous.origin == item.origin else { return bookmarking(item, policy: policy) }
-        if let recorded = previous.recordedURL,
-            Duplicates.comparablePath(of: recorded.deletingLastPathComponent())
-                != Duplicates.comparablePath(of: item.url.deletingLastPathComponent())
-        {
-            return bookmarking(item, policy: policy)
+        if let previous, previous.movedTo == nil, previous.origin == item.origin, previous.isRecorded(besides: item) {
+            return previous.standing(for: item)
         }
-        return previous.standing(for: item)
+        if let new = bookmarking(item, policy: policy) { return new }
+        // Named without asking the disk, which just failed to answer for it.
+        return (previous ?? ahead?.saved).map {
+            Self(
+                bookmark: $0.bookmark, origin: item.origin, displayName: ShelfItem.displayName(of: item.url),
+                id: item.id, movedTo: item.url.path)
+        }
+    }
+
+    /// Whether the bookmark was made in the folder `item` is in now, as far as it says.
+    private func isRecorded(besides item: ShelfItem) -> Bool {
+        guard let recordedURL else { return true }
+        return Duplicates.comparablePath(of: recordedURL.deletingLastPathComponent())
+            == Duplicates.comparablePath(of: item.url.deletingLastPathComponent())
+    }
+
+    /// A fallback bookmark can resolve to an unrelated replacement at the old path. A stale result there
+    /// is ambiguous, even if both files have the same creation date. A file put back in Finder can still
+    /// match the original bookmark on a volume that supports persistent file IDs.
+    fileprivate func isAmbiguous(at url: URL, stale: Bool) -> Bool {
+        guard let movedTo else { return false }
+        let path = Duplicates.comparablePath(of: url)
+        if path == Duplicates.comparablePath(of: URL(fileURLWithPath: movedTo, isDirectory: false)) { return false }
+        guard let recordedURL else { return true }
+        guard path == Duplicates.comparablePath(of: recordedURL) else { return false }
+        if stale { return true }
+        let volume = try? url.resourceValues(forKeys: [.volumeSupportsPersistentIDsKey])
+        return volume?.volumeSupportsPersistentIDs != true
     }
 
     func standing(for item: ShelfItem) -> Self {
@@ -70,6 +98,7 @@ extension ArchivedShelf.Item {
     /// access, and it survives the file. Only a bookmark without a recorded path is resolved, which does touch
     /// the disk; one that doesn't resolve gives `nil`.
     func referencedFile(policy: BookmarkPolicy) -> URL? {
+        if let movedTo { return URL(fileURLWithPath: movedTo, isDirectory: false) }
         if let recordedURL { return recordedURL }
         var isStale = false
         return try? URL(
@@ -84,6 +113,11 @@ public struct ItemBookmark: Equatable, Sendable {
     /// there: one renamed since has its name read again.
     public let url: URL
     public let saved: ArchivedShelf.Item
+    /// Whether the bookmark is stale, or stands in for one that couldn't be made: to be replaced, and saved only when
+    /// it can't be.
+    public var isOutdated = false
+
+    public func isCurrent(for item: ShelfItem) -> Bool { !isOutdated && url == item.url }
 
     /// Those of `made` whose item is among `items` and still where it was bookmarked. Bookmarks are made off the main
     /// thread and arrive later: by then an item may have been removed, or renamed, and its bookmark is not for what
@@ -138,19 +172,22 @@ public struct RestoredShelf: Sendable {
                 continue
             }
             let token = policy.startsSecurityScope ? SecurityScopedAccess(url: url) : nil
-            guard FileManager.default.fileExists(atPath: url.path) else {
+            guard !archived.isAmbiguous(at: url, stale: isStale), FileManager.default.fileExists(atPath: url.path)
+            else {
                 unavailable.append(archived)
                 continue
             }
             let item = ShelfItem(id: archived.id ?? UUID(), reading: url, origin: archived.origin)
             items.append(item)
             if let token { tokens.append(token) }
-            // Within reach now, through the token: the moment to replace a stale bookmark.
-            if refreshesStale, isStale, let fresh = ArchivedShelf.Item.bookmarking(item, policy: policy) {
+            // Within reach now, through the token: the moment to replace a stale bookmark, or one standing in.
+            let isOutdated = isStale || archived.movedTo != nil
+            if refreshesStale, isOutdated, let fresh = ArchivedShelf.Item.bookmarking(item, policy: policy) {
                 refreshed.append(fresh)
                 bookmarks[item.id] = ItemBookmark(url: url, saved: fresh)
-            } else if !isStale {
-                bookmarks[item.id] = ItemBookmark(url: url, saved: archived.standing(for: item))
+            } else {
+                bookmarks[item.id] = ItemBookmark(
+                    url: url, saved: archived.standing(for: item), isOutdated: isOutdated)
             }
         }
 
@@ -215,9 +252,8 @@ public final class RecentShelfArchive {
 
     /// Saves a closing shelf. Items that can no longer be bookmarked are skipped.
     ///
-    /// - Parameter known: Bookmarks made ahead for its items (`ArchivedShelf.Item.bookmarks`), used as they are: a
-    ///   bookmark follows its file through a rename or a move, as a pinned shelf's saved ones do. Only items without
-    ///   one are bookmarked here, which takes a round trip to the system each.
+    /// - Parameter known: Current bookmarks save a round trip to the system. An older bookmark is a
+    ///   fallback only if the item's current location can't be bookmarked.
     /// - Returns: The archived shelf, or `nil` if none of its items could be saved.
     @discardableResult
     public func archive(

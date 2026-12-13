@@ -58,7 +58,13 @@ it through its service, which grants access as a drop does:
   `.command` and `.tool` files are skipped (copied or moved), and so is a folder holding any of them when copied, or
   moved to another volume: there a move is a copy and a delete, so every file is written anew. Within a volume a move
   is a rename, which marks only the folder. The message says to use Finder. A moved item stays on its shelf, pointing at where it
-  went; one moved out of Holdall's storage is the user's from then on.
+  went; one moved out of Holdall's storage is the user's from then on. When its new place can't be bookmarked (its
+  drive went away), the old bookmark is saved with where the file went (`movedTo`): it follows a move within a volume,
+  and after one to another volume the item shows as out of reach rather than vanish. A stale bookmark that resolves
+  back to the old path may have found a replacement, even one with an identical creation date. Leave it unavailable.
+  For a file put back in Finder, accept a non-stale result there only on a volume supporting persistent file IDs.
+  The optional field follows `id` and `label`: older builds ignore it. Undo keeps the item's last usable bookmark
+  with the removed item until the removal is undone or evicted, even if the file is no longer reachable.
 
 ## Consequences
 

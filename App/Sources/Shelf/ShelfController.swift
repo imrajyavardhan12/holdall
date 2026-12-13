@@ -724,7 +724,7 @@ final class ShelfController {
     /// through this shelf's access. One that can't be made is left for the save to try.
     private func bookmarkAhead(_ newItems: [ShelfItem]) {
         // One made where the item no longer is (renamed) would have its name read again at every save.
-        let missing = newItems.filter { bookmarksMadeAhead[$0.id]?.url != $0.url }
+        let missing = newItems.filter { bookmarksMadeAhead[$0.id]?.isCurrent(for: $0) != true }
         guard let policy = bookmarkPolicy, !missing.isEmpty else { return }
         bookmarkingAhead += 1
         Task { [weak self] in

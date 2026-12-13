@@ -188,6 +188,66 @@ struct PinnedShelfStoreTests {
         #expect(restored.origin == .userFile)
     }
 
+    @Test func aMovedFileThatCannotBeBookmarkedNowKeepsItsOldBookmark() throws {
+        let store = makeStore()
+        let id = UUID()
+        let source = ShelfItem(url: try scratch.makeFile(named: "note.txt"), origin: .materialized)
+        let first = try store.save(id: id, label: ShelfLabel(), items: [source], placement: nil, isOpen: true).shelf
+        // Moved to a drive (copied and deleted) that went away before the new bookmark was made.
+        try FileManager.default.removeItem(at: source.url)
+        let moved = ShelfItem(
+            id: source.id, url: URL(fileURLWithPath: "/Volumes/Gone-\(UUID().uuidString)/note.txt"), origin: .userFile)
+
+        let saved = try store.save(id: id, label: ShelfLabel(), items: [moved], placement: nil, isOpen: true)
+        #expect(saved.unsaved.isEmpty)
+        #expect(saved.shelf.items.map(\.bookmark) == first.items.map(\.bookmark))
+        #expect(saved.shelf.items.map(\.origin) == [.userFile])
+
+        // Moved back beside its old place, and still not bookmarked: saving it again must not forget it moved.
+        let back = ShelfItem(
+            id: source.id, url: scratch.url.appendingPathComponent("note 2.txt"), origin: .userFile)
+        try store.save(id: id, label: ShelfLabel(), items: [back], placement: nil, isOpen: true)
+        // Another file takes the old place: it isn't the item, which stays pinned, out of reach.
+        let another = try scratch.makeFile(named: "note.txt", contents: "another")
+        try FileManager.default.setAttributes(
+            [.creationDate: Date(timeIntervalSinceNow: 60)], ofItemAtPath: another.path)
+        let reopened = try reloaded()
+        let restored = reopened.restore(try #require(reopened.shelf(id: id)))
+        #expect(restored.items.isEmpty)
+        #expect(restored.unavailableCount == 1)
+    }
+
+    @Test func anOldBookmarkStandingInFollowsItsFileAndIsReplacedOnceItCanBe() throws {
+        let store = makeStore()
+        let id = UUID()
+        let first = ShelfItem(url: try scratch.makeFile(named: "note.txt"), origin: .userFile)
+        let known = ArchivedShelf.Item.bookmarks(for: [first], policy: .plain)
+        // Saved at a second place, whose bookmark is the newer one; then moved on, where none can be made.
+        let second = try TemporaryDirectory()
+        let copy = second.url.appendingPathComponent("note.txt")
+        try FileManager.default.copyItem(at: first.url, to: copy)
+        try FileManager.default.removeItem(at: first.url)
+        try store.save(
+            id: id, label: ShelfLabel(), items: [ShelfItem(id: first.id, url: copy, origin: .userFile)],
+            placement: nil, isOpen: true, known: known)
+        let third = try TemporaryDirectory()
+        let final = third.url.appendingPathComponent("note.txt")
+        try FileManager.default.moveItem(at: copy, to: final)
+        let moved = ShelfItem(id: first.id, url: final, origin: .userFile)
+        _ = try third.whileOutOfReach {
+            try store.save(id: id, label: ShelfLabel(), items: [moved], placement: nil, isOpen: true, known: known)
+        }
+        // Renamed in Finder since: the bookmark follows it there too.
+        let renamed = third.url.appendingPathComponent("renamed.txt")
+        try FileManager.default.moveItem(at: final, to: renamed)
+
+        let reopened = try reloaded()
+        let restored = reopened.restore(try #require(reopened.shelf(id: id)))
+        #expect(restored.items.map(\.url.standardizedFileURL) == [renamed.standardizedFileURL])
+        // Within reach again: a bookmark of its own, so a file put where it was can't be taken for it.
+        #expect(restored.refreshedItems.map(\.movedTo) == [nil])
+    }
+
     @Test func aShownShelfKeepsItsItemsIdentity() throws {
         let file = try scratch.makeFile(named: "a.txt")
         let store = makeStore()

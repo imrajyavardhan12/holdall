@@ -9,9 +9,13 @@ public struct RemovalHistory: Sendable {
         public let index: Int
         public let item: ShelfItem
 
-        public init(index: Int, item: ShelfItem) {
+        /// May be the only way to save an item if its drive goes away before undo.
+        let bookmark: ItemBookmark?
+
+        public init(index: Int, item: ShelfItem, bookmark: ItemBookmark? = nil) {
             self.index = index
             self.item = item
+            self.bookmark = bookmark
         }
     }
 
@@ -33,9 +37,11 @@ public struct RemovalHistory: Sendable {
     /// Records the items removed from `current` whose ids are in `ids`, keeping their original positions.
     /// Returns any older entries evicted past `capacity` so callers can release resources kept only for them.
     @discardableResult
-    public mutating func record(removing ids: Set<UUID>, from current: [ShelfItem]) -> [Entry] {
+    public mutating func record(
+        removing ids: Set<UUID>, from current: [ShelfItem], bookmarks: [UUID: ItemBookmark] = [:]
+    ) -> [Entry] {
         let removed = current.enumerated().compactMap { index, item in
-            ids.contains(item.id) ? Entry(index: index, item: item) : nil
+            ids.contains(item.id) ? Entry(index: index, item: item, bookmark: bookmarks[item.id]) : nil
         }
         guard !removed.isEmpty else { return [] }
         batches.append(removed)
@@ -59,12 +65,13 @@ public struct RemovalHistory: Sendable {
     /// present by identity, path or link address. Returns the updated shelf and the items actually restored.
     public static func restore(
         _ batch: [Entry], into current: [ShelfItem]
-    ) -> (items: [ShelfItem], restored: [ShelfItem]) {
+    ) -> (items: [ShelfItem], restored: [ShelfItem], bookmarks: [UUID: ItemBookmark]) {
         var result = current
         var presentIDs = Set(current.map(\.id))
         var presentPaths = Set(current.map { Duplicates.comparablePath(of: $0.url) })
         var presentLinks = Set(current.compactMap(\.linkKey))
         var restored: [ShelfItem] = []
+        var bookmarks: [UUID: ItemBookmark] = [:]
 
         for entry in batch.sorted(by: { $0.index < $1.index }) {
             let path = Duplicates.comparablePath(of: entry.item.url)
@@ -75,7 +82,8 @@ public struct RemovalHistory: Sendable {
             presentIDs.insert(entry.item.id)
             presentPaths.insert(path)
             restored.append(entry.item)
+            bookmarks[entry.item.id] = entry.bookmark
         }
-        return (result, restored)
+        return (result, restored, bookmarks)
     }
 }

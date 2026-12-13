@@ -17,8 +17,8 @@ public struct ShelfContents: Sendable {
 
     public init(restoring shelf: RestoredShelf) {
         self.init(shelf.items, accessTokens: shelf.accessTokens)
-        bookmarks =
-            items.count == shelf.items.count ? shelf.bookmarks : ItemBookmark.current(shelf.bookmarks, for: items)
+        let ids = Set(items.map(\.id))
+        bookmarks = shelf.bookmarks.filter { ids.contains($0.key) }
     }
 
     public mutating func add(_ incoming: [ShelfItem], accessTokens: [SecurityScopedAccess] = []) -> Duplicates.Sorted {
@@ -34,7 +34,8 @@ public struct ShelfContents: Sendable {
         bookmarks.merge(ItemBookmark.current(made, for: items)) { _, new in new }
     }
 
-    /// One move or rename action. Keep the identity and address, not access or bookmarks for the old location.
+    /// One move or rename action. Keep the identity and address, not access to the old location. The old bookmark
+    /// stays until the new one arrives: if none can be made, it is all a save has (`ArchivedShelf.Item.saving`).
     public mutating func replace(_ moved: [(id: UUID, url: URL, origin: ShelfItem.Origin)]) -> [ShelfItem] {
         let places = Dictionary(moved.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var replaced: [ShelfItem] = []
@@ -42,7 +43,7 @@ public struct ShelfContents: Sendable {
             let item = items[index]
             guard let place = places[item.id] else { continue }
             items[index] = ShelfItem(id: item.id, url: place.url, origin: place.origin, linkKey: item.linkKey)
-            bookmarks[item.id] = nil
+            bookmarks[item.id]?.isOutdated = true
             replaced.append(items[index])
         }
         releaseUnusedAccess()
@@ -53,7 +54,7 @@ public struct ShelfContents: Sendable {
     @discardableResult
     public mutating func remove(_ ids: Set<UUID>, recordUndo: Bool = false) -> Int {
         let before = items.count
-        if recordUndo { history.record(removing: ids, from: items) }
+        if recordUndo { history.record(removing: ids, from: items, bookmarks: bookmarks) }
         items.removeAll { ids.contains($0.id) }
         for id in ids { bookmarks[id] = nil }
         links = links.filter { !ids.contains($0.value) }
@@ -79,6 +80,7 @@ public struct ShelfContents: Sendable {
             let outcome = RemovalHistory.restore(batch, into: items)
             guard !outcome.restored.isEmpty else { continue }
             items = outcome.items
+            bookmarks.merge(outcome.bookmarks) { _, restored in restored }
             for item in outcome.restored {
                 if let key = item.linkKey { links[key] = item.id }
             }
