@@ -56,18 +56,20 @@ public struct RemovalHistory: Sendable {
     }
 
     /// Re-inserts `batch` into `current` at each item's original index (clamped to bounds), skipping items already
-    /// present by identity or path. Returns the updated shelf items and the subset of items actually restored.
+    /// present by identity, path or link address. Returns the updated shelf and the items actually restored.
     public static func restore(
         _ batch: [Entry], into current: [ShelfItem]
     ) -> (items: [ShelfItem], restored: [ShelfItem]) {
         var result = current
         var presentIDs = Set(current.map(\.id))
         var presentPaths = Set(current.map { Duplicates.comparablePath(of: $0.url) })
+        var presentLinks = Set(current.compactMap(\.linkKey))
         var restored: [ShelfItem] = []
 
         for entry in batch.sorted(by: { $0.index < $1.index }) {
             let path = Duplicates.comparablePath(of: entry.item.url)
             guard !presentIDs.contains(entry.item.id), !presentPaths.contains(path) else { continue }
+            if let key = entry.item.linkKey, !presentLinks.insert(key).inserted { continue }
             let targetIndex = min(max(entry.index, 0), result.count)
             result.insert(entry.item, at: targetIndex)
             presentIDs.insert(entry.item.id)

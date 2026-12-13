@@ -167,7 +167,7 @@ final class ShelfCoordinator {
     /// Opens a shelf where Settings says, holding what a shortcut passed and the access that came with it.
     @discardableResult
     func openShelf(holding delivery: ShortcutFiles.Delivery) -> ShelfController {
-        let shelf = makeShelf(items: delivery.items, accessTokens: delivery.accessTokens)
+        let shelf = makeShelf(contents: ShelfContents(delivery.items, accessTokens: delivery.accessTokens))
         present(shelf, at: nil)
         return shelf
     }
@@ -240,8 +240,7 @@ final class ShelfCoordinator {
         }
 
         let shelf = makeShelf(
-            id: saved.id, items: restored.items, accessTokens: restored.accessTokens, bookmarks: restored.bookmarks,
-            label: saved.label ?? ShelfLabel()
+            id: saved.id, contents: ShelfContents(restoring: restored), label: saved.label ?? ShelfLabel()
         )
         present(shelf, at: nil)
     }
@@ -282,8 +281,7 @@ final class ShelfCoordinator {
             return
         }
         let shelf = makeShelf(
-            id: saved.id, items: restored.items, accessTokens: restored.accessTokens, bookmarks: restored.bookmarks,
-            label: saved.label ?? ShelfLabel()
+            id: saved.id, contents: ShelfContents(restoring: restored), label: saved.label ?? ShelfLabel()
         )
         present(shelf, at: nil)
     }
@@ -402,8 +400,7 @@ final class ShelfCoordinator {
             Log.shelf.info("\(restored.unavailableCount) item(s) of a pinned shelf are out of reach")
         }
         let shelf = makeShelf(
-            id: saved.id, items: restored.items, accessTokens: restored.accessTokens, bookmarks: restored.bookmarks,
-            label: saved.label)
+            id: saved.id, contents: ShelfContents(restoring: restored), label: saved.label)
         shelf.isPinned = true
         if let placement = saved.placement {
             register(shelf)
@@ -458,13 +455,10 @@ final class ShelfCoordinator {
     }
 
     private func makeShelf(
-        id: UUID = UUID(), items: [ShelfItem] = [], accessTokens: [SecurityScopedAccess] = [],
-        bookmarks: [UUID: ItemBookmark] = [:], knownLinks: [String: UUID] = [:], preDeduplicated: Bool = false,
-        label: ShelfLabel = ShelfLabel()
+        id: UUID = UUID(), contents: ShelfContents = ShelfContents(), label: ShelfLabel = ShelfLabel()
     ) -> ShelfController {
         ShelfController(
-            id: id, items: items, accessTokens: accessTokens, bookmarks: bookmarks, knownLinks: knownLinks,
-            preDeduplicated: preDeduplicated, label: label,
+            id: id, contents: contents, label: label,
             bookmarkPolicy: archive?.bookmarkPolicy ?? pinned?.bookmarkPolicy, appearance: appearance,
             docksAtEdges: docksShelves,
             ingestor: ingestor,
@@ -534,12 +528,9 @@ final class ShelfCoordinator {
                     height: ShelfController.size.height)
             }
         }
-        shelf.onMoveToNewShelf = { [weak self] _, movedItems, movedTokens, movedBookmarks, movedLinks in
-            guard let self, !movedItems.isEmpty else { return }
-            let split = makeShelf(
-                items: movedItems, accessTokens: movedTokens, bookmarks: movedBookmarks, knownLinks: movedLinks,
-                preDeduplicated: true)
-            present(split, at: nil)
+        shelf.onMoveToNewShelf = { [weak self] contents in
+            guard let self else { return }
+            present(makeShelf(contents: contents), at: nil)
         }
         shelves.append(shelf)
     }

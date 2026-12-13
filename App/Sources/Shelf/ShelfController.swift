@@ -9,7 +9,9 @@ final class ShelfController {
     static let expandedSize = NSSize(width: 340, height: 452)
 
     let id: UUID
-    private(set) var items: [ShelfItem] = []
+    private var contents: ShelfContents
+    var items: [ShelfItem] { contents.items }
+    var undoableURLs: [URL] { contents.undoableURLs }
 
     /// Called once, after the shelf has closed.
     var onClose: ((ShelfController) -> Void)?
@@ -30,9 +32,7 @@ final class ShelfController {
     var onMoved: ((ShelfController) -> Void)?
     /// Docked frames of other open shelves on `edge`, so docking along the same edge stacks instead of overlapping.
     var otherDockedFrames: ((ShelfController, EdgeDock.Edge) -> [CGRect])?
-    /// Splits the given items (with their security-scoped tokens, warm bookmarks, and known link keys) onto a new shelf.
-    var onMoveToNewShelf:
-        ((ShelfController, [ShelfItem], [SecurityScopedAccess], [UUID: ItemBookmark], [String: UUID]) -> Void)?
+    var onMoveToNewShelf: ((ShelfContents) -> Void)?
     /// How many of a pinned shelf's items were out of reach when it showed; they stay pinned until forgotten.
     var unavailableItemCount = 0
     /// Whether the shelf is pinned (ADR 0010): closing it hides it, and moving its items away leaves it in place.
@@ -67,7 +67,7 @@ final class ShelfController {
     /// make them all at once, nor read every item's name again each time a pinned shelf is saved: a thousand took most
     /// of a second, during which nothing answered. Whatever isn't here yet when the shelf is saved is bookmarked
     /// then, as before.
-    private(set) var bookmarksMadeAhead: [UUID: ItemBookmark] = [:]
+    var bookmarksMadeAhead: [UUID: ItemBookmark] { contents.bookmarks }
     /// Bookmark batches still being made (`bookmarkAhead`). A pinned shelf's save waits for them.
     private var bookmarkingAhead = 0
     var isBookmarkingAhead: Bool { bookmarkingAhead > 0 }
@@ -105,14 +105,6 @@ final class ShelfController {
     private var pendingSlide: Bool?
     private var screenObserver: NSObjectProtocol?
     private var displayObserver: NSObjectProtocol?
-    private var accessTokens: [SecurityScopedAccess]
-    /// Access tokens held for items removed by the user while they stay undoable (⌘Z); released on close.
-    private var undoAccessTokens: [SecurityScopedAccess] = []
-    private var removedLinkKeys: [UUID: String] = [:]
-    private var removalHistory = RemovalHistory()
-    /// The address (`LinkIdentity` key) of each link item, and of links still being fetched, so a shelf
-    /// holds each link once.
-    private var itemForLink: [String: UUID] = [:]
     private var pendingLinkKeys: Set<String> = []
     private(set) var isClosed = false
     private var pendingDeliveries = 0 {
@@ -125,11 +117,7 @@ final class ShelfController {
 
     init(
         id: UUID = UUID(),
-        items: [ShelfItem] = [],
-        accessTokens: [SecurityScopedAccess] = [],
-        bookmarks: [UUID: ItemBookmark] = [:],
-        knownLinks: [String: UUID] = [:],
-        preDeduplicated: Bool = false,
+        contents: ShelfContents,
         label: ShelfLabel = ShelfLabel(),
         bookmarkPolicy: BookmarkPolicy?,
         appearance: ShelfAppearance,
@@ -146,8 +134,7 @@ final class ShelfController {
         self.storage = storage
         self.preferences = preferences
         self.thumbnails = thumbnails
-        self.accessTokens = accessTokens
-        bookmarksMadeAhead = bookmarks
+        self.contents = contents
         self.bookmarkPolicy = bookmarkPolicy
         self.docksAtEdges = docksAtEdges
         panel = ShelfPanel(contentRect: NSRect(origin: .zero, size: Self.size))
@@ -162,15 +149,7 @@ final class ShelfController {
         shelfView.label = label
         shelfView.delegate = self
         itemList.delegate = self
-        if preDeduplicated {
-            self.items = items
-            self.itemForLink = knownLinks
-            shelfView.setItems(self.items)
-            updatePilePreviews()
-            bookmarkAhead(self.items)
-        } else {
-            add(items)
-        }
+        if !items.isEmpty { itemsChanged(bookmarking: items) }
         configureActions()
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
@@ -305,10 +284,7 @@ final class ShelfController {
         // Saved (archived, or kept pinned) while the items are still within reach: a file reachable only through
         // these tokens can't be bookmarked once they are gone.
         onClose?(self)
-        accessTokens.removeAll()
-        undoAccessTokens.removeAll()
-        removedLinkKeys.removeAll()
-        removalHistory.removeAll()
+        contents.close()
     }
 
     /// Tells the coordinator something a pinned shelf saves changed. Not once closed: the shelf as it was then
@@ -325,8 +301,7 @@ final class ShelfController {
 
     /// Adds what a shortcut passed, keeping the access that came with it (ADR 0018).
     func receive(_ delivery: ShortcutFiles.Delivery) {
-        accessTokens += delivery.accessTokens
-        add(delivery.items)
+        add(delivery.items, accessTokens: delivery.accessTokens)
     }
 
     // MARK: Item list
@@ -631,77 +606,17 @@ final class ShelfController {
     /// Points items at where their files are now, after an action moved them (ADR 0021). All at once: a move of a
     /// thousand items updates the shelf, its previews and its saved state once.
     private func replaceItems(_ moved: [(id: UUID, url: URL, origin: ShelfItem.Origin)]) {
-        let newPlaces = Dictionary(moved.map { ($0.id, ($0.url, $0.origin)) }, uniquingKeysWith: { first, _ in first })
-        var oldPaths: Set<String> = []
-        var replaced: [ShelfItem] = []
-        for index in items.indices {
-            let item = items[index]
-            guard let (url, origin) = newPlaces[item.id] else { continue }
-            oldPaths.insert(item.url.path)
-            items[index] = ShelfItem(id: item.id, url: url, origin: origin, linkKey: item.linkKey)
-            replaced.append(items[index])
-            // A picture shown already is of the same file, so it stays. One still loading reads where the file was,
-            // and would find nothing: it starts again.
-            pileLoads.removeValue(forKey: item.id)?.cancel()
-        }
+        let replaced = contents.replace(moved)
         guard !replaced.isEmpty else { return }
-        // Access held for where they were is no use now: where they are is reached through the destination's. Paths
-        // compared as spelled (standardizing asks the disk); a token spelled otherwise is let go when the shelf closes.
-        if !accessTokens.isEmpty {
-            accessTokens.removeAll { oldPaths.contains($0.fileURL.path) }
-        }
-        // Their bookmarks follow the files, made through the destination folder's access.
-        bookmarkAhead(replaced)
-        shelfView.setItems(items)
-        updatePilePreviews()
-        noteChange()
+        // A picture already shown can stay. One still loading needs to start again at the new location.
+        for item in replaced { pileLoads.removeValue(forKey: item.id)?.cancel() }
+        itemsChanged(bookmarking: replaced)
     }
 
-    /// File URLs still held in undo history (⌘Z), so storage cleanup keeps materialized items while undoable.
-    var undoableURLs: [URL] { removalHistory.referencedURLs }
-
-    /// Removes items from the shelf. Their files stay where they are.
-    /// - Parameter recordUndo: `true` for user-initiated removals ("Remove from Shelf", Delete), so ⌘Z can put them
-    ///   back along with their security-scoped access; `false` when items were moved away or trashed.
     private func remove(_ ids: Set<UUID>, recordUndo: Bool = false) {
-        guard !ids.isEmpty else { return }
-        let removedCount = items.count { ids.contains($0.id) }
+        let removedCount = contents.remove(ids, recordUndo: recordUndo)
         guard removedCount > 0 else { return }
-        if recordUndo {
-            let evicted = removalHistory.record(removing: ids, from: items)
-            for (key, id) in itemForLink where ids.contains(id) {
-                removedLinkKeys[id] = key
-            }
-            if !evicted.isEmpty {
-                for entry in evicted {
-                    removedLinkKeys[entry.item.id] = nil
-                }
-                pruneUnusedUndoTokens()
-            }
-        }
-        items.removeAll { ids.contains($0.id) }
-        for id in ids {
-            bookmarksMadeAhead[id] = nil
-        }
-        itemForLink = itemForLink.filter { !ids.contains($0.value) }
-        // Lexical path comparison: standardizing touches the disk and hangs on unresponsive volumes (ADR 0022).
-        if !accessTokens.isEmpty {
-            let remaining = Set(items.map { Duplicates.comparablePath(of: $0.url) })
-            if recordUndo {
-                let removedTokens = accessTokens.filter {
-                    !remaining.contains(Duplicates.comparablePath(of: $0.fileURL))
-                }
-                undoAccessTokens.append(contentsOf: removedTokens)
-            }
-            accessTokens.removeAll { !remaining.contains(Duplicates.comparablePath(of: $0.fileURL)) }
-        }
-        shelfView.setItems(items)
-        // Items from under those removed come to the front.
-        updatePilePreviews()
-        if items.isEmpty {
-            collapse()
-        }
-        noteChange()
+        itemsChanged()
         if recordUndo {
             let plural = removedCount == 1 ? "1 item" : "\(removedCount) items"
             if isExpanded {
@@ -715,79 +630,31 @@ final class ShelfController {
     /// Moves `ids` off this shelf onto a brand-new shelf, transferring their security-scoped tokens and warm bookmarks.
     private func moveToNewShelf(_ ids: Set<UUID>) {
         guard !isClosed else { return }
-        let movedItems = items.filter { ids.contains($0.id) }
-        guard !movedItems.isEmpty else { return }
-        let movedPaths = Set(movedItems.map { Duplicates.comparablePath(of: $0.url) })
-        let movedTokens = accessTokens.filter { movedPaths.contains(Duplicates.comparablePath(of: $0.fileURL)) }
-        var movedBookmarks: [UUID: ItemBookmark] = [:]
-        for item in movedItems {
-            if let bookmark = bookmarksMadeAhead[item.id] {
-                movedBookmarks[item.id] = bookmark
-            }
-        }
-        let movedLinks = itemForLink.filter { ids.contains($0.value) }
-        remove(ids, recordUndo: false)
-        onMoveToNewShelf?(self, movedItems, movedTokens, movedBookmarks, movedLinks)
+        let moved = contents.split(ids)
+        guard !moved.items.isEmpty else { return }
+        itemsChanged()
+        onMoveToNewShelf?(moved)
         Haptics.confirm()
         if items.isEmpty, !isPinned {
             close()
         }
     }
 
-    /// Drops undo access tokens no longer referenced by any item remaining in `removalHistory`.
-    private func pruneUnusedUndoTokens() {
-        guard !undoAccessTokens.isEmpty else { return }
-        let keptPaths = Set(removalHistory.referencedURLs.map { Duplicates.comparablePath(of: $0) })
-        undoAccessTokens.removeAll { !keptPaths.contains(Duplicates.comparablePath(of: $0.fileURL)) }
-    }
-
     /// Restores the most recent user removal from this shelf (⌘Z).
     func undoLastRemoval() {
         guard !isClosed else { return }
-        while let batch = removalHistory.pop() {
-            // Skip any link whose address is already back on the shelf under another file/identity.
-            let eligible = batch.filter { entry in
-                guard let key = removedLinkKeys[entry.item.id] else { return true }
-                return itemForLink[key] == nil
-            }
-            let outcome = RemovalHistory.restore(eligible, into: items)
-            let restoredIDs = Set(outcome.restored.map(\.id))
-            for entry in batch where !restoredIDs.contains(entry.item.id) {
-                removedLinkKeys.removeValue(forKey: entry.item.id)
-            }
-            guard !outcome.restored.isEmpty else {
-                pruneUnusedUndoTokens()
-                continue
-            }
-            items = outcome.items
-            let restoredPaths = Set(outcome.restored.map { Duplicates.comparablePath(of: $0.url) })
-            if !undoAccessTokens.isEmpty {
-                let returning = undoAccessTokens.filter {
-                    restoredPaths.contains(Duplicates.comparablePath(of: $0.fileURL))
-                }
-                accessTokens.append(contentsOf: returning)
-                undoAccessTokens.removeAll { restoredPaths.contains(Duplicates.comparablePath(of: $0.fileURL)) }
-            }
-            pruneUnusedUndoTokens()
-            for restored in outcome.restored {
-                if let key = removedLinkKeys.removeValue(forKey: restored.id) {
-                    itemForLink[key] = restored.id
-                }
-            }
-            shelfView.setItems(items)
-            updatePilePreviews()
-            bookmarkAhead(outcome.restored)
-            noteChange()
-            let count = outcome.restored.count
-            let message = count == 1 ? "Restored 1 item" : "Restored \(count) items"
-            if isExpanded {
-                itemList.showReport(message, isError: false)
-            } else {
-                shelfView.showNotice(message)
-            }
+        let restored = contents.undoRemoval()
+        guard !restored.isEmpty else {
+            NSSound.beep()
             return
         }
-        NSSound.beep()
+        itemsChanged(bookmarking: restored)
+        let message = restored.count == 1 ? "Restored 1 item" : "Restored \(restored.count) items"
+        if isExpanded {
+            itemList.showReport(message, isError: false)
+        } else {
+            shelfView.showNotice(message)
+        }
     }
 
     /// Pastes the clipboard's content onto this shelf (⌘V).
@@ -829,21 +696,21 @@ final class ShelfController {
 
     /// Adds items that aren't on the shelf yet. The same file, or a link to the same address, is pointed
     /// out instead of added twice (`Duplicates`).
-    private func add(_ newItems: [ShelfItem]) {
+    private func add(_ newItems: [ShelfItem], accessTokens: [SecurityScopedAccess] = []) {
         if isClosed {
             onLateItems?(self, newItems)
             return
         }
-        let sorted = Duplicates.sort(newItems, onShelf: items, links: itemForLink)
-        if !sorted.repeated.isEmpty {
-            pointOut(sorted.repeated)
-        }
-        guard !sorted.fresh.isEmpty else { return }
-        itemForLink.merge(sorted.links) { existing, _ in existing }
-        items.append(contentsOf: sorted.fresh)
+        let sorted = contents.add(newItems, accessTokens: accessTokens)
+        if !sorted.repeated.isEmpty { pointOut(sorted.repeated) }
+        if !sorted.fresh.isEmpty { itemsChanged(bookmarking: sorted.fresh) }
+    }
+
+    private func itemsChanged(bookmarking changed: [ShelfItem] = []) {
         shelfView.setItems(items)
         updatePilePreviews()
-        bookmarkAhead(sorted.fresh)
+        if items.isEmpty { collapse() }
+        bookmarkAhead(changed)
         noteChange()
     }
 
@@ -872,7 +739,7 @@ final class ShelfController {
                 else { return }
                 // Closed: it was saved with what it had, and its access is gone.
                 guard let self, !isClosed else { return }
-                bookmarksMadeAhead.merge(ItemBookmark.current(made, for: items)) { _, new in new }
+                contents.receiveBookmarks(made)
             }
         }
     }
@@ -1216,15 +1083,10 @@ extension ShelfController: ItemListViewDelegate {
     }
 
     func itemListView(_ view: ItemListView, renameItemWithID id: UUID, to name: String) throws {
-        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
-        let item = items[index]
+        guard let item = items.first(where: { $0.id == id }) else { return }
         guard item.origin == .materialized else { throw FileRename.Failure.notOwned }
         let renamed = try storage.rename(item.url, to: name)
-        items[index] = ShelfItem(id: item.id, url: renamed, origin: item.origin, linkKey: item.linkKey)
-        // Its bookmark follows the file; its name is read again, off the main thread.
-        bookmarkAhead([items[index]])
-        shelfView.setItems(items)
-        noteChange()
+        replaceItems([(id, renamed, item.origin)])
     }
 
     func itemListView(_ view: ItemListView, didDragOutItemsWithIDs ids: Set<UUID>, operation: NSDragOperation) {
@@ -1296,7 +1158,7 @@ extension ShelfController {
 
     /// Links already on the shelf, or still being fetched for it, are pointed out rather than fetched again.
     private func ingestLinks(_ urls: [URL]) {
-        let sorted = LinkIdentity.sort(urls, onShelf: itemForLink, loading: pendingLinkKeys)
+        let sorted = LinkIdentity.sort(urls, onShelf: contents.links, loading: pendingLinkKeys)
         if sorted.hasRepeats {
             pointOut(sorted.alreadyOnShelf)
         }
