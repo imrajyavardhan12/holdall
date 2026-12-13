@@ -38,7 +38,7 @@ final class FolderWatcher {
     private var watch: FolderWatch?
     /// Counts starts, so the answer to an earlier one, arriving late, is dropped.
     private var generation = 0
-    private var nextLook: Task<Void, Never>?
+    private var nextLook: (at: ContinuousClock.Instant, task: Task<Void, Never>)?
     /// The generation of the look under way. A look of an earlier one, still running, leaves this one alone.
     private var lookingGeneration: Int?
     private var needsAnotherLook = false
@@ -92,7 +92,7 @@ final class FolderWatcher {
         source?.cancel()
         source = nil
         watch = nil
-        nextLook?.cancel()
+        nextLook?.task.cancel()
         nextLook = nil
         needsAnotherLook = false
         retry?.cancel()
@@ -164,7 +164,7 @@ final class FolderWatcher {
             retry = Task { [weak self] in
                 try? await Task.sleep(for: Self.retryDelay)
                 guard !Task.isCancelled, let self, state == .missing else { return }
-                begin()
+                begin(carrying: carried)
             }
             return
         }
@@ -209,12 +209,18 @@ final class FolderWatcher {
     }
 
     private func scheduleLook(after delay: Duration) {
-        guard nextLook == nil else { return }
-        nextLook = Task { [weak self] in
-            try? await Task.sleep(for: delay)
+        // A new arrival needn't wait behind a slow retry. A burst still gets just one look.
+        let at = ContinuousClock.now + delay
+        if let nextLook {
+            guard at < nextLook.at else { return }
+            nextLook.task.cancel()
+        }
+        let task = Task { [weak self] in
+            try? await Task.sleep(until: at, clock: .continuous)
             guard !Task.isCancelled else { return }
             await self?.look()
         }
+        nextLook = (at, task)
     }
 
     private func look() async {
@@ -232,14 +238,15 @@ final class FolderWatcher {
         let result = try? await BlockingIO.fileSystem.run(until: .now + Self.deadline) {
             let listing = try FolderWatch.listing(of: location)
             var next = watch
-            let names = next.look(at: listing, time: ProcessInfo.processInfo.systemUptime) { name in
+            let time = ProcessInfo.processInfo.systemUptime
+            let names = next.look(at: listing, time: time) { name in
                 WatchedFile.read(location.appending(path: name)).map(rules.matches)
             }
-            return (next, names.map { location.appending(path: $0) })
+            return (next, names.map { location.appending(path: $0) }, next.nextLookDelay(at: time))
         }
         guard generation == self.generation else { return }
         lookingGeneration = nil
-        guard let (next, files) = result else {
+        guard let (next, files, delay) = result else {
             scheduleLook(after: .seconds(FolderWatch.settlingTime * 5))
             return
         }
@@ -248,8 +255,8 @@ final class FolderWatcher {
         if needsAnotherLook {
             needsAnotherLook = false
             scheduleLook(after: Self.gatherDelay)
-        } else if next.isWaiting {
-            scheduleLook(after: .seconds(FolderWatch.settlingTime))
+        } else if let delay {
+            scheduleLook(after: delay)
         }
     }
 }

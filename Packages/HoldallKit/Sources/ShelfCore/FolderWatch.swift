@@ -43,6 +43,14 @@ public struct FolderWatch: Sendable {
     /// grows doesn't change the folder.
     public var isWaiting: Bool { !arriving.isEmpty }
 
+    /// Give a transient metadata failure a few quick retries. If every remaining file has been stable
+    /// for five seconds, don't keep listing the entire folder every second for one unreadable file.
+    public func nextLookDelay(at time: TimeInterval) -> Duration? {
+        guard isWaiting else { return nil }
+        let recent = arriving.values.contains { time - $0.changedAt < 5 * Self.settlingTime }
+        return recent ? .seconds(Self.settlingTime) : .seconds(60)
+    }
+
     /// The new files not yet taken.
     public var arrivingNames: Set<String> { Set(arriving.keys) }
 

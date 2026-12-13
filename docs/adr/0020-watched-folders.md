@@ -40,7 +40,8 @@ Measured on 2026-11-25 with a throwaway sandboxed build under its own bundle ID,
 - **A file is taken once it has held still**: the same size and date on two looks at least a second apart
   (`FolderWatch`, `ShelfCore`, tested). While one is arriving, the folder is looked at every second. Hidden files,
   Finder's custom icon file and partial downloads are never taken, and a finished download is taken under the name it
-  is renamed to. Subfolders aren't watched.
+  is renamed to. Subfolders aren't watched. A file whose metadata couldn't be read stays pending. When only files
+  unchanged for five seconds or more are pending, retry once a minute; new folder events still take priority.
 - **Rules** (`WatchRules`): name (is, is not, contains, doesn't contain, begins with, ends with, ignoring case),
   extension (one or several), kind (picture, PDF, video, audio, document, archive, text, folder, app, from the file's
   type), size (over, under), and whether it is a screenshot. All of them, or any of them. With no rules, every new

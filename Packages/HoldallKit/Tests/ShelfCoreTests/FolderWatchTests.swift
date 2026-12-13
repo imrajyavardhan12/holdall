@@ -40,6 +40,22 @@ struct FolderWatchTests {
         #expect(!watch.isWaiting)
     }
 
+    @Test func persistentMetadataFailureBacksOffWithoutDelayingANewArrival() {
+        var watch = FolderWatch(existing: [])
+        let waiting = entry("waiting.txt")
+        _ = watch.look(at: [waiting], time: 0)
+        _ = watch.look(at: [waiting], time: 1) { _ in nil }
+        #expect(watch.nextLookDelay(at: 1) == .seconds(1))
+        _ = watch.look(at: [waiting], time: 10) { _ in nil }
+        #expect(watch.nextLookDelay(at: 10) == .seconds(60))
+
+        let both = [waiting, entry("new.txt")]
+        _ = watch.look(at: both, time: 11) { _ in nil }
+        #expect(watch.nextLookDelay(at: 11) == .seconds(1))
+        #expect(watch.look(at: both, time: 12) == ["new.txt", "waiting.txt"])
+        #expect(watch.nextLookDelay(at: 12) == nil)
+    }
+
     @Test func aFileStillGrowingWaits() {
         var watch = FolderWatch(existing: [])
         _ = watch.look(at: [entry("big.zip", size: 0)], time: 0)
