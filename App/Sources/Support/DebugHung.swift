@@ -11,8 +11,7 @@
     ///
     ///     open HoldallDebug.app --args -HoldallDebugHung YES
     ///
-    /// Only reads through `VolumeReads` hang: a read of the folder on the main thread wouldn't, so this can't tell
-    /// one exists. Those are kept out by `ThumbnailProvider` asking nothing of the disk itself.
+    /// Preview reads and bookmark batches starting on the hung volume wait until it answers.
     @MainActor
     enum DebugHung {
         static let argumentKey = "HoldallDebugHung"
@@ -137,6 +136,28 @@
             }
             let pileAfter = view.debugThumbnailCount
             step("close the list")
+            shelf.close()
+
+            // Hold back a cold bookmark batch. Neither close nor quit may bypass it with a synchronous save.
+            DebugHangingVolume.hang(hungFolder)
+            let cold = coordinator.openShelf(holding: .files([hung[0]]), at: center)
+            cold.close()
+            var quitAllowed: Bool?
+            let reply = coordinator.requestQuit { quitAllowed = $0 }
+            try? await Task.sleep(for: .milliseconds(300))
+            if cold.isClosed || !cold.isBookmarkingAhead || reply != .terminateLater || quitAllowed != nil {
+                problems.append("close or quit ran ahead of a missing bookmark")
+            }
+            step("close and quit while bookmarking")
+            DebugHangingVolume.answer()
+            for _ in 0..<50 where quitAllowed == nil {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            let saved = coordinator.recentShelves.first { $0.id == cold.id }
+            if !cold.isClosed || quitAllowed != true || saved?.items.map(\.id) != cold.items.map(\.id) {
+                problems.append("immediate close did not keep the item before quit")
+            }
+            step("finish deferred saves")
             let over = stalls.filter { $0.1 > budget }.map { "\($0.0) \(Int($0.1 / .milliseconds(1))) ms" }
             Log.app.notice(
                 "Hung check stalls: \(stalls.map { "\($0.0) \(Int($0.1 / .milliseconds(1))) ms" }.joined(separator: ", "), privacy: .public)"
@@ -153,7 +174,6 @@
                 problems.append("the pile has \(pileAfter) pictures")
             }
             if !over.isEmpty { problems.append("the main thread stalled: " + over.joined(separator: ", ")) }
-            shelf.close()
         }
     }
 #endif

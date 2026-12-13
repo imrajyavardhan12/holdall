@@ -65,12 +65,13 @@ final class ShelfController {
     private let bookmarkPolicy: BookmarkPolicy?
     /// Bookmarks made ahead for the shelf's items, off the main thread, so that pinning or closing it doesn't have to
     /// make them all at once, nor read every item's name again each time a pinned shelf is saved: a thousand took most
-    /// of a second, during which nothing answered. Whatever isn't here yet when the shelf is saved is bookmarked
-    /// then, as before.
+    /// of a second, during which nothing answered. Pinning, closing and quitting wait for these results.
     var bookmarksMadeAhead: [UUID: ItemBookmark] { contents.bookmarks }
-    /// Bookmark batches still being made (`bookmarkAhead`). A pinned shelf's save waits for them.
+    /// Bookmark batches still being made (`bookmarkAhead`). Saves wait for them, never for disk on the main thread.
     private var bookmarkingAhead = 0
     var isBookmarkingAhead: Bool { bookmarkingAhead > 0 }
+    var pinAfterBookmarks = false
+    var closeAfterBookmarks = false
     /// Pictures being made for the pile, by item.
     private var pileLoads: [UUID: Task<Void, Never>] = [:]
     /// Mouse monitors that collapse the item list on a click outside the shelf; empty while collapsed.
@@ -720,10 +721,27 @@ final class ShelfController {
     /// How long a batch may take; on the startup disk one takes about a tenth of a second.
     private static let bookmarkDeadline: Duration = .seconds(20)
 
-    /// Makes `newItems`' bookmarks off the main thread (`bookmarksMadeAhead`), while their files are within reach
-    /// through this shelf's access. One that can't be made is left for the save to try.
+    /// Retry a missing bookmark on the next explicit save, not in a loop when a drive is unreachable.
+    func needsBookmarksForSave() -> Bool {
+        guard !items.isEmpty else { return false }
+        if !isBookmarkingAhead, !pinAfterBookmarks, !closeAfterBookmarks, contents.bookmarks.count < items.count {
+            bookmarkAhead(items)
+        }
+        if isBookmarkingAhead { shelfView.showNotice("Saving…") }
+        return isBookmarkingAhead
+    }
+
+    func reportMissingBookmark() {
+        if isExpanded {
+            itemList.showReport("Can’t save. Reconnect the file or remove it.", isError: true)
+        } else {
+            shelfView.showNotice("File unavailable")
+        }
+    }
+
+    /// Makes bookmarks while their files are within reach through this shelf's access.
     private func bookmarkAhead(_ newItems: [ShelfItem]) {
-        // One made where the item no longer is (renamed) would have its name read again at every save.
+        // A bookmark made before a move is only a fallback.
         let missing = newItems.filter { bookmarksMadeAhead[$0.id]?.isCurrent(for: $0) != true }
         guard let policy = bookmarkPolicy, !missing.isEmpty else { return }
         bookmarkingAhead += 1
@@ -731,11 +749,16 @@ final class ShelfController {
             defer { self?.finishedBookmarkingAhead() }
             for start in stride(from: 0, to: missing.count, by: Self.bookmarkBatch) {
                 let batch = Array(missing[start..<min(start + Self.bookmarkBatch, missing.count)])
-                // A drive that doesn't answer: the rest is left for the save, rather than taking turn after turn.
+                // Don't queue more work on a drive that has stopped answering.
                 guard
                     let made = try? await BlockingIO.fileSystem.run(
                         until: .now + Self.bookmarkDeadline,
-                        { ArchivedShelf.Item.bookmarks(for: batch, policy: policy) })
+                        {
+                            #if DEBUG
+                                if let first = batch.first { DebugHangingVolume.pause(reading: first.url) }
+                            #endif
+                            return ArchivedShelf.Item.bookmarks(for: batch, policy: policy)
+                        })
                 else { return }
                 // Closed: it was saved with what it had, and its access is gone.
                 guard let self, !isClosed else { return }

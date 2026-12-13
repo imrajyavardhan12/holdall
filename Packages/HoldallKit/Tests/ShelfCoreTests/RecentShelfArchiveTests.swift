@@ -191,6 +191,20 @@ struct RecentShelfArchiveTests {
         #expect(archive.shelves.first?.items.map(\.displayName) == ["late.txt"])
     }
 
+    @Test func lateItemsUseOnlyTheBookmarksPreparedWhileTheyWereReachable() throws {
+        let archive = makeArchive()
+        let id = UUID()
+        let first = ShelfItem(url: try scratch.makeFile(named: "first.txt"), origin: .userFile)
+        let late = ShelfItem(url: try scratch.makeFile(named: "late.txt"), origin: .userFile)
+        let skipped = ShelfItem(url: try scratch.makeFile(named: "skipped.txt"), origin: .userFile)
+        let made = ArchivedShelf.Item.bookmarks(for: [first, late], policy: .plain)
+        try FileManager.default.removeItem(at: first.url)
+        try FileManager.default.removeItem(at: late.url)
+        #expect(try archive.add([first], toShelf: id, prepared: made).isEmpty)
+        #expect(try archive.add([late, skipped], toShelf: id, prepared: made) == [skipped])
+        #expect(archive.shelves.first?.items.map(\.id) == [first.id, late.id])
+    }
+
     @Test func lateItemsAlreadyKeptAreNotAddedTwice() throws {
         let archive = makeArchive()
         let item = ShelfItem(url: try scratch.makeFile(named: "a.txt"), origin: .userFile)
@@ -359,6 +373,19 @@ struct RecentShelfArchiveTests {
         let saved = try #require(try archive.archive(items: [early, late], known: ahead))
 
         #expect(saved.items.map(\.id) == [early.id, late.id])
+    }
+
+    @Test func aPreparedSaveCannotFallBackToOpeningFilesOrPartiallyReplaceRecent() throws {
+        let archive = makeArchive()
+        let first = ShelfItem(url: try scratch.makeFile(named: "first.txt"), origin: .userFile)
+        let second = ShelfItem(url: try scratch.makeFile(named: "second.txt"), origin: .userFile)
+        let saved = try #require(try archive.archive(items: [first]))
+        let known = ArchivedShelf.Item.bookmarks(for: [first], policy: .plain)
+        // The second file is readable but has no bookmark yet. A UI save must wait, never make one here.
+        #expect(throws: ItemBookmark.NotPrepared.self) {
+            try archive.archive(id: saved.id, items: [first, second], known: known, preparedOnly: true)
+        }
+        #expect(archive.shelves == [saved])
     }
 
     @Test func aBookmarkMadeAheadTakesTheNameItsItemHasNow() throws {

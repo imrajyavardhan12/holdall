@@ -481,6 +481,30 @@ struct PinnedShelfStoreTests {
 
     // MARK: Bookmarks made ahead
 
+    @Test func preparedPinCanSaveAFallbackButCannotReadItsDestinationOrLoseANewItem() throws {
+        let store = makeStore()
+        let id = UUID()
+        let item = ShelfItem(url: try scratch.makeFile(named: "source.txt"), origin: .userFile)
+        var contents = ShelfContents([item])
+        contents.receiveBookmarks(ArchivedShelf.Item.bookmarks(for: contents.items, policy: .plain))
+        let moved = scratch.url.appendingPathComponent("moved.txt")
+        try FileManager.default.moveItem(at: item.url, to: moved)
+        _ = contents.replace([(item.id, moved, .userFile)])
+        // The destination is readable, but preparation has not finished. The pin must use the fallback.
+        let saved = try store.save(
+            id: id, label: ShelfLabel(), items: contents.items, placement: nil, isOpen: true,
+            known: contents.bookmarks, preparedOnly: true)
+        #expect(saved.shelf.items.first?.movedTo == moved.path)
+
+        let new = ShelfItem(url: try scratch.makeFile(named: "new.txt"), origin: .userFile)
+        #expect(throws: ItemBookmark.NotPrepared.self) {
+            try store.save(
+                id: id, label: ShelfLabel(), items: contents.items + [new], placement: nil, isOpen: false,
+                known: contents.bookmarks, preparedOnly: true)
+        }
+        #expect(try reloaded().shelf(id: id) == saved.shelf)
+    }
+
     @Test func pinningUsesBookmarksMadeAhead() throws {
         // A thousand items bookmarked as the shelf was pinned froze it for most of a second.
         let file = try scratch.makeFile(named: "report.pdf")

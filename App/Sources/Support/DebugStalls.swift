@@ -100,6 +100,17 @@
                 }
                 // A copy: the steps below are passed to `measure`, which changes `self`.
                 let coordinator = coordinator
+                let cold = coordinator.openShelf(at: center)
+                await measure("drop and close immediately", settling: 3) {
+                    cold.ingest(.files(files))
+                    cold.close()
+                }
+                let kept = coordinator.recentShelves.first { $0.id == cold.id }?.items.count
+                if !cold.isClosed || kept != files.count {
+                    Log.app.error("Stall check UNEXPECTED: immediate close did not save every file")
+                }
+                coordinator.removeRecent(id: cold.id)
+
                 var shelf: ShelfController?
                 await measure("drop \(files.count) files", settling: 2) {
                     shelf = coordinator.openShelf(holding: .files(files), at: center)

@@ -86,6 +86,11 @@
                         && newest()?.items.first?.origin == .materialized)
                 newest()?.close()
 
+                // The previous closes wait for the files' bookmarks. Count new shelves only once those settle.
+                for _ in 0..<100 where opened() != 0 {
+                    try? await Task.sleep(for: .milliseconds(20))
+                }
+                check("shelves closed after their files were bookmarked", opened() == 0)
                 add.items = []
                 let before = opened()
                 let nothing = await message { _ = try await add.perform() }

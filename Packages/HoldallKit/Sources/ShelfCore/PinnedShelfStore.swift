@@ -109,10 +109,11 @@ public final class PinnedShelfStore {
     /// The file is written first: if that fails, nothing changes.
     ///
     /// - Parameter known: Bookmarks made ahead for the shelf's items, including moves to a new destination.
+    /// - Parameter preparedOnly: Do not consult an item's volume. Refuse an incomplete save before changing the pin.
     @discardableResult
     public func save(
         id: UUID, label: ShelfLabel, items: [ShelfItem], placement: PinnedShelf.Placement?, isOpen: Bool,
-        known: [UUID: ItemBookmark] = [:]
+        known: [UUID: ItemBookmark] = [:], preparedOnly: Bool = false
     ) throws -> Saved {
         // Saved items of the shelf, or of its earlier pinning this session when it was unpinned since.
         let previous = (shelf(id: id)?.items ?? []) + (unpinned[id] ?? [])
@@ -124,7 +125,9 @@ public final class PinnedShelfStore {
         var unsaved: [ShelfItem] = []
         for item in items {
             let previous = fresh[item.id] ?? byID[item.id]
-            if let new = ArchivedShelf.Item.saving(item, known: known, policy: policy, previous: previous) {
+            if let new = try ArchivedShelf.Item.saving(
+                item, known: known, policy: preparedOnly ? nil : policy, previous: previous)
+            {
                 saved.append(new)
             } else {
                 unsaved.append(item)
@@ -160,7 +163,7 @@ public final class PinnedShelfStore {
         for item in unavailable {
             let sameItem = saved.contains { $0.id != nil && $0.id == item.id }
             let sameFile =
-                item.referencedFile(policy: policy).map { paths.contains(Self.comparablePath(of: $0)) } ?? false
+                item.recordedLocation.map { paths.contains(Self.comparablePath(of: $0)) } ?? false
             guard !sameItem, !sameFile else { continue }
             stillAway.append(item)
             var anchor: Int?
@@ -176,17 +179,15 @@ public final class PinnedShelfStore {
     /// Adds items that arrived after a pinned shelf was hidden (a file promise) to it as saved, keeping
     /// everything else. A shelf no longer pinned isn't pinned again: its items come back unsaved.
     /// - Returns: The items not saved.
-    public func add(_ items: [ShelfItem], toShelf id: UUID) throws -> [ShelfItem] {
+    public func add(
+        _ items: [ShelfItem], toShelf id: UUID, prepared: [UUID: ItemBookmark]? = nil
+    ) throws -> [ShelfItem] {
         guard let index = shelves.firstIndex(where: { $0.id == id }) else { return items }
+        let (added, unsaved) = ArchivedShelf.Item.additions(
+            items, to: shelves[index].items, prepared: prepared, policy: policy)
+        guard !added.isEmpty else { return unsaved }
         var updated = shelves
-        var unsaved: [ShelfItem] = []
-        for item in items where !updated[index].items.contains(where: { $0.id == item.id }) {
-            if let new = ArchivedShelf.Item.bookmarking(item, policy: policy) {
-                updated[index].items.append(new)
-            } else {
-                unsaved.append(item)
-            }
-        }
+        updated[index].items += added
         try write(updated)
         shelves = updated
         return unsaved

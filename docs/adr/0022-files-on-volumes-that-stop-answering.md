@@ -62,8 +62,8 @@ Measured on 2026-11-30, macOS 27.2:
   badge) replaces it. On the startup disk that takes milliseconds.
 - One more lane: the four `BlockingIO` lanes now total 40 threads of Dispatch's few dozen. Three volumes that
   stop answering at once take all six `fileLooks` threads, and pictures of files elsewhere wait until one answers.
-- The check can only make reads through `VolumeReads` block: a read added on the main thread wouldn't hang in it.
-  Such reads are kept out by `ThumbnailProvider`, the only place shelves get pictures from.
+- The check blocks reads through `VolumeReads` and bookmark batches (ADR 0024). It cannot intercept arbitrary
+  filesystem calls. Rendering uses `ThumbnailProvider`, and saves use prepared bookmarks only.
 
 ## Not covered
 
