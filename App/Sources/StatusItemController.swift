@@ -222,7 +222,9 @@ final class StatusItemController: NSObject {
     }
 
     @objc private func quit() {
-        NSApp.terminate(nil)
+        // AppKit waits in a nested event loop for a deferred quit. Return from the current action first
+        // so a caller on the main queue can't block the bookmark tasks that must reply.
+        NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0)
     }
 
     #if DEBUG

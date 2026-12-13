@@ -17,7 +17,9 @@ stalled the UI for 830 ms. Even a single network file can take minutes.
   when both were requested. A new item with no bookmark at all prevents a partial write; leave the
   shelf open and retry on the next explicit save. This supersedes skipping such items in ADR 0010.
 - Quit uses AppKit's deferred termination reply when bookmarks are in flight. Only quit once every
-  shelf closed successfully. A pinned shelf saved at quit still reopens on launch.
+  shelf closed successfully. A pinned shelf saved at quit still reopens on launch. The menu schedules
+  termination on the next run-loop turn: calling `terminate` inside a main-queue task enters AppKit's
+  termination loop without releasing that queue, so bookmark completions cannot deliver the reply.
 - Reopening Recent doesn't consume an unresolved move fallback. If only part of a shelf opens, leave
   the unresolved moves in its place with a separate ID, so closing the open part cannot overwrite them.
   The existing rule for ordinary missing files is unchanged.
