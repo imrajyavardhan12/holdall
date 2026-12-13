@@ -561,7 +561,10 @@ final class ItemListView: NSView {
 
             titleField.centerXAnchor.constraint(equalTo: header.centerXAnchor).withPriority(.defaultLow),
             titleField.centerYAnchor.constraint(equalTo: collapseButton.centerYAnchor),
-            titleField.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 6),
+            // Gives way before the window does: the header is wider than the collapsed shelf, which the hidden list
+            // still fills, and held it 13 points too wide.
+            titleField.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 6)
+                .withPriority(.dragThatCannotResizeWindow),
             titleField.trailingAnchor.constraint(lessThanOrEqualTo: filterButton.leadingAnchor, constant: -6),
 
             filterButton.centerYAnchor.constraint(equalTo: collapseButton.centerYAnchor),

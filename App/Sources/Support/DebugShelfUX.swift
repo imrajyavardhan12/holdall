@@ -103,6 +103,11 @@
                     "single=\(singleMatch.count), multi=\(multiTermMatch.count), restored=\(restoredCount)")
 
                 shelf.collapse()
+                try? await Task.sleep(for: .seconds(0.6))
+                let size = shelf.debugShelfView?.window?.frame.size ?? .zero
+                check(
+                    "closing the list restores the shelf's size", size == ShelfController.size,
+                    "\(Int(size.width))x\(Int(size.height))")
                 shelf.close()
 
                 // 5. Menu-bar icon overlay, menu rebuild, and drop-to-open-shelf.
