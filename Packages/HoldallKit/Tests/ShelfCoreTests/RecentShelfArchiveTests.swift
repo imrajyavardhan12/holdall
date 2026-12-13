@@ -375,6 +375,28 @@ struct RecentShelfArchiveTests {
         #expect(saved.items.map(\.id) == [early.id, late.id])
     }
 
+    @Test func quittingWithAnUnpreparedItemDoesNotConsumeOtherShelvesBeforeConfirmation() throws {
+        let archive = makeArchive()
+        let first = ShelfItem(url: try scratch.makeFile(named: "first.txt"), origin: .userFile)
+        let other = ShelfItem(url: try scratch.makeFile(named: "other.txt"), origin: .userFile)
+        let missing = ShelfItem(url: scratch.url.appendingPathComponent("gone.txt"), origin: .userFile)
+        let known = ArchivedShelf.Item.bookmarks(for: [first, other], policy: .plain)
+        let earlier = try #require(try archive.archive(items: [first]))
+        let closing = [
+            (id: UUID(), label: ShelfLabel(), items: [first], known: known),
+            (id: UUID(), label: ShelfLabel(name: "Keep"), items: [other, missing], known: known),
+        ]
+        #expect(throws: ItemBookmark.NotPrepared.self) { try archive.archiveOnQuit(closing) }
+        try archive.load()
+        #expect(archive.shelves == [earlier])
+
+        try archive.archiveOnQuit(closing, skippingUnprepared: true)
+        try archive.load()
+        #expect(archive.shelves.map(\.id) == [closing[1].id, closing[0].id, earlier.id])
+        #expect(archive.shelves.first?.items.map(\.id) == [other.id])
+        #expect(archive.shelves.first?.label?.name == "Keep")
+    }
+
     @Test func aPreparedSaveCannotFallBackToOpeningFilesOrPartiallyReplaceRecent() throws {
         let archive = makeArchive()
         let first = ShelfItem(url: try scratch.makeFile(named: "first.txt"), origin: .userFile)

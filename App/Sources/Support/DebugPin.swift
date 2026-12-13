@@ -83,7 +83,7 @@
                 try? await Task.sleep(for: .seconds(0.5))
                 report("items moved away (items=0 showing=true)")
 
-                coordinator.closeAll(quitting: true)
+                _ = coordinator.requestQuit { _ in }
                 try? await Task.sleep(for: .seconds(0.5))
                 report("quitting (saved=open, to show at launch)")
                 coordinator.reopenPinnedShelves()

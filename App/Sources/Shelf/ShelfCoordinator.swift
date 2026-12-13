@@ -26,8 +26,32 @@ final class ShelfCoordinator {
     /// Called when the first shelf opens, and when the last one closes.
     var onOpenShelvesChange: (() -> Void)?
     private var cleanupTask: Task<Void, Never>?
-    /// Set while the app quits: pinned shelves closing now stay open, to show again at the next launch.
-    private var isQuitting = false
+
+    enum QuitProblem { case missingItems, writeFailed }
+    enum QuitChoice { case retry, cancel, quit }
+
+    var decideQuit: (QuitProblem) -> QuitChoice = { problem in
+        let alert = NSAlert()
+        alert.messageText = "Quit without saving all shelf changes?"
+        switch problem {
+        case .missingItems:
+            alert.informativeText =
+                "Some files are unavailable. Reconnect their drive and retry, or quit without keeping those items."
+        case .writeFailed:
+            alert.informativeText =
+                "Holdall couldn’t write its shelf data. Check available disk space and retry. If you quit now, unsaved changes will be lost."
+        }
+        alert.addButton(withTitle: "Retry")
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Quit Anyway").hasDestructiveAction = true
+        NSApp.activate()
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: return .retry
+        case .alertThirdButtonReturn: return .quit
+        default: return .cancel
+        }
+    }
+
     private var preparingLateItems = 0
     private var quitReply: ((Bool) -> Void)?
     /// Pinned shelves changed since they were last saved. Saved once the current burst of changes is over (the
@@ -439,15 +463,12 @@ final class ShelfCoordinator {
         }
     }
 
+    // MARK: Quitting
+
     /// Let AppKit keep servicing the main loop until in-flight bookmark reads finish or time out.
     func requestQuit(reply: @escaping (Bool) -> Void) -> NSApplication.TerminateReply {
-        for shelf in shelves { _ = shelf.needsBookmarksForSave() }
-        if preparingSaves {
-            quitReply = reply
-            return .terminateLater
-        }
-        closeAll(quitting: true)
-        return shelves.isEmpty ? .terminateNow : .terminateCancel
+        for shelf in shelves { shelf.prepareForQuit() }
+        return continueQuit(reply: reply)
     }
 
     private var preparingSaves: Bool {
@@ -457,26 +478,65 @@ final class ShelfCoordinator {
     private func finishQuitIfReady() {
         guard let reply = quitReply, !preparingSaves else { return }
         quitReply = nil
-        closeAll(quitting: true)
-        reply(shelves.isEmpty)
+        let decision = continueQuit(reply: reply)
+        if decision != .terminateLater { reply(decision == .terminateNow) }
     }
 
-    /// Closes every shelf. Pinned shelves are hidden, unless the app is quitting: those show again at the next launch.
-    func closeAll(quitting: Bool = false) {
-        isQuitting = quitting
-        defer { isQuitting = false }
-        // Shelves still being shown never will be now.
-        if quitting {
-            for id in Array(waitingContent.keys) {
-                dropWaitingContent(for: id)
+    private func continueQuit(reply: @escaping (Bool) -> Void) -> NSApplication.TerminateReply {
+        var accepted: QuitProblem?
+        while !preparingSaves {
+            guard let problem = saveForQuit(accepting: accepted) else {
+                for id in Array(waitingContent.keys) { dropWaitingContent(for: id) }
+                for shelf in shelves { shelf.finishClose() }
+                return .terminateNow
+            }
+            switch decideQuit(problem) {
+            case .cancel: return .terminateCancel
+            case .retry:
+                accepted = nil
+                for shelf in shelves { shelf.prepareForQuit() }
+            case .quit:
+                // Recheck live shelves after the modal alert. Consent to skip missing items isn't
+                // consent to lose a whole archive if the write itself fails.
+                accepted = problem
             }
         }
-        // Closing mutates `shelves` through `onClose`, so iterate over a copy.
-        for shelf in shelves {
-            // Quitting can't wait for an action: the shelf is saved as it is (`ShelfController.close`).
-            shelf.close(waitingForActions: !quitting)
-        }
+        quitReply = reply
+        return .terminateLater
     }
+
+    /// Pins are saved as open. Write Recent last, in one transaction, so Cancel never leaves
+    /// a still-open shelf in Recent. Even on Quit Anyway, save everything we can.
+    private func saveForQuit(accepting loss: QuitProblem?) -> QuitProblem? {
+        var problem: QuitProblem?
+        for shelf in shelves where shelf.isPinned {
+            guard let saved = save(shelf) else {
+                problem = .writeFailed
+                continue
+            }
+            if !saved.unsaved.isEmpty, problem == nil { problem = .missingItems }
+        }
+        let recent = shelves.filter { !$0.isPinned && !$0.items.isEmpty }
+        if archive == nil, !recent.isEmpty { problem = .writeFailed }
+        if loss != .writeFailed, problem != loss, let problem { return problem }
+        do {
+            try archive?.archiveOnQuit(
+                recent.map { ($0.id, $0.label, $0.items, $0.bookmarksMadeAhead) },
+                skippingUnprepared: loss != nil)
+        } catch is ItemBookmark.NotPrepared {
+            return .missingItems
+        } catch {
+            Log.shelf.error("Could not save Recent at quit: \(error.logCode, privacy: .public)")
+            if loss != .writeFailed { return .writeFailed }
+        }
+        return nil
+    }
+
+    func closeAll() {
+        for shelf in shelves { shelf.close() }
+    }
+
+    // MARK: Shelf lifecycle
 
     private func makeShelf(
         id: UUID = UUID(), contents: ShelfContents = ShelfContents(), label: ShelfLabel = ShelfLabel()
@@ -637,7 +697,7 @@ final class ShelfCoordinator {
             }
             shelf.isPinned = true
             // Pinned only once saved: a shelf the user believes kept must survive a relaunch.
-            shelf.isPinned = save(shelf)
+            shelf.isPinned = save(shelf) != nil
             if !shelf.isPinned {
                 NSSound.beep()
             }
@@ -675,36 +735,33 @@ final class ShelfCoordinator {
         }
     }
 
-    /// Saves a pinned shelf as it is now. Returns whether it was saved.
+    /// An open pin may have unsaved items. A hidden pin must be complete.
     @discardableResult
-    private func save(_ shelf: ShelfController, isOpen: Bool = true) -> Bool {
-        guard let pinned, shelf.isPinned else { return false }
+    private func save(_ shelf: ShelfController, isOpen: Bool = true) -> PinnedShelfStore.Saved? {
+        guard let pinned, shelf.isPinned else { return nil }
         do {
             let saved = try pinned.save(
                 id: shelf.id, label: shelf.label, items: shelf.items, placement: shelf.placement, isOpen: isOpen,
                 known: shelf.bookmarksMadeAhead, preparedOnly: true)
             shelf.unavailableItemCount = pinned.unavailableCount(id: shelf.id)
-            if !saved.unsaved.isEmpty {
-                shelf.reportMissingBookmark()
-                return !isQuitting
-            }
-            return true
+            if !saved.unsaved.isEmpty { shelf.reportMissingBookmark() }
+            return saved
         } catch {
             if error is ItemBookmark.NotPrepared { shelf.reportMissingBookmark() }
             Log.shelf.error("Could not save pinned shelf: \(error.logCode, privacy: .public)")
-            return false
+            return nil
         }
     }
 
-    /// A failed save leaves the shelf open, including at quit. Never let cleanup take the only copy.
+    /// Ordinary close never discards an unsaved item.
     private func mayClose(_ shelf: ShelfController) -> Bool {
-        if !isQuitting, shelf.needsBookmarksForSave() {
+        if shelf.needsBookmarksForSave() {
             shelf.closeAfterBookmarks = true
             return false
         }
         if shelf.isPinned {
             unsavedShelves.remove(shelf.id)
-            guard save(shelf, isOpen: isQuitting) else {
+            guard save(shelf, isOpen: false) != nil else {
                 NSSound.beep()
                 return false
             }

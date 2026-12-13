@@ -302,14 +302,39 @@ public final class RecentShelfArchive {
         -> ArchivedShelf?
     {
         guard !saved.isEmpty else { return nil }
+        let shelf = Self.entry(id: id, saved: saved, label: label, closedAt: closedAt)
+        try prepend([shelf])
+        return shelf
+    }
+
+    private static func entry(id: UUID, saved: [ArchivedShelf.Item], label: ShelfLabel, closedAt: Date) -> ArchivedShelf
+    {
         // ISO 8601 stores whole seconds; truncate now so in-memory and reloaded values match.
         let storedDate = Date(timeIntervalSince1970: closedAt.timeIntervalSince1970.rounded(.down))
-        let shelf = ArchivedShelf(
-            id: id, closedAt: storedDate, items: saved, label: label.isEmpty ? nil : label)
-        var next = shelves.filter { $0.id != id }
-        next.insert(shelf, at: 0)
+        return ArchivedShelf(id: id, closedAt: storedDate, items: saved, label: label.isEmpty ? nil : label)
+    }
+
+    private func prepend(_ entries: [ArchivedShelf]) throws {
+        guard !entries.isEmpty else { return }
+        let ids = Set(entries.map(\.id))
+        let next = entries + shelves.filter { !ids.contains($0.id) }
         try save(Array(next.prefix(capacity)))
-        return shelf
+    }
+
+    /// One atomic write, newest shelf first. Cancel must not leave a still-open shelf in Recent.
+    /// Only explicit permission to quit without unsaved items allows dropping a missing bookmark.
+    public func archiveOnQuit(
+        _ closing: [(id: UUID, label: ShelfLabel, items: [ShelfItem], known: [UUID: ItemBookmark])],
+        skippingUnprepared: Bool = false
+    ) throws {
+        let now = Date()
+        let entries = try closing.reversed().compactMap { shelf -> ArchivedShelf? in
+            let saved = shelf.items.compactMap { ArchivedShelf.Item.saving($0, known: shelf.known, policy: nil) }
+            if !skippingUnprepared, saved.count != shelf.items.count { throw ItemBookmark.NotPrepared() }
+            guard !saved.isEmpty else { return nil }
+            return Self.entry(id: shelf.id, saved: saved, label: shelf.label, closedAt: now)
+        }
+        try prepend(entries)
     }
 
     /// Adds items that arrived after their shelf closed (a link preview, a file promise) to it, where it is in the

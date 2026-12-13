@@ -243,21 +243,26 @@ final class ShelfController {
         }
     }
 
-    /// Closes the shelf. An action running is stopped first: compressing at once; copies, moves and the Trash after
-    /// the item they're on, the shelf closing once they have, so it's saved with where its items went. Quitting
-    /// can't wait, so a move then may leave an item saved where it was.
-    func close(waitingForActions: Bool = true) {
+    func close() {
         guard !isClosed else { return }
         if actions.isRunning {
             actions.cancel()
-            if waitingForActions {
-                closesWhenActionEnds = true
-                return
-            }
+            closesWhenActionEnds = true
+            return
         }
-        // A name being typed is kept, and saved with the rest.
         shelfView.finishRenaming()
         guard shouldClose?(self) ?? true else { return }
+        finishClose()
+    }
+
+    func prepareForQuit() {
+        shelfView.finishRenaming()
+        _ = needsBookmarksForSave()
+    }
+
+    /// Ordinary close has saved this shelf; quit has made a single decision for every window.
+    func finishClose() {
+        if actions.isRunning { actions.cancel() }
         isClosed = true
         let panel = self.panel
         NSAnimationContext.runAnimationGroup { context in
