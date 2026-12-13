@@ -194,19 +194,23 @@
             pin.label = ShelfLabel(name: "Updated")
             // The background bookmark task cannot start until we yield.
             try fm.removeItem(at: temporary)
+            pin.close()
+            for _ in 0..<50 where pins.shelf(id: pin.id)?.items.count != 1 {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            try pins.load()
+            let saved = pins.shelf(id: pin.id)
+            check(
+                "a refused hide still saves healthy pinned items",
+                saved?.isOpen == true && saved?.items.count == 1 && saved?.label.name == "Updated"
+                    && pin.items.count == 2 && !pin.isClosed, "saved=\(saved?.items.count ?? 0)")
             let cancel = await quit([.cancel])
             try recent.load()
-            try pins.load()
             check(
                 "cancel quit preserves all open shelves",
                 cancel == (false, [.missingItems])
                     && !healthy.isClosed && !mixed.isClosed && !pin.isClosed && recent.shelves.isEmpty,
                 "open=\(coordinator.debugOpenShelves.count)")
-            let saved = pins.shelf(id: pin.id)
-            check(
-                "a missing item does not stop pin saves",
-                saved?.items.count == 1
-                    && saved?.label.name == "Updated" && pin.items.count == 2, "saved=\(saved?.items.count ?? 0)")
 
             // An independent write failure still needs consent after accepting a missing item.
             try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
@@ -246,6 +250,44 @@
             check(
                 "quit waits for mixed file drops",
                 immediate == (true, []) && counts == [2, 2], "saved=\(counts)")
+
+            // A move succeeded, but the destination was unavailable during the first bookmark attempt.
+            let source = root.appendingPathComponent("source.txt")
+            let destination = root.appendingPathComponent("destination.txt")
+            try Data("original".utf8).write(to: source)
+            let moving = coordinator.openShelf(holding: .files([source]), at: center)
+            for _ in 0..<100 where moving.isPreparingSave { try? await Task.sleep(for: .milliseconds(20)) }
+            guard let item = moving.items.first else {
+                return check("move fixture", false, "missing")
+            }
+            try fm.removeItem(at: source)
+            moving.debugActions.replaceItems([(item.id, destination, .userFile)])
+            for _ in 0..<100 where moving.isPreparingSave { try? await Task.sleep(for: .milliseconds(20)) }
+            try Data("original".utf8).write(to: destination)
+            let moved = await quit([])
+            try recent.load()
+            let savedMove = recent.shelves.first
+            let result = try await BlockingIO.fileSystem.run {
+                savedMove.map { RecentShelfArchive.resolve($0, policy: .securityScoped, mounts: false) }
+            }
+            check(
+                "quit retries the destination after a move",
+                moved == (true, [])
+                    && result?.items.first?.url.lastPathComponent == destination.lastPathComponent,
+                "recovered=\(result?.items.count ?? 0)")
+
+            // Accepting a pin write failure doesn't authorize skipping unprepared items in Recent.
+            let retained = coordinator.openShelf(at: center)
+            retained.onPinChange?(retained, true)
+            let unavailable = coordinator.openShelf(holding: .files([source]), at: center)
+            try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: root.path)
+            let missingAfterWrite = await quit([.quit, .cancel])
+            try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
+            check(
+                "warn about missing items even after a write failure",
+                missingAfterWrite == (false, [.writeFailed, .missingItems]) && !unavailable.isClosed,
+                "prompts=\(missingAfterWrite.1.count)")
+            _ = await quit([.quit])
         }
     }
 #endif

@@ -483,7 +483,7 @@ final class ShelfCoordinator {
     }
 
     private func continueQuit(reply: @escaping (Bool) -> Void) -> NSApplication.TerminateReply {
-        var accepted: QuitProblem?
+        var accepted: Set<QuitProblem> = []
         while !preparingSaves {
             guard let problem = saveForQuit(accepting: accepted) else {
                 for id in Array(waitingContent.keys) { dropWaitingContent(for: id) }
@@ -493,12 +493,11 @@ final class ShelfCoordinator {
             switch decideQuit(problem) {
             case .cancel: return .terminateCancel
             case .retry:
-                accepted = nil
+                accepted.removeAll()
                 for shelf in shelves { shelf.prepareForQuit() }
             case .quit:
-                // Recheck live shelves after the modal alert. Consent to skip missing items isn't
-                // consent to lose a whole archive if the write itself fails.
-                accepted = problem
+                // Recheck live shelves after the modal alert. Consent applies only to this kind of loss.
+                accepted.insert(problem)
             }
         }
         quitReply = reply
@@ -507,27 +506,27 @@ final class ShelfCoordinator {
 
     /// Pins are saved as open. Write Recent last, in one transaction, so Cancel never leaves
     /// a still-open shelf in Recent. Even on Quit Anyway, save everything we can.
-    private func saveForQuit(accepting loss: QuitProblem?) -> QuitProblem? {
+    private func saveForQuit(accepting loss: Set<QuitProblem>) -> QuitProblem? {
         var problem: QuitProblem?
         for shelf in shelves where shelf.isPinned {
             guard let saved = save(shelf) else {
-                problem = .writeFailed
+                if !loss.contains(.writeFailed) { problem = .writeFailed }
                 continue
             }
-            if !saved.unsaved.isEmpty, problem == nil { problem = .missingItems }
+            if !saved.unsaved.isEmpty, !loss.contains(.missingItems), problem == nil { problem = .missingItems }
         }
         let recent = shelves.filter { !$0.isPinned && !$0.items.isEmpty }
-        if archive == nil, !recent.isEmpty { problem = .writeFailed }
-        if loss != .writeFailed, problem != loss, let problem { return problem }
+        if archive == nil, !recent.isEmpty, !loss.contains(.writeFailed) { return .writeFailed }
+        if let problem { return problem }
         do {
             try archive?.archiveOnQuit(
                 recent.map { ($0.id, $0.label, $0.items, $0.bookmarksMadeAhead) },
-                skippingUnprepared: loss != nil)
+                skippingUnprepared: loss.contains(.missingItems))
         } catch is ItemBookmark.NotPrepared {
             return .missingItems
         } catch {
             Log.shelf.error("Could not save Recent at quit: \(error.logCode, privacy: .public)")
-            if loss != .writeFailed { return .writeFailed }
+            if !loss.contains(.writeFailed) { return .writeFailed }
         }
         return nil
     }
@@ -760,11 +759,12 @@ final class ShelfCoordinator {
             return false
         }
         if shelf.isPinned {
-            unsavedShelves.remove(shelf.id)
             guard save(shelf, isOpen: false) != nil else {
                 NSSound.beep()
                 return false
             }
+            // A refused hide still needs the open pin's pending autosave.
+            unsavedShelves.remove(shelf.id)
             return true
         }
         guard !shelf.items.isEmpty, let archive else { return true }

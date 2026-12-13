@@ -17,12 +17,13 @@ stalled the UI for 830 ms. Even a single network file can take minutes.
   bookmark batches while retaining access to the items. Pin before close
   when both were requested. An open pin saves the other items, label and placement even when a new
   file has no bookmark. Keep the unsaved item visible and report the failure. Closing or hiding still
-  needs a complete save; retry on the next explicit save.
+  needs a complete save. A refused hide leaves the open save pending. The next explicit save retries
+  missing bookmarks and old ones standing in for moved items.
 - Quit uses AppKit's deferred termination reply when bookmarks are in flight. Save pins as open,
   then save the regular shelves to Recent in one atomic write. Don't close any windows before a
   successful save or explicit confirmation. Retry prepares missing bookmarks again. Cancel leaves
-  the shelves open. Quit Anyway saves what it can; accepting missing files doesn't suppress a later
-  warning if the archive itself can't be written.
+  the shelves open. Quit Anyway saves what it can. Accepting one problem (a missing file or an
+  unwritable store) never suppresses a warning about the other.
 - A pinned shelf saved at quit still reopens on launch. The menu schedules
   termination on the next run-loop turn: calling `terminate` inside a main-queue task enters AppKit's
   termination loop without releasing that queue, so bookmark completions cannot deliver the reply.

@@ -727,9 +727,9 @@ final class ShelfController {
     /// How long a batch may take; on the startup disk one takes about a tenth of a second.
     private static let bookmarkDeadline: Duration = .seconds(20)
 
-    /// Retry a missing bookmark on the next explicit save, not in a loop when a drive is unreachable.
+    /// Retry missing and outdated bookmarks once on each explicit save, never in the completion callback.
     func needsBookmarksForSave() -> Bool {
-        if !isPreparingSave, !pinAfterBookmarks, !closeAfterBookmarks, contents.bookmarks.count < items.count {
+        if !isPreparingSave, !pinAfterBookmarks, !closeAfterBookmarks {
             bookmarkAhead(items)
         }
         if isPreparingSave { shelfView.showNotice("Saving…") }
