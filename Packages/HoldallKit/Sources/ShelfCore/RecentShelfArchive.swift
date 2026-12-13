@@ -37,7 +37,9 @@ extension ArchivedShelf.Item {
     public static func bookmarks(for items: [ShelfItem], policy: BookmarkPolicy) -> [UUID: ItemBookmark] {
         var made: [UUID: ItemBookmark] = [:]
         for item in items {
-            made[item.id] = bookmarking(item, policy: policy).map { ItemBookmark(url: item.url, saved: $0) }
+            made[item.id] = bookmarking(item, policy: policy).map {
+                ItemBookmark(url: item.url, saved: $0, revision: item.locationRevision)
+            }
         }
         return made
     }
@@ -51,12 +53,15 @@ extension ArchivedShelf.Item {
         let ahead = known[item.id]
         if let ahead, ahead.isCurrent(for: item) { return ahead.saved }
         // A pinned file can be reachable only through its saved bookmark. Keep it for a rename in place.
-        if let previous, previous.movedTo == nil, previous.origin == item.origin, previous.isRecorded(besides: item) {
+        if item.locationRevision == 0, let previous, previous.movedTo == nil,
+            previous.origin == item.origin, previous.isRecorded(besides: item)
+        {
             return previous.standing(for: item)
         }
         if let new = bookmarking(item, policy: policy) { return new }
-        // Named without asking the disk, which just failed to answer for it.
-        return (previous ?? ahead?.saved).map {
+        // During back-to-back moves the live shelf may already have a more recent bookmark than the pin.
+        let fallback = item.locationRevision > 0 ? (ahead?.saved ?? previous) : (previous ?? ahead?.saved)
+        return fallback.map {
             Self(
                 bookmark: $0.bookmark, origin: item.origin, displayName: ShelfItem.displayName(of: item.url),
                 id: item.id, movedTo: item.url.path)
@@ -113,18 +118,22 @@ public struct ItemBookmark: Equatable, Sendable {
     /// there: one renamed since has its name read again.
     public let url: URL
     public let saved: ArchivedShelf.Item
-    /// Whether the bookmark is stale, or stands in for one that couldn't be made: to be replaced, and saved only when
-    /// it can't be.
-    public var isOutdated = false
+    /// A stale bookmark from disk can stand in, but never counts as freshly made.
+    var revision: Int? = 0
 
-    public func isCurrent(for item: ShelfItem) -> Bool { !isOutdated && url == item.url }
+    public func isCurrent(for item: ShelfItem) -> Bool {
+        revision == item.locationRevision && url == item.url && saved.origin == item.origin
+    }
 
     /// Those of `made` whose item is among `items` and still where it was bookmarked. Bookmarks are made off the main
     /// thread and arrive later: by then an item may have been removed, or renamed, and its bookmark is not for what
     /// the shelf holds now.
     public static func current(_ made: [UUID: ItemBookmark], for items: [ShelfItem]) -> [UUID: ItemBookmark] {
-        let places = Dictionary(items.map { ($0.id, $0.url) }, uniquingKeysWith: { first, _ in first })
-        return made.filter { places[$0.key] == $0.value.url }
+        var current: [UUID: ItemBookmark] = [:]
+        for item in items {
+            if let bookmark = made[item.id], bookmark.isCurrent(for: item) { current[item.id] = bookmark }
+        }
+        return current
     }
 }
 
@@ -187,7 +196,7 @@ public struct RestoredShelf: Sendable {
                 bookmarks[item.id] = ItemBookmark(url: url, saved: fresh)
             } else {
                 bookmarks[item.id] = ItemBookmark(
-                    url: url, saved: archived.standing(for: item), isOutdated: isOutdated)
+                    url: url, saved: archived.standing(for: item), revision: isOutdated ? nil : item.locationRevision)
             }
         }
 

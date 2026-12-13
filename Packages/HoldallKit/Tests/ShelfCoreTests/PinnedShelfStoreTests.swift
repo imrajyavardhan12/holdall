@@ -248,6 +248,31 @@ struct PinnedShelfStoreTests {
         #expect(restored.refreshedItems.map(\.movedTo) == [nil])
     }
 
+    @Test func aSecondMoveCanUseANewerBookmarkThanTheLastPinSave() throws {
+        let store = makeStore()
+        let id = UUID()
+        let original = ShelfItem(url: try scratch.makeFile(named: "first.txt"), origin: .userFile)
+        var contents = ShelfContents([original])
+        try store.save(id: id, label: ShelfLabel(), items: contents.items, placement: nil, isOpen: true)
+
+        let destination = try TemporaryDirectory()
+        let copy = destination.url.appendingPathComponent("copy.txt")
+        try FileManager.default.copyItem(at: original.url, to: copy)
+        try FileManager.default.removeItem(at: original.url)
+        _ = contents.replace([(original.id, copy, .userFile)])
+        contents.receiveBookmarks(ArchivedShelf.Item.bookmarks(for: contents.items, policy: .plain))
+        // Moved again before the pin saved. Only the intermediate bookmark can follow the second move.
+        let final = destination.url.appendingPathComponent("final.txt")
+        try FileManager.default.moveItem(at: copy, to: final)
+        _ = contents.replace([(original.id, final, .userFile)])
+        let saved = try destination.whileOutOfReach {
+            try store.save(
+                id: id, label: ShelfLabel(), items: contents.items, placement: nil, isOpen: false,
+                known: contents.bookmarks)
+        }
+        #expect(store.restore(saved.shelf).items.map(\.url.lastPathComponent) == ["final.txt"])
+    }
+
     @Test func aShownShelfKeepsItsItemsIdentity() throws {
         let file = try scratch.makeFile(named: "a.txt")
         let store = makeStore()

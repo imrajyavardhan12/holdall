@@ -45,13 +45,31 @@ struct ShelfContentsTests {
         shelf.receiveBookmarks(ArchivedShelf.Item.bookmarks(for: moved, policy: .plain))
         shelf.receiveBookmarks(old)
         #expect(shelf.bookmarks[first.id]?.url == destination)
-        // Away and back, with no bookmark made in between: the file there may be a copy, so it needs one of its own.
-        _ = shelf.replace([(first.id, first.url, .userFile)])
-        let back = shelf.replace([(first.id, destination, .userFile)])
-        #expect(shelf.bookmarks[first.id]?.isCurrent(for: try #require(back.first)) == false)
         #expect(moved.first?.origin == .userFile)
         #expect(moved.first?.url == destination)
         #expect(shelf.add([first]).repeated == [first.id])
+    }
+
+    @Test func aRoundTripDoesNotMakeAnEarlierBookmarkCurrentAgain() throws {
+        let directory = try TemporaryDirectory()
+        let first = ShelfItem(url: try directory.makeFile(named: "a.txt"), origin: .userFile)
+        var shelf = ShelfContents([first])
+        let pending = ArchivedShelf.Item.bookmarks(for: shelf.items, policy: .plain)
+        let elsewhere = directory.url.appendingPathComponent("b.txt")
+        try FileManager.default.moveItem(at: first.url, to: elsewhere)
+        _ = shelf.replace([(first.id, elsewhere, .userFile)])
+        // Model a cross-volume return trip: the same path now points to a different file.
+        try FileManager.default.copyItem(at: elsewhere, to: first.url)
+        try FileManager.default.removeItem(at: elsewhere)
+        _ = shelf.replace([(first.id, first.url, .userFile)])
+        shelf.receiveBookmarks(pending)
+        let archive = RecentShelfArchive(fileURL: directory.url.appendingPathComponent("recent.json"), policy: .plain)
+        let saved = try #require(try archive.archive(items: shelf.items, known: shelf.bookmarks))
+        // Finder renames it after close. Only a bookmark of the returned file follows that rename.
+        let renamed = directory.url.appendingPathComponent("final.txt")
+        try FileManager.default.moveItem(at: first.url, to: renamed)
+        let restored = RecentShelfArchive.resolve(saved, policy: .plain, mounts: false)
+        #expect(restored.items.map(\.url.lastPathComponent) == ["final.txt"])
     }
 
     /// A shelf closed before a moved file's new bookmark is made, when none can be: it must not leave Recent.

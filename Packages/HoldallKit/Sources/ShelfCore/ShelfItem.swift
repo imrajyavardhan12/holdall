@@ -16,6 +16,8 @@ public struct ShelfItem: Identifiable, Hashable, Sendable {
     public let id: UUID
     public let url: URL
     public let origin: Origin
+    /// In-memory only: going away and back can put a different file at the same URL.
+    var locationRevision = 0
 
     /// Captured on arrival, never by reading the file while comparing items on screen.
     public let linkKey: String?

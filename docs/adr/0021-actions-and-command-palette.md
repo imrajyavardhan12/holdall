@@ -65,6 +65,8 @@ it through its service, which grants access as a drop does:
   For a file put back in Finder, accept a non-stale result there only on a volume supporting persistent file IDs.
   The optional field follows `id` and `label`: older builds ignore it. Undo keeps the item's last usable bookmark
   with the removed item until the removal is undone or evicted, even if the file is no longer reachable.
+  A move increments an in-memory location revision: a late bookmark for a file that has gone away and back to the
+  same path no longer counts. On repeated moves, the live shelf can have a newer fallback than the saved pin.
 
 ## Consequences
 

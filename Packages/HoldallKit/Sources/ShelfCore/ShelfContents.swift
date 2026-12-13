@@ -43,7 +43,7 @@ public struct ShelfContents: Sendable {
             let item = items[index]
             guard let place = places[item.id] else { continue }
             items[index] = ShelfItem(id: item.id, url: place.url, origin: place.origin, linkKey: item.linkKey)
-            bookmarks[item.id]?.isOutdated = true
+            items[index].locationRevision = item.locationRevision + 1
             replaced.append(items[index])
         }
         releaseUnusedAccess()
