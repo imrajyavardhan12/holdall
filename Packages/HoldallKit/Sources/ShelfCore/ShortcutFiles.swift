@@ -70,17 +70,17 @@ public enum ShortcutFiles {
             if let access, FileManager.default.isReadableFile(atPath: access.fileURL.path) {
                 let place = access.fileURL
                 if !isTemporary(place.path) {
-                    items.append(ShelfItem(url: place, origin: .userFile))
+                    items.append(ShelfItem(reading: place, origin: .userFile))
                     tokens.append(access)
                     continue
                 }
                 if let copied = try? copy(place, named: file.name, into: storage) {
-                    items.append(ShelfItem(url: copied, origin: .materialized))
+                    items.append(ShelfItem(reading: copied, origin: .materialized))
                     continue
                 }
             }
             if let written = try? write(file, into: storage) {
-                items.append(ShelfItem(url: written, origin: .materialized))
+                items.append(ShelfItem(reading: written, origin: .materialized))
             } else {
                 failed += 1
             }

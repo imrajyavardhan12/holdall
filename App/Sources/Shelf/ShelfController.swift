@@ -638,7 +638,7 @@ final class ShelfController {
             let item = items[index]
             guard let (url, origin) = newPlaces[item.id] else { continue }
             oldPaths.insert(item.url.path)
-            items[index] = ShelfItem(id: item.id, url: url, origin: origin)
+            items[index] = ShelfItem(id: item.id, url: url, origin: origin, linkKey: item.linkKey)
             replaced.append(items[index])
             // A picture shown already is of the same file, so it stays. One still loading reads where the file was,
             // and would find nothing: it starts again.
@@ -1220,7 +1220,7 @@ extension ShelfController: ItemListViewDelegate {
         let item = items[index]
         guard item.origin == .materialized else { throw FileRename.Failure.notOwned }
         let renamed = try storage.rename(item.url, to: name)
-        items[index] = ShelfItem(id: item.id, url: renamed, origin: item.origin)
+        items[index] = ShelfItem(id: item.id, url: renamed, origin: item.origin, linkKey: item.linkKey)
         // Its bookmark follows the file; its name is read again, off the main thread.
         bookmarkAhead([items[index]])
         shelfView.setItems(items)

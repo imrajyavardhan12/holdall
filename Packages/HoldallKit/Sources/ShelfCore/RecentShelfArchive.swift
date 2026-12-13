@@ -141,7 +141,7 @@ public struct RestoredShelf: Sendable {
                 unavailable.append(archived)
                 continue
             }
-            let item = ShelfItem(id: archived.id ?? UUID(), url: url, origin: archived.origin)
+            let item = ShelfItem(id: archived.id ?? UUID(), reading: url, origin: archived.origin)
             items.append(item)
             if let token { tokens.append(token) }
             // Within reach now, through the token: the moment to replace a stale bookmark.
