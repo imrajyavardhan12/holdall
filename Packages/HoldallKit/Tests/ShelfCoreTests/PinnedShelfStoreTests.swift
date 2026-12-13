@@ -164,6 +164,30 @@ struct PinnedShelfStoreTests {
         #expect(second.items.map(\.displayName) == ["final.txt"])
     }
 
+    @Test(arguments: [false, true], [ShelfItem.Origin.userFile, .materialized])
+    func movingToAnotherVolumeKeepsTheDestination(bookmarkedAhead: Bool, origin: ShelfItem.Origin) throws {
+        let store = makeStore()
+        let id = UUID()
+        let source = ShelfItem(url: try scratch.makeFile(named: "note.txt"), origin: origin)
+        try store.save(id: id, label: ShelfLabel(), items: [source], placement: nil, isOpen: true)
+
+        let original = ArchivedShelf.Item.bookmarks(for: [source], policy: .plain)
+        // Across volumes a move copies and deletes: the old bookmark can't follow the file by identity.
+        let folder = try TemporaryDirectory()
+        let destination = folder.url.appendingPathComponent("note.txt")
+        try FileManager.default.copyItem(at: source.url, to: destination)
+        try FileManager.default.removeItem(at: source.url)
+        let moved = ShelfItem(id: source.id, url: destination, origin: .userFile)
+        let known = bookmarkedAhead ? ArchivedShelf.Item.bookmarks(for: [moved], policy: .plain) : original
+        try store.save(id: id, label: ShelfLabel(), items: [moved], placement: nil, isOpen: false, known: known)
+
+        let reopened = try reloaded()
+        let pinned = try #require(reopened.shelf(id: id))
+        let restored = try #require(reopened.restore(pinned).items.first)
+        #expect(restored.url.standardizedFileURL == destination.standardizedFileURL)
+        #expect(restored.origin == .userFile)
+    }
+
     @Test func aShownShelfKeepsItsItemsIdentity() throws {
         let file = try scratch.makeFile(named: "a.txt")
         let store = makeStore()

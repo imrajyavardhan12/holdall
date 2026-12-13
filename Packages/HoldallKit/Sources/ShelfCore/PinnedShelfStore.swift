@@ -108,8 +108,7 @@ public final class PinnedShelfStore {
     ///
     /// The file is written first: if that fails, nothing changes.
     ///
-    /// - Parameter known: Bookmarks made ahead for the shelf's items (`ArchivedShelf.Item.bookmarks`): for those not
-    ///   saved before, so pinning a large shelf doesn't make them all at once, and for every item's name.
+    /// - Parameter known: Bookmarks made ahead for the shelf's items, including moves to a new destination.
     @discardableResult
     public func save(
         id: UUID, label: ShelfLabel, items: [ShelfItem], placement: PinnedShelf.Placement?, isOpen: Bool,
@@ -124,11 +123,8 @@ public final class PinnedShelfStore {
         var saved: [ArchivedShelf.Item] = []
         var unsaved: [ShelfItem] = []
         for item in items {
-            if let stored = fresh[item.id] ?? byID[item.id] {
-                // Its name comes with the bookmark made ahead, when there is one: reading a thousand names from the
-                // disk on every save, for a shelf moved or renamed, was a pause each time.
-                saved.append(stored.standing(for: item, ahead: known[item.id]))
-            } else if let new = ArchivedShelf.Item.saving(item, known: known, policy: policy) {
+            let previous = fresh[item.id] ?? byID[item.id]
+            if let new = ArchivedShelf.Item.saving(item, known: known, policy: policy, previous: previous) {
                 saved.append(new)
             } else {
                 unsaved.append(item)

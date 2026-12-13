@@ -38,32 +38,38 @@ extension ArchivedShelf.Item {
         return made
     }
 
-    /// `item` saved: with the bookmark made ahead for it in `known`, if there is one, or else bookmarked now.
-    static func saving(_ item: ShelfItem, known: [UUID: ItemBookmark], policy: BookmarkPolicy) -> Self? {
-        guard let ahead = known[item.id] else { return bookmarking(item, policy: policy) }
-        return ahead.saved.standing(for: item, ahead: ahead)
+    /// A move to another folder can be a copy and delete. Keep the item's identity, not the old file's
+    /// bookmark or ownership. Closing before the destination bookmark is ready must work too.
+    static func saving(
+        _ item: ShelfItem, known: [UUID: ItemBookmark], policy: BookmarkPolicy, previous: Self? = nil
+    ) -> Self? {
+        if let ahead = known[item.id], ahead.url == item.url { return ahead.saved }
+        // A pinned file can be reachable only through its saved bookmark. Keep it for a rename in place.
+        guard let previous, previous.origin == item.origin else { return bookmarking(item, policy: policy) }
+        if let recorded = previous.recordedURL,
+            Duplicates.comparablePath(of: recorded.deletingLastPathComponent())
+                != Duplicates.comparablePath(of: item.url.deletingLastPathComponent())
+        {
+            return bookmarking(item, policy: policy)
+        }
+        return previous.standing(for: item)
     }
 
-    /// The same saved item, standing for `item` now: its bookmark kept, its identity `item`'s, and its name the one
-    /// read when `ahead` was made, while `item` is still where it was then. Otherwise the name is read now, from
-    /// the disk.
-    func standing(for item: ShelfItem, ahead: ItemBookmark?) -> Self {
-        guard let ahead, ahead.url == item.url else { return standing(for: item) }
-        return Self(bookmark: bookmark, origin: origin, displayName: ahead.saved.displayName, id: item.id)
-    }
-
-    /// The same saved item, standing for `item` now: its bookmark kept, its name and identity `item`'s.
     func standing(for item: ShelfItem) -> Self {
-        Self(bookmark: bookmark, origin: origin, displayName: item.displayName, id: item.id)
+        Self(bookmark: bookmark, origin: item.origin, displayName: item.displayName, id: item.id)
+    }
+
+    private var recordedURL: URL? {
+        URL.resourceValues(forKeys: [.pathKey], fromBookmarkData: bookmark)?.path.map {
+            URL(fileURLWithPath: $0, isDirectory: false)
+        }
     }
 
     /// Where the item's file was when it was saved, read from the path recorded in its bookmark: no disk
     /// access, and it survives the file. Only a bookmark without a recorded path is resolved, which does touch
     /// the disk; one that doesn't resolve gives `nil`.
     func referencedFile(policy: BookmarkPolicy) -> URL? {
-        if let path = URL.resourceValues(forKeys: [.pathKey], fromBookmarkData: bookmark)?.path {
-            return URL(fileURLWithPath: path)
-        }
+        if let recordedURL { return recordedURL }
         var isStale = false
         return try? URL(
             resolvingBookmarkData: bookmark, options: policy.resolutionOptions.union(.withoutMounting),

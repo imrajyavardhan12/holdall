@@ -377,6 +377,18 @@ struct RecentShelfArchiveTests {
         #expect(restored.items.map(\.url.lastPathComponent) == ["final.txt"])
     }
 
+    @Test func closingImmediatelyAfterAMoveUsesTheNewLocation() throws {
+        let source = ShelfItem(url: try scratch.makeFile(named: "old.txt"), origin: .userFile)
+        let known = ArchivedShelf.Item.bookmarks(for: [source], policy: .plain)
+        let folder = try TemporaryDirectory()
+        let moved = ShelfItem(id: source.id, url: try folder.makeFile(named: "old.txt"), origin: .userFile)
+        try FileManager.default.removeItem(at: source.url)
+
+        let saved = try #require(try makeArchive().archive(items: [moved], known: known))
+        let restored = RecentShelfArchive.resolve(saved, policy: .plain, mounts: false)
+        #expect(restored.items.first?.url.standardizedFileURL == moved.url.standardizedFileURL)
+    }
+
     @Test func aBookmarkMadeForAnotherItemIsNotUsed() throws {
         let item = ShelfItem(url: try scratch.makeFile(named: "mine.txt"), origin: .userFile)
         let other = ShelfItem(url: try scratch.makeFile(named: "other.txt"), origin: .userFile)
