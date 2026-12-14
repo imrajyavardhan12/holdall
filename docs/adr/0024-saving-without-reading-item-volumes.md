@@ -37,7 +37,9 @@ stalled the UI for 830 ms. Even a single network file can take minutes.
   termination loop without releasing that queue, so bookmark completions cannot deliver the reply.
 - Reopening Recent doesn't consume an unresolved move fallback. If only part of a shelf opens, leave
   the unresolved moves in its place with a separate ID, so closing the open part cannot overwrite them.
-  The existing rule for ordinary missing files is unchanged.
+  The existing rule for ordinary missing files is unchanged. After a move to another volume such an entry
+  may never open, so reopening the last shelf, by the user or a link, passes over one with nothing to open
+  for the shelf under it. It can still be asked for by name, or removed, in the menu.
 - Files arriving after a close are bookmarked off the main thread. Check where the shelf is **after**
   that read: it can have reopened in the meantime. As before, late items with no usable bookmark
   are reported by count, never by path.

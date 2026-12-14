@@ -142,8 +142,9 @@
                 }
                 do {
                     try await checkQuit(at: center, check: check)
+                    try await checkStuckShelves(at: center, check: check)
                 } catch {
-                    Log.app.error("Restore check UNEXPECTED: quit fixtures: \(error.logCode, privacy: .public)")
+                    Log.app.error("Restore check UNEXPECTED: fixtures: \(error.logCode, privacy: .public)")
                 }
                 Log.app.notice("Restore check done")
             }
@@ -288,6 +289,59 @@
                 missingAfterWrite == (false, [.writeFailed, .missingItems]) && !unavailable.isClosed,
                 "prompts=\(missingAfterWrite.1.count)")
             _ = await quit([.quit])
+        }
+
+        /// A shelf whose only file was moved out of reach stays in Recent, first. The shelves under it still reopen.
+        @MainActor
+        private static func checkStuckShelves(at center: CGPoint, check: (String, Bool, String) -> Void) async throws {
+            let fm = FileManager.default
+            let root = fm.temporaryDirectory.appendingPathComponent("StuckCheck-\(UUID().uuidString)")
+            try fm.createDirectory(at: root, withIntermediateDirectories: true)
+            defer { try? fm.removeItem(at: root) }
+            let storage = ItemStorage(rootDirectory: root.appendingPathComponent("Items"))
+            let recent = RecentShelfArchive(
+                fileURL: root.appendingPathComponent("recent.json"), policy: .securityScoped)
+            let coordinator = ShelfCoordinator(
+                storage: storage, archive: recent, pinned: nil, preferences: Preferences())
+            func settle(_ isDone: () -> Bool) async {
+                for _ in 0..<100 where !isDone() { try? await Task.sleep(for: .milliseconds(20)) }
+            }
+            func close(_ name: String, movedAway: Bool = false) async throws -> UUID {
+                let file = root.appendingPathComponent(name)
+                try Data("x".utf8).write(to: file)
+                let shelf = coordinator.openShelf(holding: .files([file]), at: center)
+                await settle { !shelf.isPreparingSave }
+                if movedAway, let item = shelf.items.first {
+                    try fm.removeItem(at: file)
+                    shelf.debugActions.replaceItems([(item.id, root.appendingPathComponent("away/" + name), .userFile)])
+                    await settle { !shelf.isPreparingSave }
+                }
+                shelf.close()
+                await settle { shelf.isClosed }
+                return shelf.id
+            }
+            let byLink = try await close("by-link.txt")
+            let byUser = try await close("by-user.txt")
+            let stuck = try await close("stuck.txt", movedAway: true)
+            func isOpen(_ id: UUID) -> Bool { coordinator.debugOpenShelves.contains { $0.id == id } }
+            let started = coordinator.restoreMostRecent()
+            await settle { isOpen(byUser) }
+            check(
+                "reopens the next shelf when the newest is out of reach",
+                started && isOpen(byUser) && !isOpen(byLink) && recent.shelves.map(\.id) == [stuck, byLink],
+                "in Recent=\(recent.shelves.count)")
+            coordinator.reopenMostRecentForLink()
+            await settle { isOpen(byLink) }
+            check(
+                "so does a link", isOpen(byLink) && recent.shelves.map(\.id) == [stuck],
+                "in Recent=\(recent.shelves.count)")
+            // Nothing else is left: it is tried, beeps and stays, rather than being tried for ever.
+            _ = coordinator.restoreMostRecent()
+            try? await Task.sleep(for: .milliseconds(300))
+            check(
+                "the shelf out of reach stays", recent.shelves.map(\.id) == [stuck], "in Recent=\(recent.shelves.count)"
+            )
+            coordinator.closeAll()
         }
     }
 #endif

@@ -138,6 +138,7 @@ struct ShelfContentsTests {
         _ = try recent.home.makeFile(named: "a.txt", contents: "unrelated")
         let opened = RecentShelfArchive.resolve(recent.closed, policy: .plain, mounts: false)
         #expect(opened.items.map(\.id) == (alongsideAnotherFile ? [other.id] : []))
+        #expect(opened.isOutOfReach == !alongsideAnotherFile)
         try recent.archive.didRestore(recent.closed, opened)
         if alongsideAnotherFile {
             // Closing the opened portion cannot overwrite the unresolved one.

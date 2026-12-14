@@ -167,6 +167,9 @@ public struct RestoredShelf: Sendable {
     public var unavailableCount: Int { unavailableItems.count }
     /// Whether every saved item is within reach, so reopening loses nothing.
     public var isComplete: Bool { unavailableItems.isEmpty && !items.isEmpty }
+    /// Whether it holds nothing but moved files whose new place couldn't be bookmarked, none of them found: there is
+    /// nothing to open, yet it stays in Recent (`RecentShelfArchive.didRestore`).
+    public var isOutOfReach: Bool { items.isEmpty && unavailableItems.allSatisfy { $0.movedTo != nil } }
     /// Fresh bookmarks for items whose bookmark resolved but is stale (the file moved): saving them keeps the item
     /// findable.
     public let refreshedItems: [ArchivedShelf.Item]
@@ -363,7 +366,7 @@ public final class RecentShelfArchive {
     /// A failed move fallback isn't a deletion. Keep it in Recent without duplicating any items now open.
     public func didRestore(_ shelf: ArchivedShelf, _ restored: RestoredShelf) throws {
         let waiting = restored.unavailableItems.filter { $0.movedTo != nil }
-        guard let index = shelves.firstIndex(of: shelf), waiting.count != shelf.items.count else { return }
+        guard let index = shelves.firstIndex(of: shelf), !restored.isOutOfReach else { return }
         if waiting.isEmpty { return try remove(id: shelf.id) }
         var next = shelves
         // The open shelf keeps its ID for late arrivals and its next close.

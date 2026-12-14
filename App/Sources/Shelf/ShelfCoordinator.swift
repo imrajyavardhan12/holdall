@@ -210,18 +210,27 @@ final class ShelfCoordinator {
     }
 
     /// Reopens the most recently closed shelf not being reopened already, so pressing ⌃⌥⌘R twice reopens two. Returns
-    /// `false` when there is none.
+    /// `false` when there is none. A shelf that can't open but stays in Recent (`RestoredShelf.isOutOfReach`) is passed
+    /// over for the one under it: the newest, it would otherwise be all this ever tries.
     @discardableResult
-    func restoreMostRecent() -> Bool {
-        guard let latest = archive?.shelves.first(where: { !reopeningForUser.contains($0.id) }) else { return false }
-        return restoreRecent(id: latest.id)
+    func restoreMostRecent() -> Bool { restoreMostRecent(passing: []) }
+
+    private func restoreMostRecent(passing passed: Set<UUID>) -> Bool {
+        let isNext = { (shelf: ArchivedShelf) in
+            !self.reopeningForUser.contains(shelf.id) && !passed.contains(shelf.id)
+        }
+        guard let latest = archive?.shelves.first(where: isNext) else { return false }
+        return restoreRecent(id: latest.id, passing: passed)
     }
 
     /// Reopens a recently closed shelf. Its files are resolved off the main thread, since mounting a drive for them can
     /// wait on the network; past the deadline the Mac beeps and the shelf stays in Recent. Returns `false` when there
     /// is no such shelf, or `maximumUserReopens` are on their way already; a reopen that fails later beeps.
     @discardableResult
-    func restoreRecent(id: UUID) -> Bool {
+    func restoreRecent(id: UUID) -> Bool { restoreRecent(id: id, passing: nil) }
+
+    /// `passed`: the shelves passed over for this one so far, or `nil` when it was asked for by name.
+    private func restoreRecent(id: UUID, passing passed: Set<UUID>?) -> Bool {
         guard let archive, let saved = archive.shelves.first(where: { $0.id == id }) else { return false }
         // On its way already: it will open, or beep.
         guard !reopeningForUser.contains(id) else { return true }
@@ -236,12 +245,12 @@ final class ShelfCoordinator {
             let restored = try? await BlockingIO.fileSystem.run(until: .now + Self.showDeadline) {
                 RecentShelfArchive.resolve(saved, policy: policy, mounts: true)
             }
-            self?.finishRestoring(saved, restored: restored)
+            self?.finishRestoring(saved, restored: restored, passing: passed)
         }
         return true
     }
 
-    private func finishRestoring(_ saved: ArchivedShelf, restored: RestoredShelf?) {
+    private func finishRestoring(_ saved: ArchivedShelf, restored: RestoredShelf?, passing passed: Set<UUID>?) {
         reopeningForUser.remove(saved.id)
         guard let restored else {
             Log.shelf.error("A recent shelf's files didn't answer in time; it stays in Recent")
@@ -257,7 +266,7 @@ final class ShelfCoordinator {
         }
         // Changed meanwhile (an item arrived for it after it closed): reopen it as it is now.
         guard current == saved else {
-            restoreRecent(id: saved.id)
+            _ = restoreRecent(id: saved.id, passing: passed)
             return
         }
         // Only the items that opened leave Recent when a moved file still needs its fallback.
@@ -272,6 +281,7 @@ final class ShelfCoordinator {
             Log.shelf.info("\(restored.unavailableCount) item(s) of the restored shelf are no longer available")
         }
         guard !restored.items.isEmpty else {
+            if restored.isOutOfReach, let passed, restoreMostRecent(passing: passed.union([saved.id])) { return }
             NSSound.beep()
             return
         }
@@ -284,9 +294,9 @@ final class ShelfCoordinator {
 
     /// Reopens the most recently closed shelf for a link (ADR 0016), which must never remove anything: resolved off
     /// the main thread without mounting a drive, and reopened only when every item is within reach. Otherwise the shelf
-    /// stays in Recent as it was.
-    func reopenMostRecentForLink() {
-        guard let archive, let latest = archive.shelves.first else { return }
+    /// stays in Recent as it was. `passed`: shelves found out of reach, as `restoreMostRecent` passes over them.
+    func reopenMostRecentForLink(passing passed: Set<UUID> = []) {
+        guard let archive, let latest = archive.shelves.first(where: { !passed.contains($0.id) }) else { return }
         guard !reopeningForUser.contains(latest.id), reopeningForLink.insert(latest.id).inserted else {
             Log.shelf.notice("Not reopening the last shelf for a link: it is being reopened already")
             return
@@ -296,12 +306,16 @@ final class ShelfCoordinator {
             let restored = try? await BlockingIO.fileSystem.run(until: .now + Self.showDeadline) {
                 RecentShelfArchive.resolve(latest, policy: policy, mounts: false)
             }
-            self?.finishReopeningForLink(latest, restored: restored)
+            self?.finishReopeningForLink(latest, restored: restored, passing: passed)
         }
     }
 
-    private func finishReopeningForLink(_ saved: ArchivedShelf, restored: RestoredShelf?) {
+    private func finishReopeningForLink(_ saved: ArchivedShelf, restored: RestoredShelf?, passing passed: Set<UUID>) {
         reopeningForLink.remove(saved.id)
+        if restored?.isOutOfReach == true {
+            reopenMostRecentForLink(passing: passed.union([saved.id]))
+            return
+        }
         guard let restored, restored.isComplete else {
             Log.shelf.notice("Not reopening the last shelf for a link: some of its items are out of reach")
             return

@@ -89,7 +89,7 @@ one model rather than three.
   mount a drive for it; what can't be reached is left behind. A link isn't the user at the keyboard, so its reopen
   resolves the shelf off the main thread, without mounting a drive (`RecentShelfArchive.resolve`, tested), and opens
   it only when every item is within reach (`RestoredShelf.isComplete`). Otherwise the shelf stays in Recent as it
-  was, and the log says why.
+  was, and the log says why. One holding only moved files that are out of reach is passed over (ADR 0024).
 - **Links to web pages fetch previews as dropped links do** (ADR 0005), with the same `NetworkPolicy`: no local
   network, no cookies. A link can make Holdall fetch a public page, which any web page can already do.
 - **Settings › General › "Accept holdall:// links"**, on by default. Turned off, every link is refused and logged.
