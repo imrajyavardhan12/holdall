@@ -260,9 +260,10 @@ final class ShelfController {
         finishClose()
     }
 
-    func prepareForQuit() {
+    /// - Parameter isKept: Whether anything will save the shelf: its bookmarks are for nothing otherwise.
+    func prepareForQuit(isKept: Bool) {
         shelfView.finishRenaming()
-        _ = needsBookmarksForSave()
+        if isKept { _ = needsBookmarksForSave() }
     }
 
     /// Ordinary close has saved this shelf; quit has made a single decision for every window.

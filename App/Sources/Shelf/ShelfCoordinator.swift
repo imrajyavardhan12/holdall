@@ -499,12 +499,18 @@ final class ShelfCoordinator {
     /// Let AppKit keep servicing the main loop until in-flight bookmark reads finish or time out.
     func requestQuit(reply: @escaping (Bool) -> Void) -> NSApplication.TerminateReply {
         quitFlow = QuitFlow()
-        for shelf in shelves { shelf.prepareForQuit() }
+        for shelf in shelves { shelf.prepareForQuit(isKept: isKept(shelf)) }
         return continueQuit(reply: reply)
     }
 
     private var preparingSaves: Bool {
-        !lateItems.isEmpty || shelves.contains(where: \.isPreparingSave)
+        !lateItems.isEmpty || shelves.contains { $0.isPreparingSave && isKept($0) }
+    }
+
+    /// Whether anything saves the shelf when it closes. Without Recent (it didn't load) only a pin does, and waiting
+    /// for the files of other shelves, or asking about them, would be for nothing.
+    private func isKept(_ shelf: ShelfController) -> Bool {
+        shelf.isPinned || shelf.pinAfterBookmarks || archive != nil
     }
 
     private func finishQuitIfReady() {
@@ -521,12 +527,8 @@ final class ShelfCoordinator {
 
     private func continueQuit(reply: @escaping (Bool) -> Void) -> NSApplication.TerminateReply {
         while true {
-            // A shelf that nothing would keep (Recent didn't load) has nothing to ask about.
             let hasArrivals =
-                !lateItems.isEmpty
-                || shelves.contains {
-                    $0.isIdentifyingDrops && ($0.isPinned || $0.pinAfterBookmarks || archive != nil)
-                }
+                !lateItems.isEmpty || shelves.contains { $0.isIdentifyingDrops && isKept($0) }
             let problem: QuitProblem
             switch quitFlow.next(isPreparing: preparingSaves, hasArrivals: hasArrivals) {
             case .wait(let patience):
@@ -553,7 +555,7 @@ final class ShelfCoordinator {
             switch quitFlow.chose(decideQuit(problem), about: problem) {
             // Files still being read go on, and their shelves are saved once they are ready.
             case .cancel: return .terminateCancel
-            case .prepareAgain: for shelf in shelves { shelf.prepareForQuit() }
+            case .prepareAgain: for shelf in shelves { shelf.prepareForQuit(isKept: isKept(shelf)) }
             case .carryOn: break
             }
         }
@@ -700,6 +702,10 @@ final class ShelfCoordinator {
             return
         }
         guard !items.isEmpty, let bookmarkMaker else { return }
+        guard archive != nil || pinned?.shelf(id: id) != nil else {
+            saveLate(items, to: closed, prepared: [:])
+            return
+        }
         let delivery = UUID()
         lateItems[delivery] = Task {
             let made = await bookmarkMaker.bookmarks(for: items)
@@ -836,7 +842,7 @@ final class ShelfCoordinator {
 
     /// Ordinary close never discards an unsaved item.
     private func mayClose(_ shelf: ShelfController) -> Bool {
-        if shelf.needsBookmarksForSave() {
+        if isKept(shelf), shelf.needsBookmarksForSave() {
             shelf.closeAfterBookmarks = true
             return false
         }

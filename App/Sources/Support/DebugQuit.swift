@@ -25,7 +25,7 @@
                     ("Quit Anyway doesn't wait for a drop", quitDuringDrop),
                     ("Quit Anyway keeps what got ready meanwhile", readyDuringAlert),
                     ("Retry waits for the drive", retryThenAnswer),
-                    ("a shelf nothing keeps isn't asked about", unkeptShelf),
+                    (unkept, unkeptShelf),
                 ]
                 for (name, run) in scenarios {
                     var problem: String?
@@ -44,7 +44,7 @@
             }
         }
 
-        private static let unkept = "a shelf nothing keeps isn't asked about"
+        private static let unkept = "a shelf nothing keeps isn't waited for or asked about"
 
         /// Files, stores and a coordinator of one scenario's own.
         @MainActor
@@ -276,13 +276,21 @@
                 ?? expect(scene.recent?.shelves.first { $0.id == shelf.id }?.items.count ?? 0, 2)
         }
 
-        /// Recent didn't load: closing the shelf would ask nothing either.
+        /// Recent didn't load: its files' bookmarks are for nothing.
         @MainActor
         private static func unkeptShelf(_ scene: Scene) async throws -> String? {
             let file = try scene.file("hung.txt", onDrive: true)
             DebugHangingVolume.hang(scene.drive)
+            let closing = scene.shelf([file])
+            closing.close()
+            if !closing.isClosed { return "closing waited" }
+            let late = try scene.file("late.txt", onDrive: true)
+            closing.receive([ShelfItem(url: late, origin: .userFile)])
             _ = scene.shelf([file])
-            return expect(await scene.quit([]), true, [])
+            scene.coordinator.quitPatience = .seconds(20)
+            let outcome = await scene.quit([])
+            if scene.lastWait > .seconds(1) { return "quitting waited" }
+            return expect(outcome, true, [])
         }
 
         private static func expect(
