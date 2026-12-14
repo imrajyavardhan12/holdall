@@ -106,7 +106,7 @@ public final class PinnedShelfStore {
     /// trip to the system. New items are bookmarked. Items out of reach when the shelf was shown (`restore`) stay
     /// pinned, where they were, until they are forgotten (`forgetUnavailableItems`).
     ///
-    /// The file is written first: if that fails, nothing changes.
+    /// The file is written first: if that fails, nothing changes. A shelf saved as it is already isn't written again.
     ///
     /// - Parameter known: Bookmarks made ahead for the shelf's items, including moves to a new destination.
     /// - Parameter preparedOnly: Never consult an item's volume. An open shelf keeps unsaved items
@@ -144,7 +144,8 @@ public final class PinnedShelfStore {
         } else {
             updated.append(shelf)
         }
-        try write(updated)
+        // An open shelf is saved again and again while one of its files is slow to answer.
+        if updated != shelves { try write(updated) }
         shelves = updated
         away[id]?.items = stillAway
         refreshed[id] = nil

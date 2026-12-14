@@ -54,6 +54,26 @@ struct PinnedShelfStoreTests {
         #expect(try reloaded().shelves.map(\.label.name) == ["To Upload"])
     }
 
+    @Test func savingAShelfThatDidNotChangeWritesNothing() throws {
+        let items = [ShelfItem(url: try scratch.makeFile(named: "a.txt"), origin: .userFile)]
+        let store = makeStore()
+        let id = UUID()
+        // Each write replaces the file with a new one.
+        func fileNumber() throws -> Int? {
+            try FileManager.default.attributesOfItem(atPath: storeURL.path)[.systemFileNumber] as? Int
+        }
+        func save(isOpen: Bool) throws {
+            try store.save(id: id, label: ShelfLabel(name: "Kept"), items: items, placement: nil, isOpen: isOpen)
+        }
+        try save(isOpen: true)
+        let first = try #require(try fileNumber())
+        try save(isOpen: true)
+        #expect(try fileNumber() == first)
+        try save(isOpen: false)
+        #expect(try fileNumber() != first)
+        #expect(try reloaded().shelves == store.shelves)
+    }
+
     @Test func savingAgainUpdatesTheShelfInPlace() throws {
         let a = try scratch.makeFile(named: "a.txt")
         let b = try scratch.makeFile(named: "b.txt")

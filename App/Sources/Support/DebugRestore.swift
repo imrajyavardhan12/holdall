@@ -282,6 +282,8 @@
             retained.onPinChange?(retained, true)
             let unavailable = coordinator.openShelf(holding: .files([source]), at: center)
             try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: root.path)
+            // A pin that didn't change has nothing to write, and so nothing to ask about.
+            retained.ingest(.files([good]))
             let missingAfterWrite = await quit([.quit, .cancel])
             try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
             check(
