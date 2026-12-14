@@ -93,9 +93,9 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
   shelf's bookmarks and names are made ahead as items arrive (`ShelfController.bookmarksMadeAhead`).
 - Volumes that stop answering: `-HoldallDebugHung YES` makes a folder's reads block, as a server's do when it goes
   away, with that folder's files and others on one shelf, and logs `Hung check ok` or `UNEXPECTED` lines: the main
-  thread keeps answering, files elsewhere get pictures, at most two reads block, and everything arrives once it answers
-  (ADR 0022). Shelves never read an item's file on the main thread to draw it: pictures and looks come through
-  `ThumbnailProvider` (`VolumeReads`).
+  thread keeps answering, files elsewhere get pictures, at most two reads block, and everything arrives once it
+  answers (ADR 0022); then that a save leaves out only the file that hangs (ADR 0024). Shelves never read an item's
+  file on the main thread to draw it: pictures and looks come through `ThumbnailProvider` (`VolumeReads`).
 - Watched folders: `-HoldallDebugWatch YES` watches a folder in the app's own storage, writes files into it the ways
   apps do (matching and not, slowly, a partial download renamed, a screenshot, 300 at once with the stall meter), turns
   it off and on, hides and unpins its shelf, moves and deletes the folder, and logs `Watch check ok` or `UNEXPECTED`

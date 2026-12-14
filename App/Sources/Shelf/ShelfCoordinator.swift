@@ -18,6 +18,8 @@ final class ShelfCoordinator {
     private let archive: RecentShelfArchive?
     /// `nil` when the pinned shelves could not be loaded; shelves then can't be pinned (ADR 0010).
     private let pinned: PinnedShelfStore?
+    /// `nil` when nothing saves shelves. One for all of them, so it knows every file still stuck.
+    private let bookmarkMaker: BookmarkMaker?
     private var shelves: [ShelfController] = [] {
         didSet {
             if shelves.isEmpty != oldValue.isEmpty { onOpenShelvesChange?() }
@@ -101,6 +103,15 @@ final class ShelfCoordinator {
         self.archive = archive
         self.pinned = pinned
         self.preferences = preferences
+        bookmarkMaker = (archive?.bookmarkPolicy ?? pinned?.bookmarkPolicy).map { policy in
+            #if DEBUG
+                BookmarkMaker(
+                    policy: policy, storage: storage, volume: { DebugHangingVolume.volume(of: $0) ?? VolumeKey.of($0) },
+                    beforeReading: { DebugHangingVolume.pause(reading: $0) })
+            #else
+                BookmarkMaker(policy: policy, storage: storage)
+            #endif
+        }
     }
 
     var hasOpenShelves: Bool { !shelves.isEmpty }
@@ -542,7 +553,7 @@ final class ShelfCoordinator {
     ) -> ShelfController {
         ShelfController(
             id: id, contents: contents, label: label,
-            bookmarkPolicy: archive?.bookmarkPolicy ?? pinned?.bookmarkPolicy, appearance: appearance,
+            bookmarkMaker: bookmarkMaker, appearance: appearance,
             docksAtEdges: docksShelves,
             ingestor: ingestor,
             storage: storage, preferences: preferences, thumbnails: thumbnails, savedFolders: savedFolders)
@@ -636,17 +647,15 @@ final class ShelfCoordinator {
             open.receive(items)
             return
         }
-        guard !items.isEmpty, let policy = archive?.bookmarkPolicy ?? pinned?.bookmarkPolicy else { return }
+        guard !items.isEmpty, let bookmarkMaker else { return }
         preparingLateItems += 1
         Task {
-            let made = try? await BlockingIO.fileSystem.run(until: .now + Self.showDeadline) {
-                ArchivedShelf.Item.bookmarks(for: items, policy: policy)
-            }
+            let made = await bookmarkMaker.bookmarks(for: items)
             // The shelf could have reopened, been unpinned or gone to Recent during the read.
             if let open = shelves.first(where: { $0.id == id }) {
                 open.receive(items)
             } else {
-                saveLate(items, to: closed, prepared: made ?? [:])
+                saveLate(items, to: closed, prepared: made)
             }
             preparingLateItems -= 1
             finishQuitIfReady()

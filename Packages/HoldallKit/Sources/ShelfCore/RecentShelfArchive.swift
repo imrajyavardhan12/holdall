@@ -33,7 +33,7 @@ extension ArchivedShelf.Item {
     /// Bookmarks for `items`, by item, leaving out those that can't be bookmarked: made ahead, while a shelf is open,
     /// so that closing or pinning it doesn't have to (`RecentShelfArchive.archive`, `PinnedShelfStore.save`). Making
     /// one is a round trip to the system, as reading a file's name is, and both block on a drive that doesn't answer:
-    /// run it off the main thread (`BlockingIO`), while the items' files are within reach.
+    /// run it off the main thread (`BookmarkMaker`), while the items' files are within reach.
     public static func bookmarks(for items: [ShelfItem], policy: BookmarkPolicy) -> [UUID: ItemBookmark] {
         var made: [UUID: ItemBookmark] = [:]
         for item in items {

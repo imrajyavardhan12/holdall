@@ -61,13 +61,13 @@ final class ShelfController {
     private let preferences: Preferences
     private let thumbnails: ThumbnailProvider
     private let itemList: ItemListView
-    /// How the shelf's items are bookmarked when it is saved, or `nil` when nothing saves shelves.
-    private let bookmarkPolicy: BookmarkPolicy?
+    /// Makes the bookmarks the shelf's items are saved with, or `nil` when nothing saves shelves.
+    private let bookmarkMaker: BookmarkMaker?
     /// Bookmarks made ahead for the shelf's items, off the main thread, so that pinning or closing it doesn't have to
     /// make them all at once, nor read every item's name again each time a pinned shelf is saved: a thousand took most
     /// of a second, during which nothing answered. Pinning, closing and quitting wait for these results.
     var bookmarksMadeAhead: [UUID: ItemBookmark] { contents.bookmarks }
-    /// Bookmark batches still being made (`bookmarkAhead`). Saves wait for them, never for disk on the main thread.
+    /// Rounds of bookmarks still being made (`bookmarkAhead`). Saves wait for them, never for disk on the main thread.
     private var bookmarkingAhead = 0
     private var identifyingDrops = 0
     var isPreparingSave: Bool { identifyingDrops > 0 || (!items.isEmpty && bookmarkingAhead > 0) }
@@ -121,7 +121,7 @@ final class ShelfController {
         id: UUID = UUID(),
         contents: ShelfContents,
         label: ShelfLabel = ShelfLabel(),
-        bookmarkPolicy: BookmarkPolicy?,
+        bookmarkMaker: BookmarkMaker?,
         appearance: ShelfAppearance,
         docksAtEdges: Bool,
         ingestor: DropIngestor,
@@ -137,7 +137,7 @@ final class ShelfController {
         self.preferences = preferences
         self.thumbnails = thumbnails
         self.contents = contents
-        self.bookmarkPolicy = bookmarkPolicy
+        self.bookmarkMaker = bookmarkMaker
         self.docksAtEdges = docksAtEdges
         panel = ShelfPanel(contentRect: NSRect(origin: .zero, size: Self.size))
         itemList = ItemListView(thumbnails: thumbnails)
@@ -721,12 +721,6 @@ final class ShelfController {
         noteChange()
     }
 
-    /// Items bookmarked at a time, so that a shelf saved while a large drop is still being bookmarked finds most of
-    /// it done, and each turn in `BlockingIO`'s line is short.
-    private static let bookmarkBatch = 100
-    /// How long a batch may take; on the startup disk one takes about a tenth of a second.
-    private static let bookmarkDeadline: Duration = .seconds(20)
-
     /// Retry missing and outdated bookmarks once on each explicit save, never in the completion callback.
     func needsBookmarksForSave() -> Bool {
         if !isPreparingSave, !pinAfterBookmarks, !closeAfterBookmarks {
@@ -748,27 +742,14 @@ final class ShelfController {
     private func bookmarkAhead(_ newItems: [ShelfItem]) {
         // A bookmark made before a move is only a fallback.
         let missing = newItems.filter { bookmarksMadeAhead[$0.id]?.isCurrent(for: $0) != true }
-        guard let policy = bookmarkPolicy, !missing.isEmpty else { return }
+        guard let bookmarkMaker, !missing.isEmpty else { return }
         bookmarkingAhead += 1
         Task { [weak self] in
-            defer { self?.finishedBookmarkingAhead() }
-            for start in stride(from: 0, to: missing.count, by: Self.bookmarkBatch) {
-                let batch = Array(missing[start..<min(start + Self.bookmarkBatch, missing.count)])
-                // Don't queue more work on a drive that has stopped answering.
-                guard
-                    let made = try? await BlockingIO.fileSystem.run(
-                        until: .now + Self.bookmarkDeadline,
-                        {
-                            #if DEBUG
-                                if let first = batch.first { DebugHangingVolume.pause(reading: first.url) }
-                            #endif
-                            return ArchivedShelf.Item.bookmarks(for: batch, policy: policy)
-                        })
-                else { return }
-                // Closed: it was saved with what it had, and its access is gone.
-                guard let self, !isClosed else { return }
-                contents.receiveBookmarks(made)
-            }
+            let made = await bookmarkMaker.bookmarks(for: missing)
+            guard let self else { return }
+            // Closed: it was saved with what it had, and its access is gone.
+            if !isClosed { contents.receiveBookmarks(made) }
+            finishedBookmarkingAhead()
         }
     }
 

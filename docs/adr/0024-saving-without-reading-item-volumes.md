@@ -13,12 +13,20 @@ stalled the UI for 830 ms. Even a single network file can take minutes.
 - The app uses the prepared-only path through both stores. A save uses the current bookmark and
   Finder name, or the last usable bookmark and a name from the URL after a move (ADR 0021). It never
   retries an item read on the main thread, even to reconcile unavailable pins.
-- Wait for mixed file drops to finish identification (ADR 0023), then for the existing background
-  bookmark batches while retaining access to the items. Pin before close
+- Wait for mixed file drops to finish identification (ADR 0023), then for their bookmarks
+  while retaining access to the items. Pin before close
   when both were requested. An open pin saves the other items, label and placement even when a new
   file has no bookmark. Keep the unsaved item visible and report the failure. Closing or hiding still
   needs a complete save. A refused hide leaves the open save pending. The next explicit save retries
   missing bookmarks and old ones standing in for moved items.
+- A file that doesn't answer is the only one left without a bookmark (`BookmarkMaker`). Files used to be
+  bookmarked a hundred to a call: one on a dead share lost its whole call, Retry sent the same call again
+  and held another thread, and Quit Anyway dropped files that were fine. Each volume's files now take
+  turns, as reads for pictures do (`VolumeReads`, ADR 0022), and each file has a result of its own. A file
+  whose last bookmark is still stuck isn't started again, so saving again costs no more threads.
+- Files in Holdall's own storage are bookmarked on a lane of their own. They can be the only copy of what
+  was dropped, and cleanup deletes them once no shelf refers to them, so reads stuck elsewhere must not
+  keep them from being saved, whether they are on an open shelf or arrive after it closed.
 - Quit uses AppKit's deferred termination reply when bookmarks are in flight. Save pins as open,
   then save the regular shelves to Recent in one atomic write. Don't close any windows before a
   successful save or explicit confirmation. Retry prepares missing bookmarks again. Cancel leaves
@@ -38,8 +46,13 @@ stalled the UI for 830 ms. Even a single network file can take minutes.
 
 The versioned JSON files in Holdall's own Application Support folder are still written synchronously
 and atomically. They stay ordered with reopening, cleanup, and failures. This is not a deadline for
-local storage or for a file action already in progress. The 20-second deadline is per bookmark batch;
-a timed-out system call can keep a worker until the volume answers.
+local storage or for a file action already in progress. A save gives up 20 seconds after the last bookmark
+came, so a slow share gets the time its files need. A stuck system call keeps its thread until the volume
+answers: at most two for each volume. While two files of one volume are stuck, its other files wait too.
+The bookmark lanes have four threads and one; `BlockingIO.fileSystem`, which no longer makes bookmarks ahead,
+gave up two of its twelve for them.
 
-`DebugStalls` measures immediate close as well as a warm save. `DebugHung` holds back a bookmark batch
-and checks that close and quit wait without stalling and that the item actually reaches Recent.
+`DebugStalls` measures immediate close as well as a warm save. `DebugHung` holds back a bookmark
+and checks that close and quit wait without stalling and that the item actually reaches Recent. It then
+drops a hung file beside others, quits anyway, and delivers a late file while every `fileSystem` thread is
+stuck: only the hung file may be missing.

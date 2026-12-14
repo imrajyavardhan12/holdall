@@ -37,7 +37,7 @@ describe() {
 	actions) arguments="-HoldallDebugActions YES" end="Actions check done" seconds=120 ;;
 	ux) arguments="-HoldallDebugUX YES" end="UX check done" seconds=60 ;;
 	stalls) arguments="-HoldallDebugStalls YES" end="Stall check done" seconds=180 ;;
-	hung) arguments="-HoldallDebugHung YES" end="Hung check done" seconds=90 ;;
+	hung) arguments="-HoldallDebugHung YES" end="Hung check done" seconds=150 ;;
 	*)
 		echo "No check called $1. There are: $all" >&2
 		exit 2
