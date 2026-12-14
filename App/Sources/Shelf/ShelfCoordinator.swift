@@ -503,6 +503,9 @@ final class ShelfCoordinator {
         return continueQuit(reply: reply)
     }
 
+    /// New watched files stay in their folder while quit waits for the shelves it already has.
+    var isQuitting: Bool { quitReply != nil }
+
     private var preparingSaves: Bool {
         !lateItems.isEmpty || shelves.contains { $0.isPreparingSave && isKept($0) }
     }

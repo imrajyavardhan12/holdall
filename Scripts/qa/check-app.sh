@@ -34,7 +34,7 @@ describe() {
 	late) arguments="-HoldallDebugLate YES" end="Late check done" seconds=90 ;;
 	promise) arguments="-HoldallDebugPromise YES" end="Promise check done" seconds=90 ;;
 	memory) arguments="-HoldallDebugMemory many" end="Memory check done" seconds=240 ;;
-	watch) arguments="-HoldallDebugWatch YES" end="Watch check done" seconds=120 ;;
+	watch) arguments="-HoldallDebugWatch YES" end="Watch check done" seconds=240 ;;
 	actions) arguments="-HoldallDebugActions YES" end="Actions check done" seconds=120 ;;
 	ux) arguments="-HoldallDebugUX YES" end="UX check done" seconds=60 ;;
 	stalls) arguments="-HoldallDebugStalls YES" end="Stall check done" seconds=180 ;;

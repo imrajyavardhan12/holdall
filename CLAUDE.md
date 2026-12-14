@@ -100,10 +100,11 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
   answers (ADR 0022); then that a save leaves out only the file that hangs (ADR 0024). Shelves never read an item's
   file on the main thread to draw it: pictures and looks come through `ThumbnailProvider` (`VolumeReads`).
 - Watched folders: `-HoldallDebugWatch YES` watches a folder in the app's own storage, writes files into it the ways
-  apps do (matching and not, slowly, a partial download renamed, a screenshot, 300 at once with the stall meter), turns
-  it off and on, hides and unpins its shelf, moves and deletes the folder, and logs `Watch check ok` or `UNEXPECTED`
-  lines (ADR 0020). `-HoldallDebugWatch relaunch`, launched twice with a normal quit between, checks that watching and
-  the folder's shelf come back. Real folders need the user's open panel: Settings › Folders.
+  apps do (matching and not, slowly, a partial download renamed, a screenshot, 300 at once with the stall meter, 300
+  from a slow drive, a drive that stops answering), turns it off and on, hides and unpins its shelf, moves and deletes
+  the folder, and logs `Watch check ok` or `UNEXPECTED` lines (ADR 0020). `-HoldallDebugWatch relaunch`, launched
+  twice with a normal quit between, checks that watching and the folder's shelf come back. Real folders need the
+  user's open panel: Settings › Folders.
 - Actions and the palette: `-HoldallDebugActions YES` puts files from a scratch folder on a shelf, saves a folder there
   as a destination, and runs every file, image and PDF action through the shelf's runner and palette (⌘K, typing, Return,
   Compress, copy/move/Trash, Strip Metadata, Convert Image, Extract Text OCR, Images to PDF, Merge PDFs), and logs

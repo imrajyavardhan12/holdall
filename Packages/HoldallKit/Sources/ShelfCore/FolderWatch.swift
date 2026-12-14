@@ -7,6 +7,9 @@ import Foundation
 /// `settlingTime` apart found it unchanged: a folder's events say an entry appeared, not that its writer finished,
 /// and a download or a copy grows without a word. Hidden files and partial downloads are never taken; a finished
 /// download is renamed to its real name, and is taken under that.
+///
+/// `look` says which files are due to be checked against the rules, which reads them and so can take long; `checked`
+/// takes in each answer whenever it comes.
 public struct FolderWatch: Sendable {
     /// A folder entry as a listing finds it.
     public struct Entry: Equatable, Sendable {
@@ -27,7 +30,12 @@ public struct FolderWatch: Sendable {
 
     private struct Arriving: Sendable {
         var entry: Entry
+        /// Last change or failed read. Even an unrelated folder event must allow a second before retrying.
         var changedAt: TimeInterval
+        /// Handed out by `look`, and not answered yet.
+        var isBeingChecked = false
+        /// When it first couldn't be read for the rules, which can be long after it settled.
+        var unreadableSince: TimeInterval?
     }
 
     /// Names there when watching began, or taken since: never taken (again) while they stay.
@@ -43,11 +51,11 @@ public struct FolderWatch: Sendable {
     /// grows doesn't change the folder.
     public var isWaiting: Bool { !arriving.isEmpty }
 
-    /// Give a transient metadata failure a few quick retries. If every remaining file has been stable
-    /// for five seconds, don't keep listing the entire folder every second for one unreadable file.
+    /// Give transient failures a few quick retries, then back off. Reads in flight need no polling.
     public func nextLookDelay(at time: TimeInterval) -> Duration? {
-        guard isWaiting else { return nil }
-        let recent = arriving.values.contains { time - $0.changedAt < 5 * Self.settlingTime }
+        let waiting = arriving.values.lazy.filter { !$0.isBeingChecked }
+        guard !waiting.isEmpty else { return nil }
+        let recent = waiting.contains { time - ($0.unreadableSince ?? $0.changedAt) < 5 * Self.settlingTime }
         return recent ? .seconds(Self.settlingTime) : .seconds(60)
     }
 
@@ -61,31 +69,40 @@ public struct FolderWatch: Sendable {
     }
 
     /// Takes in a listing made at `time` (seconds, on any steady clock) and returns the names, sorted, of the files
-    /// that settled and matched the rules. A nil decision (metadata unavailable) leaves the file pending.
-    public mutating func look(
-        at listing: [Entry], time: TimeInterval, matches: (String) -> Bool? = { _ in true }
-    ) -> [String] {
+    /// that settled and are due to be checked against the rules. Each is returned once, until `checked` has its answer
+    /// or the file changes.
+    public mutating func look(at listing: [Entry], time: TimeInterval) -> [String] {
         let present = Set(listing.map(\.name))
         // Gone: a file of that name arriving later is a new one.
         known.formIntersection(present)
         arriving = arriving.filter { present.contains($0.key) }
         var settled: [String] = []
         for entry in listing where !known.contains(entry.name) && Self.mayTake(entry.name) {
-            guard var seen = arriving[entry.name] else {
+            guard let seen = arriving[entry.name], seen.entry == entry else {
                 arriving[entry.name] = Arriving(entry: entry, changedAt: time)
                 continue
             }
-            if seen.entry != entry {
-                seen.entry = entry
-                seen.changedAt = time
-                arriving[entry.name] = seen
-            } else if time - seen.changedAt >= Self.settlingTime, let take = matches(entry.name) {
-                if take { settled.append(entry.name) }
-                known.insert(entry.name)
-                arriving[entry.name] = nil
+            if !seen.isBeingChecked, time - seen.changedAt >= Self.settlingTime {
+                arriving[entry.name]?.isBeingChecked = true
+                settled.append(entry.name)
             }
         }
         return settled.sorted()
+    }
+
+    /// Takes in, at `time`, whether the file `name` meets the rules, and returns whether to take it: not if it went or changed since
+    /// `look` returned it. `nil` (it couldn't be read) leaves it waiting, to be returned again.
+    public mutating func checked(_ name: String, meetsRules: Bool?, time: TimeInterval) -> Bool {
+        guard let seen = arriving[name], seen.isBeingChecked else { return false }
+        guard let meetsRules else {
+            arriving[name]?.isBeingChecked = false
+            arriving[name]?.changedAt = time
+            arriving[name]?.unreadableSince = seen.unreadableSince ?? time
+            return false
+        }
+        arriving[name] = nil
+        known.insert(name)
+        return meetsRules
     }
 
     /// Names browsers give a download until it is finished.
