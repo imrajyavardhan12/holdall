@@ -38,7 +38,8 @@ stalled the UI for 830 ms. Even a single network file can take minutes.
   decided in `QuitFlow`.
 - Nothing is stopped or given up before the app is sure to quit, as a second question can still be answered
   with Cancel. Quit Anyway therefore leaves files being read alone: late ones still reach their shelf
-  after a Cancel, and a pinned shelf is saved again once its files are ready. A shelf waiting to be pinned
+  after a Cancel. A bookmark that arrives for a pinned shelf is a change to save like any other, whatever
+  asked for it: no path has to remember to. A shelf waiting to be pinned
   when Holdall quits is pinned with what is ready.
 - An open pinned shelf that waits for a file is saved every 5 seconds with what it has, so a slow drive
   doesn't put its other changes at risk.

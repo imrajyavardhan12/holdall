@@ -21,6 +21,7 @@
                     ("a pin asked for is kept, with Recent", { try await requestedPin($0) }),
                     ("a pin asked for is kept, without Recent", { try await requestedPin($0) }),
                     ("a cancelled quit completes a pinned shelf", pinThenCancel),
+                    ("a pinned shelf's file that came back is saved", pinReadyBeforeCancel),
                     ("Quit Anyway doesn't wait for a drop", quitDuringDrop),
                     ("Quit Anyway keeps what got ready meanwhile", readyDuringAlert),
                     ("Retry waits for the drive", retryThenAnswer),
@@ -207,6 +208,27 @@
             await scene.settle { saved() == 2 }
             try scene.pins.load()
             return expect(outcome, false, [.missingItems, .writeFailed]) ?? expect(saved(), 2)
+        }
+
+        /// The pinned shelf is ready before the question, which is about another file.
+        @MainActor
+        private static func pinReadyBeforeCancel(_ scene: Scene) async throws -> String? {
+            let closed = try await closedShelf(scene)
+            let pinned = scene.shelf()
+            pinned.onPinChange?(pinned, true)
+            let back = try scene.file("back.txt")
+            try FileManager.default.removeItem(at: back)
+            pinned.ingest(.files([try scene.file("good.txt"), back]))
+            let saved = { scene.pins.shelf(id: pinned.id)?.items.count ?? 0 }
+            await scene.settle { !pinned.isPreparingSave && saved() == 1 }
+            _ = try scene.file("back.txt")
+            let late = try scene.storage.writeText("late")
+            DebugHangingVolume.hang(scene.storage.rootDirectory)
+            closed.receive([ShelfItem(url: late, origin: .materialized)])
+            let outcome = await scene.quit([(.cancel, {})])
+            await scene.settle { saved() == 2 }
+            try scene.pins.load()
+            return expect(outcome, false, [.missingItems]) ?? expect(saved(), 2)
         }
 
         @MainActor

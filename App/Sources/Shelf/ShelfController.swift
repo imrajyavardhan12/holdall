@@ -24,6 +24,8 @@ final class ShelfController {
     var onLateItems: ((ShelfController, [ShelfItem]) -> Void)?
     /// File drops have been identified and their bookmarks made, or given up on.
     var onSavePrepared: ((ShelfController) -> Void)?
+    /// Called as bookmarks arrive that the shelf's saved record doesn't have yet; `onSavePrepared` follows.
+    var onBookmarks: ((ShelfController) -> Void)?
     /// Asked before the shelf closes; `false` keeps it open (it couldn't be saved: as hidden, pinned, or to Recent).
     var shouldClose: ((ShelfController) -> Bool)?
     /// Called when the user forgets the pinned items that were out of reach (`unavailableItemCount`).
@@ -753,6 +755,7 @@ final class ShelfController {
                 // Closed: it was saved with what it had, and its access is gone.
                 guard let self, !self.isClosed else { return }
                 self.contents.receiveBookmarks(made)
+                self.onBookmarks?(self)
             }
             self?.finishedBookmarkingAhead(round)
         }

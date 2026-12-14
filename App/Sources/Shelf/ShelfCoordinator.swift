@@ -551,10 +551,8 @@ final class ShelfCoordinator {
             }
             // Live shelves are checked again after the modal alert.
             switch quitFlow.chose(decideQuit(problem), about: problem) {
-            case .cancel:
-                // Files still being read go on. Once they are ready, a pinned shelf is saved with them.
-                for shelf in shelves where shelf.isPinned && shelf.isPreparingSave { scheduleSave(of: shelf) }
-                return .terminateCancel
+            // Files still being read go on, and their shelves are saved once they are ready.
+            case .cancel: return .terminateCancel
             case .prepareAgain: for shelf in shelves { shelf.prepareForQuit() }
             case .carryOn: break
             }
@@ -641,6 +639,10 @@ final class ShelfCoordinator {
         shelf.onChange = { [weak self] changed in
             guard changed.isPinned else { return }
             self?.scheduleSave(of: changed)
+        }
+        shelf.onBookmarks = { [weak self] shelf in
+            // A change like any other, whatever asked for them. Saved with the rest (`onSavePrepared`).
+            if shelf.isPinned { self?.unsavedShelves.insert(shelf.id) }
         }
         shelf.onSavePrepared = { [weak self] shelf in
             guard let self, !shelf.isClosed else { return }
