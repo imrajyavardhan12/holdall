@@ -18,6 +18,18 @@ All notable changes to Holdall are documented here. Holdall is currently in pre-
 - **Sub-20ms large-shelf responsiveness**: Kept warm security-scoped bookmarks across restored shelves, switched shelf archives to compact JSON, animated incremental grid/list diffs (`ListDiff`) respecting Reduce Motion, and eliminated main-thread disk/UTF-16 scans on 1,000-item drops and table refreshes.
 - **Hung-volume resilience**: Hardened volume backoff, off-screen/on-screen read promotion, dead-drive open guards, and non-blocking scroll retries (ADR 0022).
 - **Recent Shelves safety**: Added confirmation prompt before clearing Recent Shelves.
+- **Saving never freezes the app**: Closing, pinning and quitting wait for files in the background (ADR 0024). Closing right after dropping 1,000 files no longer stalls Holdall for most of a second.
+- **Quitting asks before it loses anything**: When some files are unavailable or shelves can't be written, Holdall offers Retry, Cancel and Quit Anyway, and Cancel leaves every shelf open.
+- **One bad file no longer affects the rest**: A file that is missing or on a drive that stopped answering is the only one left out of a save, on pinned shelves too.
+
+### Fixed
+- Moved files stay on their shelf when their new location can't be reached, after undo and repeated moves too, and a different file in the old place is never taken for them.
+- Files that arrive after their shelf closed are kept even while a network drive is stuck.
+- Reopen Last Shelf passes over a shelf whose files are out of reach instead of stopping at it.
+- Quitting right after dropping files together with a link file keeps them all.
+- Watched folders pick up files whose details weren't readable at first.
+- A shelf returns to its own width when its list closes, and docks flush with the screen edge again.
+- Copy Text no longer crashes on a very large text file that starts with a byte-order mark.
 
 ## [v0.3] — More Ways In
 
