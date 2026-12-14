@@ -342,6 +342,21 @@
                 "the shelf out of reach stays", recent.shelves.map(\.id) == [stuck], "in Recent=\(recent.shelves.count)"
             )
             coordinator.closeAll()
+
+            // Recent didn't load, so nothing is kept there this session: trying again couldn't save the shelf.
+            let forgetful = ShelfCoordinator(storage: storage, archive: nil, pinned: nil, preferences: Preferences())
+            let file = root.appendingPathComponent("unsaved.txt")
+            try Data("x".utf8).write(to: file)
+            _ = forgetful.openShelf(holding: .files([file]), at: center)
+            var asked = 0
+            forgetful.decideQuit = { _ in
+                asked += 1
+                return .cancel
+            }
+            let reply = forgetful.requestQuit { _ in }
+            check(
+                "quits without asking when Recent didn't load", reply == .terminateNow && asked == 0, "asked=\(asked)")
+            forgetful.closeAll()
         }
     }
 #endif

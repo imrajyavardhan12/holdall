@@ -541,7 +541,6 @@ final class ShelfCoordinator {
             if !saved.unsaved.isEmpty, !loss.contains(.missingItems), problem == nil { problem = .missingItems }
         }
         let recent = shelves.filter { !$0.isPinned && !$0.items.isEmpty }
-        if archive == nil, !recent.isEmpty, !loss.contains(.writeFailed) { return .writeFailed }
         if let problem { return problem }
         do {
             try archive?.archiveOnQuit(

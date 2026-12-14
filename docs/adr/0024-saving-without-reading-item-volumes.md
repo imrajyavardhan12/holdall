@@ -31,7 +31,8 @@ stalled the UI for 830 ms. Even a single network file can take minutes.
   then save the regular shelves to Recent in one atomic write. Don't close any windows before a
   successful save or explicit confirmation. Retry prepares missing bookmarks again. Cancel leaves
   the shelves open. Quit Anyway saves what it can. Accepting one problem (a missing file or an
-  unwritable store) never suppresses a warning about the other.
+  unwritable store) never suppresses a warning about the other. When Recent didn't load, shelves aren't
+  kept there at all, at quit as on close: nothing to retry, so no question.
 - A pinned shelf saved at quit still reopens on launch. The menu schedules
   termination on the next run-loop turn: calling `terminate` inside a main-queue task enters AppKit's
   termination loop without releasing that queue, so bookmark completions cannot deliver the reply.
