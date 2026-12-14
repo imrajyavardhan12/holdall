@@ -8,6 +8,14 @@ final class ShelfCoordinator {
     private enum Addition {
         case content(DroppedContent)
         case delivery(ShortcutFiles.Delivery)
+
+        /// Files already in hand. A link to a missing pin must never open another shelf (ADR 0016).
+        var hasFiles: Bool {
+            switch self {
+            case .delivery, .content(.files): true
+            default: false
+            }
+        }
     }
 
     private let ingestor: DropIngestor
@@ -430,21 +438,17 @@ final class ShelfCoordinator {
     private static let shortcutFilesDeadline: Duration = .seconds(30)
 
     private func finishShowing(_ saved: PinnedShelf, restored: RestoredShelf?) {
+        defer { finishQuitIfReady() }
         let quietly = showingPinned.removeValue(forKey: saved.id) ?? false
-        guard let pinned, let restored else {
-            Log.shelf.error("A pinned shelf's files didn't answer in time; it stays hidden")
-            dropWaitingContent(for: saved.id)
-            if !quietly { NSSound.beep() }
-            return
-        }
         // Shown some other way meanwhile: what waited for it goes there.
         if let open = shelves.first(where: { $0.id == saved.id }) {
             addWaitingContent(to: open)
             return
         }
-        // Unpinned meanwhile: there is no shelf for it.
-        guard let current = pinned.shelf(id: saved.id) else {
-            if dropWaitingContent(for: saved.id), !quietly { NSSound.beep() }
+        guard let pinned, let restored, let current = pinned.shelf(id: saved.id) else {
+            Log.shelf.error("A pinned shelf didn't answer in time or was unpinned")
+            recoverWaitingFiles(for: saved.id)
+            if !quietly { NSSound.beep() }
             return
         }
         // Changed meanwhile (an item arrived for it): show it as it is now.
@@ -470,21 +474,31 @@ final class ShelfCoordinator {
         addWaitingContent(to: shelf)
     }
 
+    /// The shortcut already returned. Keep its files and their access on a regular shelf if the pin can't open.
+    private func recoverWaitingFiles(for id: UUID) {
+        let files = waitingContent.removeValue(forKey: id)?.filter(\.hasFiles) ?? []
+        guard !files.isEmpty else { return }
+        let fallback = openShelf(at: nil)
+        deliver(files, to: fallback)
+        // Without Recent the fallback can't survive a quit. Leave it open instead.
+        if archive == nil, let reply = quitReply {
+            quitReply = nil
+            quitTimer?.cancel()
+            reply(false)
+        }
+    }
+
     private func addWaitingContent(to shelf: ShelfController) {
-        for addition in waitingContent.removeValue(forKey: shelf.id) ?? [] {
+        deliver(waitingContent.removeValue(forKey: shelf.id) ?? [], to: shelf)
+    }
+
+    private func deliver(_ additions: [Addition], to shelf: ShelfController) {
+        for addition in additions {
             switch addition {
             case .content(let content): shelf.ingest(content)
             case .delivery(let delivery): shelf.receive(delivery)
             }
         }
-    }
-
-    /// Returns whether anything was waiting.
-    @discardableResult
-    private func dropWaitingContent(for id: UUID) -> Bool {
-        guard let dropped = waitingContent.removeValue(forKey: id) else { return false }
-        Log.shelf.error("\(dropped.count, privacy: .public) addition(s) for a pinned shelf dropped: it didn't show")
-        return true
     }
 
     /// Shows the pinned shelves that were showing when Holdall last quit.
@@ -507,7 +521,12 @@ final class ShelfCoordinator {
     var isQuitting: Bool { quitReply != nil }
 
     private var preparingSaves: Bool {
-        !lateItems.isEmpty || shelves.contains { $0.isPreparingSave && isKept($0) }
+        shelves.contains { $0.isPreparingSave && isKept($0) }
+    }
+
+    private var hasArrivals: Bool {
+        !lateItems.isEmpty || waitingContent.values.contains { $0.contains(where: \.hasFiles) }
+            || shelves.contains { $0.isIdentifyingDrops && isKept($0) }
     }
 
     /// Whether anything saves the shelf when it closes. Without Recent (it didn't load) only a pin does, and waiting
@@ -517,7 +536,7 @@ final class ShelfCoordinator {
     }
 
     private func finishQuitIfReady() {
-        if !preparingSaves { resumeQuit() }
+        if quitReply != nil, !preparingSaves, !hasArrivals { resumeQuit() }
     }
 
     private func resumeQuit() {
@@ -530,8 +549,6 @@ final class ShelfCoordinator {
 
     private func continueQuit(reply: @escaping (Bool) -> Void) -> NSApplication.TerminateReply {
         while true {
-            let hasArrivals =
-                !lateItems.isEmpty || shelves.contains { $0.isIdentifyingDrops && isKept($0) }
             let problem: QuitProblem
             switch quitFlow.next(isPreparing: preparingSaves, hasArrivals: hasArrivals) {
             case .wait(let patience):
@@ -548,7 +565,8 @@ final class ShelfCoordinator {
                 problem = found
             case .save(let accepted):
                 guard let found = saveForQuit(accepting: accepted) else {
-                    for id in Array(waitingContent.keys) { dropWaitingContent(for: id) }
+                    // Any queued files still here were explicitly given up with Quit Anyway.
+                    waitingContent.removeAll()
                     for shelf in shelves { shelf.finishClose() }
                     return .terminateNow
                 }

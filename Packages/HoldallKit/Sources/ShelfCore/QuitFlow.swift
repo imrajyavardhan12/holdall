@@ -39,9 +39,9 @@ public struct QuitFlow: Sendable {
 
     /// - Parameters:
     ///   - isPreparing: Whether files are still being prepared for saving.
-    ///   - hasArrivals: Whether some of them are on no shelf yet, so that a save wouldn't miss them.
+    ///   - hasArrivals: Files on no shelf yet, including those waiting for a hidden pin to show.
     public func next(isPreparing: Bool, hasArrivals: Bool) -> Step {
-        if isPreparing, let patience { return .wait(patience) }
+        if isPreparing || hasArrivals, let patience { return .wait(patience) }
         if hasArrivals, !accepted.contains(.missingItems) { return .ask(.missingItems) }
         return .save(accepting: accepted)
     }

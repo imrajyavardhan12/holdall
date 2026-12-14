@@ -49,6 +49,9 @@ stalled the UI for 830 ms. Even a single network file can take minutes.
   the shelves open. Quit Anyway saves what it can. Accepting one problem (a missing file or an
   unwritable store) never suppresses a warning about the other. When Recent didn't load, shelves aren't
   kept there at all, at quit as on close: nothing to retry, so no question.
+- Files waiting for a hidden pin to open count as arrivals even when no shelves are open. Quit waits for the
+  handoff and the receiving shelf's bookmarks, or asks before giving up. If the pin can't open, a regular shelf
+  takes the files (ADR 0018). When Recent is unavailable too, cancel the pending quit to keep that shelf open.
 - A pinned shelf saved at quit still reopens on launch. The menu schedules
   termination on the next run-loop turn: calling `terminate` inside a main-queue task enters AppKit's
   termination loop without releasing that queue, so bookmark completions cannot deliver the reply.

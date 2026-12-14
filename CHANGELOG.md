@@ -27,6 +27,7 @@ All notable changes to Holdall are documented here. Holdall is currently in pre-
 - Files that arrive after their shelf closed are kept even while a network drive is stuck.
 - Reopen Last Shelf passes over a shelf whose files are out of reach instead of stopping at it.
 - Quitting right after dropping files together with a link file keeps them all.
+- Quit waits for files sent to a hidden pinned shelf. If the shelf can't open, the files go to a new shelf.
 - Watched folders retry unreadable files and keep making progress through large batches on slow drives.
 - A shelf returns to its own width when its list closes, and docks flush with the screen edge again.
 - Copy Text no longer crashes on a very large text file that starts with a byte-order mark.

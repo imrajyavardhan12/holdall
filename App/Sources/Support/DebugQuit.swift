@@ -25,6 +25,9 @@
                     ("Quit Anyway doesn't wait for a drop", quitDuringDrop),
                     ("Quit Anyway keeps what got ready meanwhile", readyDuringAlert),
                     ("Retry waits for the drive", retryThenAnswer),
+                    ("a shortcut reaches a hidden pin before quitting", { try await hiddenPin($0) }),
+                    ("a shortcut survives losing its pin", { try await hiddenPin($0, remove: true) }),
+                    ("a shortcut survives losing its pin without Recent", { try await hiddenPin($0, remove: true) }),
                     (unkept, unkeptShelf),
                 ]
                 for (name, run) in scenarios {
@@ -274,6 +277,34 @@
             let outcome = await scene.quit([(.retry, {}), (.retry, { DebugHangingVolume.answer() })])
             return expect(outcome, true, [.missingItems, .missingItems])
                 ?? expect(scene.recent?.shelves.first { $0.id == shelf.id }?.items.count ?? 0, 2)
+        }
+
+        /// No suspension between accepting a shortcut and asking to quit: nothing is on an open shelf yet.
+        @MainActor
+        private static func hiddenPin(_ scene: Scene, remove: Bool = false) async throws -> String? {
+            let id = UUID()
+            try scene.pins.save(id: id, label: ShelfLabel(), items: [], placement: nil, isOpen: false)
+            let file = ShortcutFile(fileURL: nil, name: "text.txt") { Data("only copy".utf8) }
+            let delivery = try await scene.coordinator.receive([file])
+            guard let item = delivery.items.first, scene.coordinator.add(delivery, toPinned: id) else {
+                return "couldn't send the shortcut"
+            }
+            // Losing the destination and a show timeout take the same recovery path.
+            if remove { try scene.pins.remove(id: id) }
+            scene.coordinator.quitPatience = .seconds(3)
+            let outcome = await scene.quit([])
+            if !remove {
+                try scene.pins.load()
+                return expect(outcome, true, [])
+                    ?? (scene.pins.shelf(id: id)?.items.first?.id == item.id ? nil : "not saved to pin")
+            }
+            if let recent = scene.recent {
+                try recent.load()
+                return expect(outcome, true, [])
+                    ?? (recent.shelves.first?.items.first?.id == item.id ? nil : "no fallback in Recent")
+            }
+            let open = scene.coordinator.debugOpenShelves.first
+            return expect(outcome, false, []) ?? (open?.items.first?.id == item.id ? nil : "no fallback shelf")
         }
 
         /// Recent didn't load: its files' bookmarks are for nothing.

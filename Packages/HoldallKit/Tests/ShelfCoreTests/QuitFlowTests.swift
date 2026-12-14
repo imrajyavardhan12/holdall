@@ -13,6 +13,16 @@ struct QuitFlowTests {
         #expect(flow.next(isPreparing: true, hasArrivals: false) == .save(accepting: []))
     }
 
+    @Test func waitsForFilesQueuedForAHiddenShelfEvenWithNoOpenShelves() {
+        var flow = QuitFlow()
+        #expect(flow.next(isPreparing: false, hasArrivals: true) == .wait(.full))
+        flow.runOutOfPatience()
+        #expect(flow.next(isPreparing: false, hasArrivals: true) == .ask(.missingItems))
+        #expect(flow.chose(.retry, about: .missingItems) == .prepareAgain)
+        #expect(flow.next(isPreparing: false, hasArrivals: true) == .wait(.full))
+        #expect(flow.next(isPreparing: false, hasArrivals: false) == .save(accepting: []))
+    }
+
     @Test func asksAboutFilesNoSaveWouldMiss() {
         var flow = QuitFlow()
         flow.runOutOfPatience()
