@@ -127,28 +127,34 @@ struct BookmarkMakerTests {
         #expect(hang.blocked == volumes.count)
     }
 
-    @Test func aCancelledRoundKeepsWhatWasMadeWhileTheMainThreadWasBusy() async throws {
-        let items = try (0..<10).map { try item("slow-\($0).txt") }
-        let last = items[9].url
-        let isDone = DispatchSemaphore(value: 0)
+    @Test func whatWasMadeWhileTheMainThreadWasBusyFollowsAtOnce() async throws {
+        defer { hang.answer() }
+        let stuck = try item("hung-a.txt")
+        let first = try item("local-first.txt")
+        let slow = try item("slow-second.txt")
+        let received = OSAllocatedUnfairLock(initialState: (ids: Set<UUID>(), freeAt: ContinuousClock.now))
+        let volume = { @Sendable (url: URL) in String(url.lastPathComponent.prefix { $0 != "-" }) }
         let maker = BookmarkMaker(
-            policy: .plain, storage: storage, volume: { _ in "slow" },
-            beforeReading: {
-                usleep(30_000)
-                if $0 == last { isDone.signal() }
+            policy: .plain, storage: storage, volume: volume,
+            beforeReading: { [hang] in
+                if volume($0) == "hung" { hang.pass() }
+                if volume($0) == "slow" { usleep(300_000) }
             })
-        let round = OSAllocatedUnfairLock(initialState: Task<[UUID: ItemBookmark], Never>?.none)
-        let task = Task {
-            await maker.bookmarks(for: items) { _ in
-                // As a modal alert does, until every file has been read. Then the answer is to stop waiting.
-                guard isDone.wait(timeout: .now() + 10) == .success else { return }
-                isDone.signal()
-                usleep(200_000)
-                round.withLock { $0 }?.cancel()
+        let round = Task {
+            await maker.bookmarks(for: [stuck, first, slow]) { made in
+                // As a modal alert does, hold the main thread until the second file is read.
+                if made[first.id] != nil { usleep(600_000) }
+                received.withLock {
+                    $0.ids.formUnion(made.keys)
+                    if made[first.id] != nil { $0.freeAt = .now }
+                }
             }
         }
-        round.withLock { $0 = task }
-        #expect(await task.value.count == items.count)
+        try await waitUntil { received.withLock { $0.ids.contains(slow.id) } }
+        // Quit Anyway waits a second for it (`QuitFlow.Patience.handOver`).
+        #expect(received.withLock { $0.freeAt }.duration(to: .now) < .milliseconds(700))
+        hang.answer()
+        _ = await round.value
     }
 
     @Test func aCancelledRoundStopsReading() async throws {

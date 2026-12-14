@@ -33,8 +33,13 @@ stalled the UI for 830 ms. Even a single network file can take minutes.
   them, so reads stuck elsewhere must not keep them from being saved, whether they are on an open shelf or
   arrive after it closed.
 - Quitting waits 20 seconds for all this, then asks, as a slow share can take minutes for a large shelf and
-  a logout waits too. Retry waits again; Quit Anyway keeps what is ready,
-  including what became ready while the question was on screen. What to do next is decided in `QuitFlow`.
+  a logout waits too. Retry waits again. Quit Anyway waits one more second,
+  for what became ready while the question was on screen, and keeps what there is. What to do next is
+  decided in `QuitFlow`.
+- Nothing is stopped or given up before the app is sure to quit, as a second question can still be answered
+  with Cancel. Quit Anyway therefore leaves files being read alone: late ones still reach their shelf
+  after a Cancel, and a pinned shelf is saved again once its files are ready. A shelf waiting to be pinned
+  when Holdall quits is pinned with what is ready.
 - An open pinned shelf that waits for a file is saved every 5 seconds with what it has, so a slow drive
   doesn't put its other changes at risk.
 - Quit uses AppKit's deferred termination reply when bookmarks are in flight. Save pins as open,
@@ -68,4 +73,5 @@ makes bookmarks ahead, gave up two of its twelve for them.
 `DebugStalls` measures immediate close as well as a warm save. `DebugHung` holds back a bookmark
 and checks that close and quit wait without stalling and that the item actually reaches Recent. It then
 drops a hung file beside others, checks that quitting asks in time and keeps them, and delivers a late file while every `fileSystem` thread is
-stuck: only the hung file may be missing.
+stuck: only the hung file may be missing. `DebugQuit` goes through the combinations of files still being read,
+failed saves and answers that could lose one.

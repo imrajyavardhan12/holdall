@@ -62,6 +62,8 @@ final class ShelfCoordinator {
     /// How long quitting waits for files before it asks: a slow drive with many of them can take minutes, and a logout
     /// waits for Holdall. Changed only by debug checks.
     var quitPatience: Duration = .seconds(20)
+    /// How long after Quit Anyway: bookmarks made while the alert was up arrive within a fraction of this.
+    private static let handOverPatience: Duration = .seconds(1)
     /// Pinned shelves changed since they were last saved. Saved once the current burst of changes is over (the
     /// end of this turn of the main run loop), so a drop of many items or a display change writes each shelf once.
     private var unsavedShelves: Set<UUID> = []
@@ -522,13 +524,16 @@ final class ShelfCoordinator {
             // A shelf that nothing would keep (Recent didn't load) has nothing to ask about.
             let hasArrivals =
                 !lateItems.isEmpty
-                || shelves.contains { $0.isIdentifyingDrops && ($0.isPinned || archive != nil) }
+                || shelves.contains {
+                    $0.isIdentifyingDrops && ($0.isPinned || $0.pinAfterBookmarks || archive != nil)
+                }
             let problem: QuitProblem
             switch quitFlow.next(isPreparing: preparingSaves, hasArrivals: hasArrivals) {
-            case .wait:
+            case .wait(let patience):
                 quitReply = reply
-                quitTimer = Task { [weak self, quitPatience] in
-                    try? await Task.sleep(for: quitPatience)
+                let limit = patience == .full ? quitPatience : Self.handOverPatience
+                quitTimer = Task { [weak self] in
+                    try? await Task.sleep(for: limit)
                     guard !Task.isCancelled, let self else { return }
                     quitFlow.runOutOfPatience()
                     resumeQuit()
@@ -545,12 +550,12 @@ final class ShelfCoordinator {
                 problem = found
             }
             // Live shelves are checked again after the modal alert.
-            switch quitFlow.chose(decideQuit(problem), about: problem, isPreparing: preparingSaves) {
-            case .cancel: return .terminateCancel
+            switch quitFlow.chose(decideQuit(problem), about: problem) {
+            case .cancel:
+                // Files still being read go on. Once they are ready, a pinned shelf is saved with them.
+                for shelf in shelves where shelf.isPinned && shelf.isPreparingSave { scheduleSave(of: shelf) }
+                return .terminateCancel
             case .prepareAgain: for shelf in shelves { shelf.prepareForQuit() }
-            case .stopPreparing:
-                for shelf in shelves { shelf.stopPreparing() }
-                lateItems.values.forEach { $0.cancel() }
             case .carryOn: break
             }
         }
@@ -560,11 +565,16 @@ final class ShelfCoordinator {
     /// a still-open shelf in Recent. Even on Quit Anyway, save everything we can.
     private func saveForQuit(accepting loss: Set<QuitProblem>) -> QuitProblem? {
         var problem: QuitProblem?
-        for shelf in shelves where shelf.isPinned {
+        for shelf in shelves where shelf.isPinned || shelf.pinAfterBookmarks {
+            // Asked for already: pinned with what is ready, rather than not at all.
+            let isNew = !shelf.isPinned
+            shelf.isPinned = true
             guard let saved = save(shelf) else {
+                if isNew { shelf.isPinned = false }
                 if !loss.contains(.writeFailed) { problem = .writeFailed }
                 continue
             }
+            shelf.pinAfterBookmarks = false
             if !saved.unsaved.isEmpty, !loss.contains(.missingItems), problem == nil { problem = .missingItems }
         }
         let recent = shelves.filter { !$0.isPinned && !$0.items.isEmpty }

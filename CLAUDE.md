@@ -16,7 +16,7 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
 - Debug builds are "Holdall Debug" (`HoldallDebug`, bundle ID `io.github.imrajyavardhan12.Holdall.dev`): their own
   sandbox container, defaults and logs, so they never see the installed copy's shelves (ADR 0008)
 - `make check-app`: build the Debug app and run its scripted checks one after another (snapshot, dock, pin, placement,
-  notch, links, services, share, intents, restore, late, promise, memory `many`, stalls, hung, watch, actions, ux; `CHECKS="pin links"` for some). It fails on
+  notch, links, services, share, intents, restore, quit, late, promise, memory `many`, stalls, hung, watch, actions, ux; `CHECKS="pin links"` for some). It fails on
   an `UNEXPECTED` line, a crash, or a check that never logs its `… check done` line. It takes about five minutes, opens
   shelves on screen and beeps; don't click while `memory` runs
 - `make qa-tools`: build the scripted-input tools into `.build/qa/`
@@ -75,6 +75,9 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
 - Reopening recent shelves: `-HoldallDebugRestore YES` reopens them as ⌃⌥⌘R and the menu do (the installed copy holds
   the real shortcut) and logs `Restore check` lines. It beeps three times: a shelf whose file is gone, and two saves
   it makes fail by making its own Application Support folder read-only for a moment.
+- Quitting: `-HoldallDebugQuit YES` quits with files still being read, saves that fail and each answer to the alert, in
+  the combinations that could lose a file, and logs `Quit check ok` or `UNEXPECTED` lines (ADR 0024). Scratch stores and
+  scripted answers: it never ends the app. Add a combination there before changing how quitting saves (`QuitFlow`).
 - Late deliveries: `-HoldallDebugLate YES` closes shelves (empty, holding text, pinned) while a link's preview is
   still being fetched, and logs `Late check` lines: where the link ended up, and that the closed shelf was freed.
 - File promises: `-HoldallDebugPromise YES` drops scripted promises (two files from one, a failure then a file, a

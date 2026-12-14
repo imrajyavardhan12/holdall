@@ -1,0 +1,278 @@
+#if DEBUG
+    import AppKit
+    import ShelfCore
+
+    /// QA hook, Debug builds only: quits with files still being read, saves that fail and every answer to the alert, one
+    /// after another in the combinations that could lose a file (ADR 0024), and logs `Quit check ok` or `UNEXPECTED`
+    /// lines. Each runs the real quit path on scratch stores of its own, with scripted answers, and never ends the app.
+    ///
+    ///     open HoldallDebug.app --args -HoldallDebugQuit YES
+    enum DebugQuit {
+        static let argumentKey = "HoldallDebugQuit"
+
+        @MainActor
+        static func performIfRequested() {
+            guard UserDefaults.standard.bool(forKey: argumentKey), let screen = NSScreen.main else { return }
+            let center = CGPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.midY)
+            Task { @MainActor in
+                let scenarios: [(String, @MainActor (Scene) async throws -> String?)] = [
+                    ("a late file survives a cancelled quit", lateFileThenCancel),
+                    ("a late file is asked about after a write failure", lateFileDuringWriteFailure),
+                    ("a pin asked for is kept, with Recent", { try await requestedPin($0) }),
+                    ("a pin asked for is kept, without Recent", { try await requestedPin($0) }),
+                    ("a cancelled quit completes a pinned shelf", pinThenCancel),
+                    ("Quit Anyway doesn't wait for a drop", quitDuringDrop),
+                    ("Quit Anyway keeps what got ready meanwhile", readyDuringAlert),
+                    ("Retry waits for the drive", retryThenAnswer),
+                    ("a shelf nothing keeps isn't asked about", unkeptShelf),
+                ]
+                for (name, run) in scenarios {
+                    var problem: String?
+                    do {
+                        let scene = try Scene(at: center, hasRecent: !name.contains("without Recent") && name != unkept)
+                        problem = try await run(scene)
+                        scene.end()
+                    } catch {
+                        problem = "fixture: \(error.logCode)"
+                    }
+                    Log.app.notice(
+                        "Quit check \(problem == nil ? "ok" : "UNEXPECTED", privacy: .public) \(name, privacy: .public)\(problem.map { ": " + $0 } ?? "", privacy: .public)"
+                    )
+                }
+                Log.app.notice("Quit check done")
+            }
+        }
+
+        private static let unkept = "a shelf nothing keeps isn't asked about"
+
+        /// Files, stores and a coordinator of one scenario's own.
+        @MainActor
+        private final class Scene {
+            struct Outcome: Equatable {
+                var allowed: Bool?
+                var asked: [ShelfCoordinator.QuitProblem]
+            }
+
+            let coordinator: ShelfCoordinator
+            let recent: RecentShelfArchive?
+            let pins: PinnedShelfStore
+            let storage: ItemStorage
+            /// How long the app went on after the last answer.
+            private(set) var lastWait: Duration = .zero
+            private let root: URL
+            private let recentFolder: URL
+            private let center: CGPoint
+            let drive: URL
+
+            init(at center: CGPoint, hasRecent: Bool) throws {
+                self.center = center
+                let fm = FileManager.default
+                root = fm.temporaryDirectory.appendingPathComponent("QuitCheck-\(UUID().uuidString)")
+                recentFolder = root.appendingPathComponent("Recent")
+                drive = root.appendingPathComponent("Drive")
+                for folder in [recentFolder, drive] {
+                    try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+                }
+                storage = ItemStorage(rootDirectory: root.appendingPathComponent("Items"))
+                let url = recentFolder.appendingPathComponent("recent.json")
+                recent = hasRecent ? RecentShelfArchive(fileURL: url, policy: .securityScoped) : nil
+                pins = PinnedShelfStore(fileURL: root.appendingPathComponent("pins.json"), policy: .securityScoped)
+                coordinator = ShelfCoordinator(
+                    storage: storage, archive: recent, pinned: pins, preferences: Preferences())
+                coordinator.quitPatience = .milliseconds(500)
+            }
+
+            func end() {
+                DebugHangingVolume.forget()
+                try? setRecentWritable(true)
+                for shelf in coordinator.debugOpenShelves { shelf.finishClose() }
+                try? FileManager.default.removeItem(at: root)
+            }
+
+            func file(_ name: String, onDrive: Bool = false) throws -> URL {
+                let url = (onDrive ? drive : root).appendingPathComponent(name)
+                try Data(name.utf8).write(to: url)
+                return url
+            }
+
+            func shelf(_ files: [URL] = []) -> ShelfController {
+                files.isEmpty
+                    ? coordinator.openShelf(at: center) : coordinator.openShelf(holding: .files(files), at: center)
+            }
+
+            func settle(_ isDone: () -> Bool) async {
+                for _ in 0..<250 where !isDone() { try? await Task.sleep(for: .milliseconds(20)) }
+            }
+
+            func setRecentWritable(_ isWritable: Bool) throws {
+                try FileManager.default.setAttributes(
+                    [.posixPermissions: isWritable ? 0o700 : 0o500], ofItemAtPath: recentFolder.path)
+            }
+
+            /// Answers each question with the next choice, doing what comes with it first.
+            func quit(_ answers: [(ShelfCoordinator.QuitChoice, () -> Void)]) async -> Outcome {
+                var answers = answers.makeIterator()
+                var outcome = Outcome(allowed: nil, asked: [])
+                var answered = ContinuousClock.now
+                coordinator.decideQuit = { problem in
+                    outcome.asked.append(problem)
+                    guard let (choice, action) = answers.next() else { return .cancel }
+                    action()
+                    answered = .now
+                    return choice
+                }
+                var allowed: Bool?
+                let reply = coordinator.requestQuit { allowed = $0 }
+                if reply != .terminateLater { allowed = reply == .terminateNow }
+                await settle { allowed != nil }
+                lastWait = ContinuousClock.now - answered
+                outcome.allowed = allowed
+                return outcome
+            }
+        }
+
+        /// A closed shelf in Recent holding one file, for a late one to join.
+        @MainActor
+        private static func closedShelf(_ scene: Scene) async throws -> ShelfController {
+            let shelf = scene.shelf([try scene.file("first.txt")])
+            await scene.settle { !shelf.isPreparingSave }
+            shelf.close()
+            await scene.settle { shelf.isClosed }
+            return shelf
+        }
+
+        @MainActor
+        private static func lateFileThenCancel(_ scene: Scene) async throws -> String? {
+            let closed = try await closedShelf(scene)
+            let open = scene.shelf([try scene.file("open.txt")])
+            await scene.settle { !open.isPreparingSave }
+            let late = try scene.storage.writeText("late")
+            DebugHangingVolume.hang(scene.storage.rootDirectory)
+            closed.receive([ShelfItem(url: late, origin: .materialized)])
+            try scene.setRecentWritable(false)
+            let outcome = await scene.quit([(.quit, {}), (.cancel, {})])
+            try scene.setRecentWritable(true)
+            DebugHangingVolume.answer()
+            let kept = { scene.recent?.shelves.first { $0.id == closed.id }?.items.count ?? 0 }
+            await scene.settle { kept() == 2 }
+            return expect(outcome, false, [.missingItems, .writeFailed]) ?? expect(kept(), 2)
+        }
+
+        @MainActor
+        private static func lateFileDuringWriteFailure(_ scene: Scene) async throws -> String? {
+            let closed = try await closedShelf(scene)
+            let open = scene.shelf([try scene.file("open.txt")])
+            await scene.settle { !open.isPreparingSave }
+            let late = try scene.storage.writeText("late")
+            DebugHangingVolume.hang(scene.storage.rootDirectory)
+            try scene.setRecentWritable(false)
+            let arrives = { closed.receive([ShelfItem(url: late, origin: .materialized)]) }
+            let outcome = await scene.quit([(.quit, arrives), (.cancel, {})])
+            try scene.setRecentWritable(true)
+            DebugHangingVolume.answer()
+            let kept = { scene.recent?.shelves.first { $0.id == closed.id }?.items.count ?? 0 }
+            await scene.settle { kept() == 2 }
+            return expect(outcome, false, [.writeFailed, .missingItems]) ?? expect(kept(), 2)
+        }
+
+        @MainActor
+        private static func requestedPin(_ scene: Scene) async throws -> String? {
+            let files = [try scene.file("good.txt"), try scene.file("hung.txt", onDrive: true)]
+            DebugHangingVolume.hang(scene.drive)
+            let shelf = scene.shelf(files)
+            shelf.onPinChange?(shelf, true)
+            let outcome = await scene.quit([(.quit, {})])
+            try scene.pins.load()
+            return expect(outcome, true, [.missingItems])
+                ?? expect(scene.pins.shelf(id: shelf.id)?.items.count ?? 0, 1)
+                ?? expect(scene.recent?.shelves.count ?? 0, 0)
+        }
+
+        @MainActor
+        private static func pinThenCancel(_ scene: Scene) async throws -> String? {
+            let pinned = scene.shelf()
+            pinned.onPinChange?(pinned, true)
+            let back = scene.drive.appendingPathComponent("back.txt")
+            // Out of reach at first, so that only quitting starts to read it again.
+            pinned.ingest(.files([try scene.file("good.txt"), back]))
+            let open = scene.shelf([try scene.file("open.txt")])
+            let saved = { scene.pins.shelf(id: pinned.id)?.items.count ?? 0 }
+            await scene.settle { !pinned.isPreparingSave && !open.isPreparingSave && saved() == 1 }
+            _ = try scene.file("back.txt", onDrive: true)
+            DebugHangingVolume.hang(scene.drive)
+            try scene.setRecentWritable(false)
+            let outcome = await scene.quit([(.quit, {}), (.cancel, {})])
+            try scene.setRecentWritable(true)
+            DebugHangingVolume.answer()
+            await scene.settle { saved() == 2 }
+            try scene.pins.load()
+            return expect(outcome, false, [.missingItems, .writeFailed]) ?? expect(saved(), 2)
+        }
+
+        @MainActor
+        private static func quitDuringDrop(_ scene: Scene) async throws -> String? {
+            let link = scene.drive.appendingPathComponent("site.webloc")
+            try PropertyListSerialization.data(
+                fromPropertyList: ["URL": "https://example.com"], format: .xml, options: 0
+            ).write(to: link)
+            let ready = scene.shelf([try scene.file("good.txt")])
+            await scene.settle { !ready.isPreparingSave }
+            DebugHangingVolume.hang(scene.drive)
+            _ = scene.shelf([link])
+            // As long as it really waits, from the answer on.
+            let outcome = await scene.quit([(.quit, { scene.coordinator.quitPatience = .seconds(20) })])
+            if scene.lastWait > .seconds(2) { return "went on for \(scene.lastWait / .seconds(1)) s" }
+            return expect(outcome, true, [.missingItems]) ?? expect(scene.recent?.shelves.count ?? 0, 1)
+        }
+
+        @MainActor
+        private static func readyDuringAlert(_ scene: Scene) async throws -> String? {
+            let files = [try scene.file("good.txt"), try scene.file("slow.txt", onDrive: true)]
+            DebugHangingVolume.hang(scene.drive)
+            let shelf = scene.shelf(files)
+            let outcome = await scene.quit([
+                (
+                    .quit,
+                    {
+                        // As the alert does, this holds the main thread: nothing can be handed over.
+                        DebugHangingVolume.answer()
+                        Thread.sleep(forTimeInterval: 0.5)
+                    }
+                )
+            ])
+            return expect(outcome, true, [.missingItems])
+                ?? expect(scene.recent?.shelves.first { $0.id == shelf.id }?.items.count ?? 0, 2)
+        }
+
+        @MainActor
+        private static func retryThenAnswer(_ scene: Scene) async throws -> String? {
+            let files = [try scene.file("good.txt"), try scene.file("slow.txt", onDrive: true)]
+            DebugHangingVolume.hang(scene.drive)
+            let shelf = scene.shelf(files)
+            let outcome = await scene.quit([(.retry, {}), (.retry, { DebugHangingVolume.answer() })])
+            return expect(outcome, true, [.missingItems, .missingItems])
+                ?? expect(scene.recent?.shelves.first { $0.id == shelf.id }?.items.count ?? 0, 2)
+        }
+
+        /// Recent didn't load: closing the shelf would ask nothing either.
+        @MainActor
+        private static func unkeptShelf(_ scene: Scene) async throws -> String? {
+            let file = try scene.file("hung.txt", onDrive: true)
+            DebugHangingVolume.hang(scene.drive)
+            _ = scene.shelf([file])
+            return expect(await scene.quit([]), true, [])
+        }
+
+        private static func expect(
+            _ outcome: Scene.Outcome, _ allowed: Bool, _ asked: [ShelfCoordinator.QuitProblem]
+        ) -> String? {
+            if outcome.allowed == allowed, outcome.asked == asked { return nil }
+            let quit = outcome.allowed.map { $0 ? "quit" : "stayed" } ?? "never answered"
+            return "\(quit) after asking about \(outcome.asked), expected \(asked)"
+        }
+
+        private static func expect(_ kept: Int, _ expected: Int) -> String? {
+            kept == expected ? nil : "kept \(kept), expected \(expected)"
+        }
+    }
+#endif

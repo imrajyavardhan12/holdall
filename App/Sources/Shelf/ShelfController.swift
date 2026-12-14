@@ -263,11 +263,6 @@ final class ShelfController {
         _ = needsBookmarksForSave()
     }
 
-    /// Keeps the bookmarks made so far and stops waiting for the rest; `onSavePrepared` follows.
-    func stopPreparing() {
-        bookmarkingAhead.values.forEach { $0.cancel() }
-    }
-
     /// Ordinary close has saved this shelf; quit has made a single decision for every window.
     func finishClose() {
         if actions.isRunning { actions.cancel() }
@@ -300,7 +295,7 @@ final class ShelfController {
         onClose?(self)
         contents.close()
         // Nothing uses them any more, and other shelves' files on the same volumes wait behind them.
-        stopPreparing()
+        bookmarkingAhead.values.forEach { $0.cancel() }
     }
 
     /// Tells the coordinator something a pinned shelf saves changed. Not once closed: the shelf as it was then

@@ -14,7 +14,7 @@ set -euo pipefail
 app=$1
 id=$2
 shift 2
-all="snapshot dock pin placement notch links services share intents restore late promise memory stalls hung watch actions ux"
+all="snapshot dock pin placement notch links services share intents restore quit late promise memory stalls hung watch actions ux"
 checks=${*:-$all}
 
 # Each check's launch arguments, the log line it ends with, and how long it may take.
@@ -30,6 +30,7 @@ describe() {
 	share) arguments="-HoldallDebugShare YES" end="Share check done" seconds=60 ;;
 	intents) arguments="-HoldallDebugIntents YES" end="Intent check done" seconds=90 ;;
 	restore) arguments="-HoldallDebugRestore YES" end="Restore check done" seconds=120 ;;
+	quit) arguments="-HoldallDebugQuit YES" end="Quit check done" seconds=120 ;;
 	late) arguments="-HoldallDebugLate YES" end="Late check done" seconds=90 ;;
 	promise) arguments="-HoldallDebugPromise YES" end="Promise check done" seconds=90 ;;
 	memory) arguments="-HoldallDebugMemory many" end="Memory check done" seconds=240 ;;

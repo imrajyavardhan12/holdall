@@ -52,7 +52,10 @@ final class DropIngestor {
                 // Deliver a mixed drop in order. If a volume stops answering, keep the files by path.
                 Task {
                     let identified = try? await BlockingIO.fileSystem.run(until: .now + .seconds(3)) {
-                        urls.map { ShelfItem(reading: $0, origin: .userFile) }
+                        #if DEBUG
+                            urls.forEach(DebugHangingVolume.pause(reading:))
+                        #endif
+                        return urls.map { ShelfItem(reading: $0, origin: .userFile) }
                     }
                     deliver(identified ?? byPath(), true)
                 }
