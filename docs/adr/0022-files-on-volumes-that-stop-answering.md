@@ -36,7 +36,7 @@ Measured on 2026-11-30, macOS 27.2:
   Quick Look reads files in its own process and is asked only once the file's look was read, so it holds no thread
   here.
 - **Each volume's reads take turns** (`VolumeKey`: `/Volumes/<name>`, a server under `/Network/Servers` or `/net`, a
-  provider under `~/Library/CloudStorage`, iCloud Drive, else the startup disk). One call at a time reads up to 32 of a
+  provider under `~/Library/CloudStorage`, iCloud Drive, another mount, else the startup disk). One call at a time reads up to 32 of a
   volume's files in turn, files on screen before files near it. A volume that stops answering therefore holds one
   thread, and its other reads wait in line, holding none.
 - **A read running longer than 3 s marks its volume unresponsive** (`VolumeHealth`). Its waiting reads are held back

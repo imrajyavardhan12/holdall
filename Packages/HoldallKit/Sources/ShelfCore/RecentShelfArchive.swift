@@ -363,6 +363,11 @@ public final class RecentShelfArchive {
         return unsaved
     }
 
+    /// The shelf "Reopen Last Shelf" and links open: the newest but `passed`, which can't open or are opening already.
+    public func newest(besides passed: Set<UUID>) -> ArchivedShelf? {
+        shelves.first { !passed.contains($0.id) }
+    }
+
     /// A failed move fallback isn't a deletion. Keep it in Recent without duplicating any items now open.
     public func didRestore(_ shelf: ArchivedShelf, _ restored: RestoredShelf) throws {
         let waiting = restored.unavailableItems.filter { $0.movedTo != nil }

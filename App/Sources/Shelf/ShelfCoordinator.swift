@@ -56,6 +56,10 @@ final class ShelfCoordinator {
 
     private var preparingLateItems = 0
     private var quitReply: ((Bool) -> Void)?
+    private var quitTimer: Task<Void, Never>?
+    /// How long quitting waits for files before it asks: a slow drive with many of them can take minutes, and a logout
+    /// waits for Holdall. Changed only by debug checks.
+    var quitPatience: Duration = .seconds(20)
     /// Pinned shelves changed since they were last saved. Saved once the current burst of changes is over (the
     /// end of this turn of the main run loop), so a drop of many items or a display change writes each shelf once.
     private var unsavedShelves: Set<UUID> = []
@@ -216,10 +220,7 @@ final class ShelfCoordinator {
     func restoreMostRecent() -> Bool { restoreMostRecent(passing: []) }
 
     private func restoreMostRecent(passing passed: Set<UUID>) -> Bool {
-        let isNext = { (shelf: ArchivedShelf) in
-            !self.reopeningForUser.contains(shelf.id) && !passed.contains(shelf.id)
-        }
-        guard let latest = archive?.shelves.first(where: isNext) else { return false }
+        guard let latest = archive?.newest(besides: passed.union(reopeningForUser)) else { return false }
         return restoreRecent(id: latest.id, passing: passed)
     }
 
@@ -296,7 +297,7 @@ final class ShelfCoordinator {
     /// the main thread without mounting a drive, and reopened only when every item is within reach. Otherwise the shelf
     /// stays in Recent as it was. `passed`: shelves found out of reach, as `restoreMostRecent` passes over them.
     func reopenMostRecentForLink(passing passed: Set<UUID> = []) {
-        guard let archive, let latest = archive.shelves.first(where: { !passed.contains($0.id) }) else { return }
+        guard let archive, let latest = archive.newest(besides: passed) else { return }
         guard !reopeningForUser.contains(latest.id), reopeningForLink.insert(latest.id).inserted else {
             Log.shelf.notice("Not reopening the last shelf for a link: it is being reopened already")
             return
@@ -501,16 +502,27 @@ final class ShelfCoordinator {
     }
 
     private func finishQuitIfReady() {
-        guard let reply = quitReply, !preparingSaves else { return }
+        if !preparingSaves { resumeQuit() }
+    }
+
+    /// - Parameter outOfPatience: Some files are still being prepared; ask rather than wait on.
+    private func resumeQuit(outOfPatience: Bool = false) {
+        guard let reply = quitReply else { return }
         quitReply = nil
-        let decision = continueQuit(reply: reply)
+        quitTimer?.cancel()
+        let decision = continueQuit(outOfPatience: outOfPatience, reply: reply)
         if decision != .terminateLater { reply(decision == .terminateNow) }
     }
 
-    private func continueQuit(reply: @escaping (Bool) -> Void) -> NSApplication.TerminateReply {
+    private func continueQuit(
+        outOfPatience: Bool = false, reply: @escaping (Bool) -> Void
+    ) -> NSApplication.TerminateReply {
+        var outOfPatience = outOfPatience
         var accepted: Set<QuitProblem> = []
-        while !preparingSaves {
-            guard let problem = saveForQuit(accepting: accepted) else {
+        while outOfPatience || !preparingSaves {
+            // Files still being prepared, such as late ones, may be on no shelf yet, so no save would miss them.
+            let unprepared = preparingSaves && !accepted.contains(.missingItems)
+            guard let problem = unprepared ? .missingItems : saveForQuit(accepting: accepted) else {
                 for id in Array(waitingContent.keys) { dropWaitingContent(for: id) }
                 for shelf in shelves { shelf.finishClose() }
                 return .terminateNow
@@ -519,6 +531,7 @@ final class ShelfCoordinator {
             case .cancel: return .terminateCancel
             case .retry:
                 accepted.removeAll()
+                outOfPatience = false
                 for shelf in shelves { shelf.prepareForQuit() }
             case .quit:
                 // Recheck live shelves after the modal alert. Consent applies only to this kind of loss.
@@ -526,6 +539,10 @@ final class ShelfCoordinator {
             }
         }
         quitReply = reply
+        quitTimer = Task { [weak self, quitPatience] in
+            try? await Task.sleep(for: quitPatience)
+            if !Task.isCancelled { self?.resumeQuit(outOfPatience: true) }
+        }
         return .terminateLater
     }
 

@@ -68,9 +68,9 @@ final class ShelfController {
     /// of a second, during which nothing answered. Pinning, closing and quitting wait for these results.
     var bookmarksMadeAhead: [UUID: ItemBookmark] { contents.bookmarks }
     /// Rounds of bookmarks still being made (`bookmarkAhead`). Saves wait for them, never for disk on the main thread.
-    private var bookmarkingAhead = 0
+    private var bookmarkingAhead: [UUID: Task<Void, Never>] = [:]
     private var identifyingDrops = 0
-    var isPreparingSave: Bool { identifyingDrops > 0 || (!items.isEmpty && bookmarkingAhead > 0) }
+    var isPreparingSave: Bool { identifyingDrops > 0 || (!items.isEmpty && !bookmarkingAhead.isEmpty) }
     var pinAfterBookmarks = false
     var closeAfterBookmarks = false
     /// Pictures being made for the pile, by item.
@@ -292,6 +292,8 @@ final class ShelfController {
         // these tokens can't be bookmarked once they are gone.
         onClose?(self)
         contents.close()
+        // Nothing uses them any more, and other shelves' files on the same volumes wait behind them.
+        bookmarkingAhead.values.forEach { $0.cancel() }
     }
 
     /// Tells the coordinator something a pinned shelf saves changed. Not once closed: the shelf as it was then
@@ -743,18 +745,19 @@ final class ShelfController {
         // A bookmark made before a move is only a fallback.
         let missing = newItems.filter { bookmarksMadeAhead[$0.id]?.isCurrent(for: $0) != true }
         guard let bookmarkMaker, !missing.isEmpty else { return }
-        bookmarkingAhead += 1
-        Task { [weak self] in
-            let made = await bookmarkMaker.bookmarks(for: missing)
-            guard let self else { return }
-            // Closed: it was saved with what it had, and its access is gone.
-            if !isClosed { contents.receiveBookmarks(made) }
-            finishedBookmarkingAhead()
+        let round = UUID()
+        bookmarkingAhead[round] = Task { [weak self] in
+            _ = await bookmarkMaker.bookmarks(for: missing) { made in
+                // Closed: it was saved with what it had, and its access is gone.
+                guard let self, !self.isClosed else { return }
+                self.contents.receiveBookmarks(made)
+            }
+            self?.finishedBookmarkingAhead(round)
         }
     }
 
-    private func finishedBookmarkingAhead() {
-        bookmarkingAhead -= 1
+    private func finishedBookmarkingAhead(_ round: UUID) {
+        bookmarkingAhead[round] = nil
         if !isPreparingSave { onSavePrepared?(self) }
     }
 

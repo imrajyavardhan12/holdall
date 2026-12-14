@@ -203,11 +203,23 @@
 
             let decide = coordinator.decideQuit
             defer { coordinator.decideQuit = decide }
-            coordinator.decideQuit = { _ in .quit }
+            let patience = coordinator.quitPatience
+            defer { coordinator.quitPatience = patience }
+            coordinator.quitPatience = .seconds(2)
+            var asked = 0
+            coordinator.decideQuit = { _ in
+                asked += 1
+                return asked == 1 ? .retry : .quit
+            }
+            let quitting = ContinuousClock.now
             var quitAllowed: Bool?
             let reply = coordinator.requestQuit { quitAllowed = $0 }
             if reply != .terminateLater { quitAllowed = reply == .terminateNow }
             await settle { quitAllowed != nil }
+            let quitTook = ContinuousClock.now - quitting
+            if asked != 2 || quitTook > .seconds(10) {
+                problems.append("quitting asked \(asked) times in \(quitTook / .seconds(1)) s, not twice in 4 s")
+            }
             let kept = coordinator.recentShelves.first { $0.id == shelf.id }?.items.count ?? 0
             if quitAllowed != true || kept != local.count {
                 problems.append("Quit Anyway kept \(kept) of \(local.count) files that answer")

@@ -22,11 +22,18 @@ stalled the UI for 830 ms. Even a single network file can take minutes.
 - A file that doesn't answer is the only one left without a bookmark (`BookmarkMaker`). Files used to be
   bookmarked a hundred to a call: one on a dead share lost its whole call, Retry sent the same call again
   and held another thread, and Quit Anyway dropped files that were fine. Each volume's files now take
-  turns, as reads for pictures do (`VolumeReads`, ADR 0022), and each file has a result of its own. A file
-  whose last bookmark is still stuck isn't started again, so saving again costs no more threads.
-- Files in Holdall's own storage are bookmarked on a lane of their own. They can be the only copy of what
-  was dropped, and cleanup deletes them once no shelf refers to them, so reads stuck elsewhere must not
-  keep them from being saved, whether they are on an open shelf or arrive after it closed.
+  turns, as reads for pictures do (`VolumeReads`, ADR 0022), and each file's bookmark reaches its shelf as it
+  is made. Asking again for a file still being read waits for that read, so saving again costs no more
+  threads. A shelf that closes cancels the reads it no longer needs.
+- All shelves share each volume's turns, so a file can wait behind another shelf's large drop. That is not
+  giving up: a file is given up on 20 seconds after its own read started, or after its volume last finished
+  one.
+- Files on the startup disk are bookmarked on a lane of their own, with a turn of their own for Holdall's
+  storage. Those can be the only copy of what was dropped, and cleanup deletes them once no shelf refers to
+  them, so reads stuck elsewhere must not keep them from being saved, whether they are on an open shelf or
+  arrive after it closed.
+- Quitting waits 20 seconds for all this, then asks, as a slow share can take minutes for a large shelf and
+  a logout waits too. Retry waits again; Quit Anyway keeps what is ready.
 - Quit uses AppKit's deferred termination reply when bookmarks are in flight. Save pins as open,
   then save the regular shelves to Recent in one atomic write. Don't close any windows before a
   successful save or explicit confirmation. Retry prepares missing bookmarks again. Cancel leaves
@@ -49,13 +56,13 @@ stalled the UI for 830 ms. Even a single network file can take minutes.
 
 The versioned JSON files in Holdall's own Application Support folder are still written synchronously
 and atomically. They stay ordered with reopening, cleanup, and failures. This is not a deadline for
-local storage or for a file action already in progress. A save gives up 20 seconds after the last bookmark
-came, so a slow share gets the time its files need. A stuck system call keeps its thread until the volume
+local storage or for a file action already in progress. A stuck system call keeps its thread until the volume
 answers: at most two for each volume. While two files of one volume are stuck, its other files wait too.
-The bookmark lanes have four threads and one; `BlockingIO.fileSystem`, which no longer makes bookmarks ahead,
-gave up two of its twelve for them.
+The bookmark lanes have five threads and three; three unresponsive volumes can take all five, and files on
+other external volumes then wait, but never those on the startup disk. `BlockingIO.fileSystem`, which no longer
+makes bookmarks ahead, gave up two of its twelve for them.
 
 `DebugStalls` measures immediate close as well as a warm save. `DebugHung` holds back a bookmark
 and checks that close and quit wait without stalling and that the item actually reaches Recent. It then
-drops a hung file beside others, quits anyway, and delivers a late file while every `fileSystem` thread is
+drops a hung file beside others, checks that quitting asks in time and keeps them, and delivers a late file while every `fileSystem` thread is
 stuck: only the hung file may be missing.

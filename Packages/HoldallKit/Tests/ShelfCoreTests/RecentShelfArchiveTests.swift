@@ -34,6 +34,17 @@ struct RecentShelfArchiveTests {
         #expect(reloaded.shelves.first?.items.first?.displayName == "notes.txt")
     }
 
+    @Test func theNextShelfToReopenPassesOverOthers() throws {
+        let file = try scratch.makeFile(named: "a.txt")
+        let archive = makeArchive()
+        #expect(archive.newest(besides: []) == nil)
+        let older = try #require(try archive.archive(items: [ShelfItem(url: file, origin: .userFile)]))
+        let newer = try #require(try archive.archive(items: [ShelfItem(url: file, origin: .userFile)]))
+        #expect(archive.newest(besides: []) == newer)
+        #expect(archive.newest(besides: [newer.id]) == older)
+        #expect(archive.newest(besides: [newer.id, older.id]) == nil)
+    }
+
     @Test func archivedFilesAreReportedEvenOnceGone() throws {
         let storage = ItemStorage(rootDirectory: scratch.url.appendingPathComponent("Items"))
         let saved = try storage.writeText("archived note")
