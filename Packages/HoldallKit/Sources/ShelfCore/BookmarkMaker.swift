@@ -64,7 +64,7 @@ public final class BookmarkMaker: Sendable {
     }
 
     /// Bookmarks for `items`, by item, leaving out those that can't be made or don't come in time. Cancelling stops
-    /// the reads that haven't started.
+    /// the reads that haven't finished, and returns at once with those that have.
     /// - Parameter onMade: Handed the bookmarks as they are made, a few at a time, so that what is ready doesn't wait
     ///   for a file that is not.
     public func bookmarks(
@@ -87,7 +87,7 @@ public final class BookmarkMaker: Sendable {
 
             var made: [UUID: ItemBookmark] = [:]
             var ready: [UUID: ItemBookmark] = [:]
-            while !left.isEmpty, !Task.isCancelled, let event = await group.next() {
+            while !left.isEmpty, let event = await group.next() {
                 switch event {
                 case .finished(let id, let bookmark):
                     left[id] = nil

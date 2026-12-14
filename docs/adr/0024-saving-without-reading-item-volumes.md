@@ -33,7 +33,10 @@ stalled the UI for 830 ms. Even a single network file can take minutes.
   them, so reads stuck elsewhere must not keep them from being saved, whether they are on an open shelf or
   arrive after it closed.
 - Quitting waits 20 seconds for all this, then asks, as a slow share can take minutes for a large shelf and
-  a logout waits too. Retry waits again; Quit Anyway keeps what is ready.
+  a logout waits too. Retry waits again; Quit Anyway keeps what is ready,
+  including what became ready while the question was on screen. What to do next is decided in `QuitFlow`.
+- An open pinned shelf that waits for a file is saved every 5 seconds with what it has, so a slow drive
+  doesn't put its other changes at risk.
 - Quit uses AppKit's deferred termination reply when bookmarks are in flight. Save pins as open,
   then save the regular shelves to Recent in one atomic write. Don't close any windows before a
   successful save or explicit confirmation. Retry prepares missing bookmarks again. Cancel leaves

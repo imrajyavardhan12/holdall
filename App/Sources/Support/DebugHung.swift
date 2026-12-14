@@ -161,9 +161,12 @@
             }
             step("finish deferred saves")
             problems += await savesBesideAHungFile(
-                hung[1], in: hungFolder, with: Array(local.prefix(3)), at: center, coordinator: coordinator)
+                hung[1], in: hungFolder, with: Array(local.prefix(3)), at: center,
+                coordinator: coordinator)
             step("save beside a hung file")
-            let over = stalls.filter { $0.1 > budget }.map { "\($0.0) \(Int($0.1 / .milliseconds(1))) ms" }
+            let saving = stalls.count - 1
+            let over = stalls.enumerated().filter { $1.1 > budget + ($0 == saving ? alertTime : .zero) }.map(\.element)
+                .map { "\($0.0) \(Int($0.1 / .milliseconds(1))) ms" }
             Log.app.notice(
                 "Hung check stalls: \(stalls.map { "\($0.0) \(Int($0.1 / .milliseconds(1))) ms" }.joined(separator: ", "), privacy: .public)"
             )
@@ -181,10 +184,14 @@
             if !over.isEmpty { problems.append("the main thread stalled: " + over.joined(separator: ", ")) }
         }
 
+        /// How long the scripted quit alert holds the main thread, as the real one does.
+        private static let alertTime: Duration = .milliseconds(500)
+
         /// One drop of files that answer and one that doesn't, then a file that arrives after its shelf closed, while
         /// every `BlockingIO.fileSystem` thread is stuck.
         private static func savesBesideAHungFile(
-            _ hung: URL, in hungFolder: URL, with local: [URL], at center: CGPoint, coordinator: ShelfCoordinator
+            _ hung: URL, in hungFolder: URL, with local: [URL], at center: CGPoint,
+            coordinator: ShelfCoordinator
         ) async -> [String] {
             var problems: [String] = []
             func settle(_ isDone: () -> Bool) async {
@@ -209,7 +216,11 @@
             var asked = 0
             coordinator.decideQuit = { _ in
                 asked += 1
-                return asked == 1 ? .retry : .quit
+                if asked == 1 { return .retry }
+                // The drive answers while the alert is up, when nothing can be handed over.
+                DebugHangingVolume.answer()
+                Thread.sleep(forTimeInterval: alertTime / .seconds(1))
+                return .quit
             }
             let quitting = ContinuousClock.now
             var quitAllowed: Bool?
@@ -221,9 +232,26 @@
                 problems.append("quitting asked \(asked) times in \(quitTook / .seconds(1)) s, not twice in 4 s")
             }
             let kept = coordinator.recentShelves.first { $0.id == shelf.id }?.items.count ?? 0
-            if quitAllowed != true || kept != local.count {
-                problems.append("Quit Anyway kept \(kept) of \(local.count) files that answer")
+            if quitAllowed != true || kept != local.count + 1 {
+                problems.append("Quit Anyway kept \(kept) of \(local.count + 1) files that answered")
             }
+
+            // A pinned shelf is saved while one of its files keeps it waiting.
+            let pinned = coordinator.openShelf(holding: .files([local[0]]), at: center)
+            await settle { !pinned.isPreparingSave }
+            pinned.onPinChange?(pinned, true)
+            DebugHangingVolume.hang(hungFolder)
+            pinned.receive([hung, local[1]].map { ShelfItem(url: $0, origin: .userFile) })
+            let pinnedCount = { coordinator.pinnedShelves?.first { $0.shelf.id == pinned.id }?.shelf.items.count ?? 0 }
+            await settle { pinnedCount() == 2 || !pinned.isPreparingSave }
+            if pinnedCount() != 2 || !pinned.isPreparingSave {
+                problems.append("a pinned shelf waited for its hung file to be saved")
+            }
+            DebugHangingVolume.answer()
+            await settle { pinnedCount() == 3 }
+            if pinnedCount() != 3 { problems.append("a pinned shelf wasn't saved again once its file answered") }
+            pinned.onPinChange?(pinned, false)
+            pinned.close()
 
             let gate = DispatchSemaphore(value: 0)
             let stuck = BlockingIO.fileSystem.limit
@@ -241,7 +269,7 @@
             await settle(isKept)
             if !isKept() { problems.append("a file that arrived late was lost while other reads were stuck") }
             Log.app.notice(
-                "Hung check saves: beside-a-hung-file=\(made, privacy: .public)/\(local.count, privacy: .public) quit-anyway-kept=\(kept, privacy: .public)/\(local.count, privacy: .public) late-kept=\(isKept(), privacy: .public)"
+                "Hung check saves: beside-a-hung-file=\(made, privacy: .public)/\(local.count, privacy: .public) quit-anyway-kept=\(kept, privacy: .public)/\(local.count + 1, privacy: .public) late-kept=\(isKept(), privacy: .public)"
             )
             return problems
         }

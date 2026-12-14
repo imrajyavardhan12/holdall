@@ -71,10 +71,10 @@ public struct ItemStorage: Sendable {
         return url
     }
 
-    /// Whether `url` is a file this storage created.
+    /// Whether `url` is a file this storage created, going by its path alone: the file may be on a volume that doesn't
+    /// answer.
     public func owns(_ url: URL) -> Bool {
-        let root = rootDirectory.standardizedFileURL.path
-        return url.standardizedFileURL.path.hasPrefix(root + "/")
+        Duplicates.comparablePath(of: url).hasPrefix(Duplicates.comparablePath(of: rootDirectory) + "/")
     }
 
     private func write(_ data: Data, named name: String) throws -> URL {

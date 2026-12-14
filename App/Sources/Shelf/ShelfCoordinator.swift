@@ -29,8 +29,8 @@ final class ShelfCoordinator {
     var onOpenShelvesChange: (() -> Void)?
     private var cleanupTask: Task<Void, Never>?
 
-    enum QuitProblem { case missingItems, writeFailed }
-    enum QuitChoice { case retry, cancel, quit }
+    typealias QuitProblem = QuitFlow.Problem
+    typealias QuitChoice = QuitFlow.Choice
 
     var decideQuit: (QuitProblem) -> QuitChoice = { problem in
         let alert = NSAlert()
@@ -54,8 +54,10 @@ final class ShelfCoordinator {
         }
     }
 
-    private var preparingLateItems = 0
+    /// Late items being bookmarked, on no shelf until then.
+    private var lateItems: [UUID: Task<Void, Never>] = [:]
     private var quitReply: ((Bool) -> Void)?
+    private var quitFlow = QuitFlow()
     private var quitTimer: Task<Void, Never>?
     /// How long quitting waits for files before it asks: a slow drive with many of them can take minutes, and a logout
     /// waits for Holdall. Changed only by debug checks.
@@ -64,6 +66,7 @@ final class ShelfCoordinator {
     /// end of this turn of the main run loop), so a drop of many items or a display change writes each shelf once.
     private var unsavedShelves: Set<UUID> = []
     private var saveTask: Task<Void, Never>?
+    private var partialSaves: Task<Void, Never>?
     /// Pinned shelves being shown, while their files are resolved, and whether quietly: only links asked (ADR 0016).
     private var showingPinned: [UUID: Bool] = [:]
     /// What was added to pinned shelves being shown, added once they have (ADR 0016, 0018).
@@ -493,57 +496,64 @@ final class ShelfCoordinator {
 
     /// Let AppKit keep servicing the main loop until in-flight bookmark reads finish or time out.
     func requestQuit(reply: @escaping (Bool) -> Void) -> NSApplication.TerminateReply {
+        quitFlow = QuitFlow()
         for shelf in shelves { shelf.prepareForQuit() }
         return continueQuit(reply: reply)
     }
 
     private var preparingSaves: Bool {
-        preparingLateItems > 0 || shelves.contains(where: \.isPreparingSave)
+        !lateItems.isEmpty || shelves.contains(where: \.isPreparingSave)
     }
 
     private func finishQuitIfReady() {
         if !preparingSaves { resumeQuit() }
     }
 
-    /// - Parameter outOfPatience: Some files are still being prepared; ask rather than wait on.
-    private func resumeQuit(outOfPatience: Bool = false) {
+    private func resumeQuit() {
         guard let reply = quitReply else { return }
         quitReply = nil
         quitTimer?.cancel()
-        let decision = continueQuit(outOfPatience: outOfPatience, reply: reply)
+        let decision = continueQuit(reply: reply)
         if decision != .terminateLater { reply(decision == .terminateNow) }
     }
 
-    private func continueQuit(
-        outOfPatience: Bool = false, reply: @escaping (Bool) -> Void
-    ) -> NSApplication.TerminateReply {
-        var outOfPatience = outOfPatience
-        var accepted: Set<QuitProblem> = []
-        while outOfPatience || !preparingSaves {
-            // Files still being prepared, such as late ones, may be on no shelf yet, so no save would miss them.
-            let unprepared = preparingSaves && !accepted.contains(.missingItems)
-            guard let problem = unprepared ? .missingItems : saveForQuit(accepting: accepted) else {
-                for id in Array(waitingContent.keys) { dropWaitingContent(for: id) }
-                for shelf in shelves { shelf.finishClose() }
-                return .terminateNow
+    private func continueQuit(reply: @escaping (Bool) -> Void) -> NSApplication.TerminateReply {
+        while true {
+            // A shelf that nothing would keep (Recent didn't load) has nothing to ask about.
+            let hasArrivals =
+                !lateItems.isEmpty
+                || shelves.contains { $0.isIdentifyingDrops && ($0.isPinned || archive != nil) }
+            let problem: QuitProblem
+            switch quitFlow.next(isPreparing: preparingSaves, hasArrivals: hasArrivals) {
+            case .wait:
+                quitReply = reply
+                quitTimer = Task { [weak self, quitPatience] in
+                    try? await Task.sleep(for: quitPatience)
+                    guard !Task.isCancelled, let self else { return }
+                    quitFlow.runOutOfPatience()
+                    resumeQuit()
+                }
+                return .terminateLater
+            case .ask(let found):
+                problem = found
+            case .save(let accepted):
+                guard let found = saveForQuit(accepting: accepted) else {
+                    for id in Array(waitingContent.keys) { dropWaitingContent(for: id) }
+                    for shelf in shelves { shelf.finishClose() }
+                    return .terminateNow
+                }
+                problem = found
             }
-            switch decideQuit(problem) {
+            // Live shelves are checked again after the modal alert.
+            switch quitFlow.chose(decideQuit(problem), about: problem, isPreparing: preparingSaves) {
             case .cancel: return .terminateCancel
-            case .retry:
-                accepted.removeAll()
-                outOfPatience = false
-                for shelf in shelves { shelf.prepareForQuit() }
-            case .quit:
-                // Recheck live shelves after the modal alert. Consent applies only to this kind of loss.
-                accepted.insert(problem)
+            case .prepareAgain: for shelf in shelves { shelf.prepareForQuit() }
+            case .stopPreparing:
+                for shelf in shelves { shelf.stopPreparing() }
+                lateItems.values.forEach { $0.cancel() }
+            case .carryOn: break
             }
         }
-        quitReply = reply
-        quitTimer = Task { [weak self, quitPatience] in
-            try? await Task.sleep(for: quitPatience)
-            if !Task.isCancelled { self?.resumeQuit(outOfPatience: true) }
-        }
-        return .terminateLater
     }
 
     /// Pins are saved as open. Write Recent last, in one transaction, so Cancel never leaves
@@ -678,8 +688,8 @@ final class ShelfCoordinator {
             return
         }
         guard !items.isEmpty, let bookmarkMaker else { return }
-        preparingLateItems += 1
-        Task {
+        let delivery = UUID()
+        lateItems[delivery] = Task {
             let made = await bookmarkMaker.bookmarks(for: items)
             // The shelf could have reopened, been unpinned or gone to Recent during the read.
             if let open = shelves.first(where: { $0.id == id }) {
@@ -687,7 +697,7 @@ final class ShelfCoordinator {
             } else {
                 saveLate(items, to: closed, prepared: made)
             }
-            preparingLateItems -= 1
+            lateItems[delivery] = nil
             finishQuitIfReady()
         }
     }
@@ -764,25 +774,46 @@ final class ShelfCoordinator {
         let changed = unsavedShelves
         unsavedShelves = []
         for shelf in shelves where changed.contains(shelf.id) {
-            // Save once the current drop has bookmarks, not a partial shelf.
+            // Save once the current drop has bookmarks, not a partial shelf, unless that takes long.
             if shelf.isPreparingSave {
                 unsavedShelves.insert(shelf.id)
+                savePartlyWhilePreparing()
                 continue
             }
             save(shelf)
         }
     }
 
+    /// A slow drive can take minutes over one file. What else changed on a pinned shelf is saved meanwhile.
+    private func savePartlyWhilePreparing() {
+        guard partialSaves == nil else { return }
+        partialSaves = Task { [weak self] in
+            while true {
+                try? await Task.sleep(for: .seconds(5))
+                guard let self else { return }
+                let waiting = shelves.filter { $0.isPreparingSave && self.unsavedShelves.contains($0.id) }
+                if waiting.isEmpty {
+                    partialSaves = nil
+                    return
+                }
+                for shelf in waiting { save(shelf, isPartial: true) }
+            }
+        }
+    }
+
     /// An open pin may have unsaved items. A hidden pin must be complete.
+    /// - Parameter isPartial: Items are still being prepared: those left out aren't missing.
     @discardableResult
-    private func save(_ shelf: ShelfController, isOpen: Bool = true) -> PinnedShelfStore.Saved? {
+    private func save(
+        _ shelf: ShelfController, isOpen: Bool = true, isPartial: Bool = false
+    ) -> PinnedShelfStore.Saved? {
         guard let pinned, shelf.isPinned else { return nil }
         do {
             let saved = try pinned.save(
                 id: shelf.id, label: shelf.label, items: shelf.items, placement: shelf.placement, isOpen: isOpen,
                 known: shelf.bookmarksMadeAhead, preparedOnly: true)
             shelf.unavailableItemCount = pinned.unavailableCount(id: shelf.id)
-            if !saved.unsaved.isEmpty { shelf.reportMissingBookmark() }
+            if !saved.unsaved.isEmpty, !isPartial { shelf.reportMissingBookmark() }
             return saved
         } catch {
             if error is ItemBookmark.NotPrepared { shelf.reportMissingBookmark() }

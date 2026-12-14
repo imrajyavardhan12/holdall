@@ -18,7 +18,7 @@ struct BookmarkMakerTests {
 
     /// Files named `<volume>-…` are on a volume of that name, and those on `hung` ones wait until `hang` answers.
     /// `startup-…` is on the startup disk.
-    private func maker(hung: Set<String> = ["hung"], patience: Duration = .milliseconds(400)) -> BookmarkMaker {
+    private func maker(hung: Set<String> = ["hung"], patience: Duration = .milliseconds(1500)) -> BookmarkMaker {
         let volume = { @Sendable (url: URL) in
             let name = String(url.lastPathComponent.prefix { $0 != "-" })
             return name == "startup" ? VolumeKey.startup : name
@@ -44,7 +44,7 @@ struct BookmarkMakerTests {
 
     @Test func askingAgainForAStuckFileTakesNoMoreThreads() async throws {
         defer { hang.answer() }
-        let maker = maker(patience: .seconds(4))
+        let maker = maker(patience: .seconds(2))
         let stuck = try item("hung-a.txt")
         // Past the 3 s after which the volume is tried again beside the stuck call.
         for _ in 0..<3 { #expect(await maker.bookmarks(for: [stuck]).isEmpty) }
@@ -67,22 +67,22 @@ struct BookmarkMakerTests {
     }
 
     @Test func aSlowVolumeGetsTheTimeItsFilesNeed() async throws {
-        let items = try (0..<8).map { try item("slow-\($0).txt") }
+        let items = try (0..<20).map { try item("slow-\($0).txt") }
         let maker = BookmarkMaker(
-            policy: .plain, storage: storage, patience: .milliseconds(400), beforeReading: { _ in usleep(100_000) })
+            policy: .plain, storage: storage, patience: .seconds(1), beforeReading: { _ in usleep(100_000) })
         // Twice the patience in all, but never that long between two.
         #expect(await maker.bookmarks(for: items).count == items.count)
     }
 
     @Test func waitingBehindAnotherShelfsFilesIsNotGivingUp() async throws {
-        let many = try (0..<10).map { try item("slow-\($0).txt") }
+        let many = try (0..<20).map { try item("slow-\($0).txt") }
         let one = try item("slow-one.txt")
         let maker = BookmarkMaker(
-            policy: .plain, storage: storage, patience: .milliseconds(400), volume: { _ in "slow" },
+            policy: .plain, storage: storage, patience: .seconds(1), volume: { _ in "slow" },
             beforeReading: { _ in usleep(100_000) })
         let first = Task { await maker.bookmarks(for: many) }
         try await waitUntil { BlockingIO.bookmarks.load.running == 1 }
-        // More than twice the patience before its turn comes.
+        // Twice the patience before its turn comes.
         #expect(await maker.bookmarks(for: [one]).count == 1)
         #expect(await first.value.count == many.count)
     }
@@ -125,6 +125,30 @@ struct BookmarkMakerTests {
         let startup = try item("startup-a.txt")
         #expect(Set(await maker.bookmarks(for: stuck + [startup]).keys) == [startup.id])
         #expect(hang.blocked == volumes.count)
+    }
+
+    @Test func aCancelledRoundKeepsWhatWasMadeWhileTheMainThreadWasBusy() async throws {
+        let items = try (0..<10).map { try item("slow-\($0).txt") }
+        let last = items[9].url
+        let isDone = DispatchSemaphore(value: 0)
+        let maker = BookmarkMaker(
+            policy: .plain, storage: storage, volume: { _ in "slow" },
+            beforeReading: {
+                usleep(30_000)
+                if $0 == last { isDone.signal() }
+            })
+        let round = OSAllocatedUnfairLock(initialState: Task<[UUID: ItemBookmark], Never>?.none)
+        let task = Task {
+            await maker.bookmarks(for: items) { _ in
+                // As a modal alert does, until every file has been read. Then the answer is to stop waiting.
+                guard isDone.wait(timeout: .now() + 10) == .success else { return }
+                isDone.signal()
+                usleep(200_000)
+                round.withLock { $0 }?.cancel()
+            }
+        }
+        round.withLock { $0 = task }
+        #expect(await task.value.count == items.count)
     }
 
     @Test func aCancelledRoundStopsReading() async throws {

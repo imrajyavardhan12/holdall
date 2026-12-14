@@ -70,7 +70,9 @@ final class ShelfController {
     /// Rounds of bookmarks still being made (`bookmarkAhead`). Saves wait for them, never for disk on the main thread.
     private var bookmarkingAhead: [UUID: Task<Void, Never>] = [:]
     private var identifyingDrops = 0
-    var isPreparingSave: Bool { identifyingDrops > 0 || (!items.isEmpty && !bookmarkingAhead.isEmpty) }
+    /// Whether dropped files are on their way to the shelf, and not on it yet.
+    var isIdentifyingDrops: Bool { identifyingDrops > 0 }
+    var isPreparingSave: Bool { isIdentifyingDrops || (!items.isEmpty && !bookmarkingAhead.isEmpty) }
     var pinAfterBookmarks = false
     var closeAfterBookmarks = false
     /// Pictures being made for the pile, by item.
@@ -261,6 +263,11 @@ final class ShelfController {
         _ = needsBookmarksForSave()
     }
 
+    /// Keeps the bookmarks made so far and stops waiting for the rest; `onSavePrepared` follows.
+    func stopPreparing() {
+        bookmarkingAhead.values.forEach { $0.cancel() }
+    }
+
     /// Ordinary close has saved this shelf; quit has made a single decision for every window.
     func finishClose() {
         if actions.isRunning { actions.cancel() }
@@ -293,7 +300,7 @@ final class ShelfController {
         onClose?(self)
         contents.close()
         // Nothing uses them any more, and other shelves' files on the same volumes wait behind them.
-        bookmarkingAhead.values.forEach { $0.cancel() }
+        stopPreparing()
     }
 
     /// Tells the coordinator something a pinned shelf saves changed. Not once closed: the shelf as it was then
