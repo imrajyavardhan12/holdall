@@ -1,0 +1,16 @@
+Drag Holdall onto the Applications folder, then open it from there.
+
+The first time, macOS says it could not verify Holdall. That is expected:
+Holdall isn't notarized by Apple, which needs a paid developer account.
+
+To open it:
+
+1. Click Done in that message (not Move to Trash).
+2. Open System Settings > Privacy & Security and scroll down to Security.
+3. Next to the line about Holdall, click Open Anyway, then confirm.
+
+macOS asks again after each update.
+
+Only do this for a copy from
+https://github.com/imrajyavardhan12/holdall/releases
+That page also says how to check the download.

@@ -72,6 +72,7 @@ final class StatusItemController: NSObject {
         menu.addItem(.separator())
 
         menu.addItem(item("About Holdall", action: #selector(showAbout)))
+        menu.addItem(item("Check for Updates…", action: #selector(showReleases)))
         menu.addItem(item("Quit Holdall", action: #selector(quit), keyEquivalent: "q"))
     }
 
@@ -219,6 +220,12 @@ final class StatusItemController: NSObject {
 
     @objc private func showAbout() {
         openAbout()
+    }
+
+    /// The newest release, in the browser: nothing updates Holdall by itself yet (ADR 0025).
+    @objc private func showReleases() {
+        guard let url = URL(string: "https://github.com/imrajyavardhan12/holdall/releases/latest") else { return }
+        NSWorkspace.shared.open(url)
     }
 
     @objc private func quit() {

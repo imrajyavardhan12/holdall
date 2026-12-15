@@ -14,10 +14,12 @@ concurrency:
 
 jobs:
   build-and-test:
-    runs-on: macos-latest
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Show toolchain
         run: xcodebuild -version && swift --version
@@ -34,5 +36,6 @@ jobs:
       - name: Build app (Debug)
         run: make build
 
-      - name: Build app (Release)
-        run: make release
+      # The release path itself, so it can't break unnoticed between releases.
+      - name: Package and verify the app (Release)
+        run: make dist

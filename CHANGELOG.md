@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to Holdall are documented here. Holdall is currently in pre-1.0 development built from source.
+All notable changes to Holdall are documented here. Versions before 0.4.0 were milestones, built from source only.
 
 ## [Unreleased]
 
@@ -13,6 +13,7 @@ All notable changes to Holdall are documented here. Holdall is currently in pre-
 - **Shelf ergonomics**: Undo last item removal (`⌘Z`) with quiet status hints, paste onto shelf (`⌘V`), copy all (`⌘C`), edge docking shortcuts (`⌘←` / `⌘→`), label-tinted drop rings and hover highlights, sort options, and menu-bar icon drop target.
 - **Accessibility & onboarding**: Live Increase Contrast and Reduce Transparency backdrop support, VoiceOver parity in grid/list views and collapsed shelf custom actions, Welcome window, and About window.
 - **CI Release check**: GitHub Actions now verifies both Debug and Release builds alongside strict formatting lint and unit tests.
+- **Downloads**: Releases come as a disk image for Apple silicon and Intel, and "Check for Updates…" in the menu opens the newest one.
 
 ### Performance & Reliability
 - **Sub-20ms large-shelf responsiveness**: Kept warm security-scoped bookmarks across restored shelves, switched shelf archives to compact JSON, animated incremental grid/list diffs (`ListDiff`) respecting Reduce Motion, and eliminated main-thread disk/UTF-16 scans on 1,000-item drops and table refreshes.

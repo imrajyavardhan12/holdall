@@ -5,7 +5,19 @@ A free, open-source drag-and-drop shelf for macOS.
 Start dragging a file, give the pointer a quick shake, and a small floating shelf appears under it. Drop the file
 there, go wherever you need it, and drag it back out. Shelves hold files, images, text and links.
 
-> Status: early development. Not yet packaged for download: build it from source (below).
+> Status: early development. The first packaged release is being prepared; until it is out, build it from source (below).
+
+## Install
+
+1. Download the `.dmg` from [Releases](https://github.com/imrajyavardhan12/holdall/releases/latest), open it, and drag
+   Holdall onto Applications. It runs on Apple silicon and Intel.
+2. Open Holdall. The first time, and after each update, macOS says it could not verify it: Holdall isn't notarized by
+   Apple, which needs a paid developer account. Click **Done**, open **System Settings › Privacy & Security**, scroll
+   down, and click **Open Anyway** next to Holdall.
+
+Every release is built by GitHub from this repository, and you can check that yours was: see [SECURITY.md](SECURITY.md).
+Holdall doesn't update itself; **Check for Updates…** in its menu opens the newest release. Shortcuts actions don't work
+in the download yet, only in a copy you build and sign yourself (`make install`).
 
 ## Features
 
@@ -24,7 +36,8 @@ there, go wherever you need it, and drag it back out. Shelves hold files, images
 - **Actions.** ⌘K on a shelf opens a command palette for the selected items: copy paths or text, compress (zip),
   batch rename Holdall-created items with live preview, resize/shrink/convert/strip metadata/OCR images, combine
   images to PDF, merge or password-protect PDFs, move to a new shelf, move to the Trash, or copy/move to saved folders.
-- **Shortcuts actions.** New shelf, add files or links, show a pinned shelf, reopen the last one, close all.
+- **Shortcuts actions.** New shelf, add files or links, show a pinned shelf, reopen the last one, close all. Not in the
+  download yet ([Install](#install)).
 - **`holdall://` links.** Open, reopen and show shelves, and add text and web links, from scripts and other apps.
   Links can only add and show, never read or remove.
 
@@ -119,6 +132,7 @@ Packages/HoldallKit/
   ShelfCore/              shelf items, pasteboard decoding, item storage, recent-shelf archive
   Activation/             global drag observation that triggers shelves
 Scripts/                  install, signing and icon scripts
+Scripts/release/          packages, verifies and tries a release (docs/RELEASING.md)
 Scripts/qa/               the scripted checks' runner, and tools for driving QA with real mouse and keyboard input
 docs/                     roadmap and architecture decision records
 ```

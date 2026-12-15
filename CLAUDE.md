@@ -19,6 +19,11 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
   notch, links, services, share, intents, restore, quit, late, promise, memory `many`, stalls, hung, watch, actions, ux; `CHECKS="pin links"` for some). It fails on
   an `UNEXPECTED` line, a crash, or a check that never logs its `… check done` line. It takes about five minutes, opens
   shelves on screen and beeps; don't click while `memory` runs
+- `make dist`: package the last commit as a release (universal, ad-hoc signed disk image in `.build/dist`) and verify it;
+  CI runs it on every pull request. `make release-prepare VERSION=x.y.z` sets the version and changelog. Releases follow
+  `docs/RELEASING.md` (ADR 0025): a `v*` tag makes GitHub draft one. Never push a tag or publish without the user's word.
+  Never open a packaged app here: it has the installed copy's bundle ID. Try one with a bundle ID of its own:
+  `Scripts/release/package.sh HOLDALL_APP_ID=…Holdall.qa2 APP_URL_SCHEME=holdall-qa2`, then `Scripts/release/smoke.sh`
 - `make qa-tools`: build the scripted-input tools into `.build/qa/`
 - `make icon`: draw the app icon set again from `Scripts/icon/render.swift` into `App/Assets.xcassets` (ADR 0014).
   The script is the source; never edit the PNGs by hand
