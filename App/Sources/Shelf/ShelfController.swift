@@ -74,6 +74,7 @@ final class ShelfController {
     private var identifyingDrops = 0
     /// Whether dropped files are on their way to the shelf, and not on it yet.
     var isIdentifyingDrops: Bool { identifyingDrops > 0 }
+    var isChangingFiles: Bool { actions.isChangingFiles }
     var isPreparingSave: Bool { isIdentifyingDrops || (!items.isEmpty && !bookmarkingAhead.isEmpty) }
     var pinAfterBookmarks = false
     var closeAfterBookmarks = false
@@ -1005,10 +1006,13 @@ extension ShelfController: ShelfViewDelegate {
         actions.onActivity = { [weak self] message in
             guard let self else { return }
             itemList.setActivity(message)
-            if message == nil, closesWhenActionEnds {
+            guard message == nil else { return }
+            if closesWhenActionEnds {
                 closesWhenActionEnds = false
                 close()
             }
+            // A failed or stopped move may finish without starting any new bookmark reads.
+            if !isClosed, !isPreparingSave { onSavePrepared?(self) }
         }
         actions.isShelfOpen = { [weak self] in self?.isClosed == false }
         actions.onReport = { [weak self] message, isError in

@@ -3,7 +3,7 @@
 ///
 /// Nothing is undone or stopped before the app is sure to quit: any question may still be answered with Cancel.
 public struct QuitFlow: Sendable {
-    public enum Problem: Sendable { case missingItems, writeFailed }
+    public enum Problem: Sendable { case missingItems, writeFailed, fileAction }
     public enum Choice: Sendable { case retry, cancel, quit }
 
     /// How long to wait for what is being prepared.
@@ -40,8 +40,10 @@ public struct QuitFlow: Sendable {
     /// - Parameters:
     ///   - isPreparing: Whether files are still being prepared for saving.
     ///   - hasArrivals: Files on no shelf yet, including those waiting for a hidden pin to show.
-    public func next(isPreparing: Bool, hasArrivals: Bool) -> Step {
-        if isPreparing || hasArrivals, let patience { return .wait(patience) }
+    ///   - changingFiles: A move, rename or Trash hasn't handed back the resulting locations yet.
+    public func next(isPreparing: Bool, hasArrivals: Bool, changingFiles: Bool = false) -> Step {
+        if isPreparing || hasArrivals || changingFiles, let patience { return .wait(patience) }
+        if changingFiles { return .ask(.fileAction) }
         if hasArrivals, !accepted.contains(.missingItems) { return .ask(.missingItems) }
         return .save(accepting: accepted)
     }
@@ -55,6 +57,7 @@ public struct QuitFlow: Sendable {
             patience = .full
             return .prepareAgain
         case .quit:
+            guard problem != .fileAction else { return .cancel }
             accepted.insert(problem)
             patience = .handOver
             return .carryOn

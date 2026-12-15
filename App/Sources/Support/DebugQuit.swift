@@ -30,6 +30,7 @@
                     ("a shortcut survives losing its pin without Recent", { try await hiddenPin($0, remove: true) }),
                     ("quit before the preview saves the link", { try await pendingLink($0, closing: false) }),
                     ("close then quit before the preview saves the link", { try await pendingLink($0, closing: true) }),
+                    ("quit waits for a moved file and its new bookmark", duringMove),
                     (unkept, unkeptShelf),
                 ]
                 for (name, run) in scenarios {
@@ -324,6 +325,37 @@
             guard let saved = recent.shelves.first(where: { $0.id == shelf.id }) else { return "link lost" }
             let opened = RecentShelfArchive.resolve(saved, policy: recent.bookmarkPolicy, mounts: false)
             return opened.items.map(\.linkKey) == [LinkIdentity.key(for: link)] ? nil : "wrong link after quit"
+        }
+
+        @MainActor
+        private static func duringMove(_ scene: Scene) async throws -> String? {
+            let folders = SavedFolders(store: SavedFolderStore(fileURL: scene.drive.appending(path: "folders.json")))
+            scene.coordinator.savedFolders = folders
+            guard let id = await folders.debugSave(scene.drive, named: "Destination") else { return "no destination" }
+            let shelf = scene.shelf()
+            shelf.ingest(.text("moving"))
+            await scene.settle { !shelf.isPreparingSave }
+            guard let item = shelf.items.first else { return "no file" }
+            let runner = shelf.debugActions
+            let replace = runner.replaceItems
+            var allowed: Bool?
+            scene.coordinator.decideQuit = { _ in .cancel }
+            // The worker has moved the file. Quit just before its result reaches the shelf.
+            runner.replaceItems = { moved in
+                let reply = scene.coordinator.requestQuit { allowed = $0 }
+                if reply != .terminateLater { allowed = reply == .terminateNow }
+                replace(moved)
+            }
+            runner.run(.move(to: .saved(id)), on: [.init(url: item.url, item: item)])
+            await scene.settle { allowed != nil && !runner.isRunning }
+            runner.replaceItems = replace
+            let target = scene.drive.appending(path: item.url.lastPathComponent)
+            guard FileManager.default.fileExists(atPath: target.path) else { return "file not moved" }
+            guard allowed == true, let recent = scene.recent else { return "quit did not complete" }
+            try recent.load()
+            let saved = recent.shelves.first?.items.first
+            return saved?.id == item.id && saved?.origin == .userFile && saved?.movedTo == nil
+                ? nil : "saved the pre-move item"
         }
 
         /// Recent didn't load: its files' bookmarks are for nothing.

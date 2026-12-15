@@ -84,6 +84,9 @@ final class ActionRunner {
 
     var isRunning: Bool { running != nil || isPrompting }
 
+    /// Quit must wait for the outcome before it knows which files are on the shelf.
+    private(set) var isChangingFiles = false
+
     /// The actions offered for `targets`, in catalog order, hidden ones left out.
     func choices(for targets: [Target]) -> [Choice] {
         let subjects = targets.map {
@@ -214,7 +217,7 @@ final class ActionRunner {
             onActivity(nil)
             guard let plan, isShelfOpen() else { return }
             beginAction()
-            start("Renaming \(Self.count(plan.changedCount))…") { [weak self] in
+            start("Renaming \(Self.count(plan.changedCount))…", changesFiles: true) { [weak self] in
                 await self?.batchRename(chosen, plan: plan, skipped: skippedOutcomes)
             }
         case .compress:
@@ -224,13 +227,13 @@ final class ActionRunner {
             }
         case .moveToTrash:
             beginAction()
-            start("Moving \(Self.count(chosen.count)) to the Trash…") { [weak self] in
+            start("Moving \(Self.count(chosen.count)) to the Trash…", changesFiles: true) { [weak self] in
                 await self?.trash(chosen, skipped: skippedOutcomes)
             }
         case .copy(let destination), .move(let destination):
             beginAction()
             let mode: FileTransfer.Mode = if case .copy = action { .copy } else { .move }
-            start(nil) { [weak self] in
+            start(nil, changesFiles: mode == .move) { [weak self] in
                 await self?.transfer(chosen, skipped: skippedOutcomes, to: destination, mode: mode)
             }
         case .quickLook, .rename, .moveToNewShelf, .removeFromShelf:
@@ -264,17 +267,20 @@ final class ActionRunner {
     // MARK: Running
 
     private func start(
-        _ activity: String?, cancelsTask: Bool = false, _ work: @escaping @MainActor () async -> Void
+        _ activity: String?, cancelsTask: Bool = false, changesFiles: Bool = false,
+        _ work: @escaping @MainActor () async -> Void
     ) {
         let flag = OSAllocatedUnfairLock(initialState: false)
         stopFlag = flag
         stopRequested = false
         self.cancelsTask = cancelsTask
+        isChangingFiles = changesFiles
         if let activity { onActivity(activity) }
         running = Task { [weak self] in
             await work()
             guard let self else { return }
             running = nil
+            isChangingFiles = false
             stopFlag = nil
             onActivity(nil)
         }

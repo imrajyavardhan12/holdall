@@ -32,6 +32,8 @@ stalled the UI for 830 ms. Even a single network file can take minutes.
   storage. Those can be the only copy of what was dropped, and cleanup deletes them once no shelf refers to
   them, so reads stuck elsewhere must not keep them from being saved, whether they are on an open shelf or
   arrive after it closed.
+- Move, batch rename and Trash must report their results before quit decides which items and bookmarks to
+  save. If an action takes too long, offer Wait or Cancel Quit, not Quit Anyway: the files are still changing.
 - Quitting waits 20 seconds for all this, then asks, as a slow share can take minutes for a large shelf and
   a logout waits too. Retry waits again. Quit Anyway waits one more second,
   for what became ready while the question was on screen, and keeps what there is. What to do next is
@@ -70,7 +72,7 @@ stalled the UI for 830 ms. Even a single network file can take minutes.
 
 The versioned JSON files in Holdall's own Application Support folder are still written synchronously
 and atomically. They stay ordered with reopening, cleanup, and failures. This is not a deadline for
-local storage or for a file action already in progress. A stuck system call keeps its thread until the volume
+local storage and does not interrupt a file action in progress. A stuck system call keeps its thread until the volume
 answers: at most two for each volume. While two files of one volume are stuck, its other files wait too.
 The bookmark lanes have five threads and three; three unresponsive volumes can take all five, and files on
 other external volumes then wait, but never those on the startup disk. `BlockingIO.fileSystem`, which no longer

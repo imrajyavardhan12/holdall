@@ -44,6 +44,13 @@ final class ShelfCoordinator {
         let alert = NSAlert()
         alert.messageText = "Quit without saving all shelf changes?"
         switch problem {
+        case .fileAction:
+            alert.messageText = "Holdall is still changing files."
+            alert.informativeText = "Wait for the action to finish before quitting, or cancel the quit to keep working."
+            alert.addButton(withTitle: "Wait")
+            alert.addButton(withTitle: "Cancel Quit")
+            NSApp.activate()
+            return alert.runModal() == .alertFirstButtonReturn ? .retry : .cancel
         case .missingItems:
             alert.informativeText =
                 "Some files are unavailable. Reconnect their drive and retry, or quit without keeping those items."
@@ -521,6 +528,8 @@ final class ShelfCoordinator {
     /// New watched files stay in their folder while quit waits for the shelves it already has.
     var isQuitting: Bool { quitReply != nil }
 
+    private var changingFiles: Bool { shelves.contains(where: \.isChangingFiles) }
+
     private var preparingSaves: Bool {
         shelves.contains { $0.isPreparingSave && isKept($0) }
     }
@@ -538,7 +547,7 @@ final class ShelfCoordinator {
     }
 
     private func finishQuitIfReady() {
-        if quitReply != nil, !preparingSaves, !hasArrivals { resumeQuit() }
+        if quitReply != nil, !changingFiles, !preparingSaves, !hasArrivals { resumeQuit() }
     }
 
     private func resumeQuit() {
@@ -553,7 +562,7 @@ final class ShelfCoordinator {
         while true {
             ingestor.previews.skip()
             let problem: QuitProblem
-            switch quitFlow.next(isPreparing: preparingSaves, hasArrivals: hasArrivals) {
+            switch quitFlow.next(isPreparing: preparingSaves, hasArrivals: hasArrivals, changingFiles: changingFiles) {
             case .wait(let patience):
                 quitReply = reply
                 let limit = patience == .full ? quitPatience : Self.handOverPatience

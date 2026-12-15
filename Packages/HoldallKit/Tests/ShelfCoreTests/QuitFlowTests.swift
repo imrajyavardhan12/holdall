@@ -4,6 +4,17 @@ import Testing
 
 @Suite("QuitFlow")
 struct QuitFlowTests {
+    @Test func neverSavesTheOldLocationWhileAnActionIsChangingFiles() {
+        var flow = QuitFlow()
+        #expect(flow.next(isPreparing: false, hasArrivals: false, changingFiles: true) == .wait(.full))
+        flow.runOutOfPatience()
+        #expect(flow.next(isPreparing: false, hasArrivals: false, changingFiles: true) == .ask(.fileAction))
+        #expect(flow.chose(.retry, about: .fileAction) == .prepareAgain)
+        // The action returned, but its destination bookmark hasn't.
+        #expect(flow.next(isPreparing: true, hasArrivals: false) == .wait(.full))
+        #expect(flow.next(isPreparing: false, hasArrivals: false) == .save(accepting: []))
+    }
+
     @Test func waitsForFilesUntilPatienceRunsOut() {
         var flow = QuitFlow()
         #expect(flow.next(isPreparing: true, hasArrivals: false) == .wait(.full))
