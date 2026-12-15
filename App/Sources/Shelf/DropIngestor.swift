@@ -28,6 +28,7 @@ final class DropIngestor {
 
     /// Fetch page titles and preview images for dropped links (needs network access).
     var fetchesLinkPreviews = true
+    let previews = PendingLinkPreviews()
 
     /// Promise files are written on a background queue, never the main thread.
     private let promiseQueue: OperationQueue = {
@@ -102,8 +103,9 @@ final class DropIngestor {
     /// as its file icon, so it also shows in Finder after the link is dragged out. Falls back to a plain
     /// link file when the page can't be reached.
     private func materializeLinkWithPreview(_ url: URL, deliver: @escaping Deliver) {
-        Task { @MainActor in
-            let preview = await LinkPreviewFetcher.fetch(url)
+        previews.start {
+            await LinkPreviewFetcher.fetch(url)
+        } deliver: { [self] preview in
             do {
                 let file = try storage.writeWebLink(url, title: preview?.title)
                 let artwork = preview?.artwork

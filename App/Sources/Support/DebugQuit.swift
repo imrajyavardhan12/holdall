@@ -28,6 +28,8 @@
                     ("a shortcut reaches a hidden pin before quitting", { try await hiddenPin($0) }),
                     ("a shortcut survives losing its pin", { try await hiddenPin($0, remove: true) }),
                     ("a shortcut survives losing its pin without Recent", { try await hiddenPin($0, remove: true) }),
+                    ("quit before the preview saves the link", { try await pendingLink($0, closing: false) }),
+                    ("close then quit before the preview saves the link", { try await pendingLink($0, closing: true) }),
                     (unkept, unkeptShelf),
                 ]
                 for (name, run) in scenarios {
@@ -305,6 +307,23 @@
             }
             let open = scene.coordinator.debugOpenShelves.first
             return expect(outcome, false, []) ?? (open?.items.first?.id == item.id ? nil : "no fallback shelf")
+        }
+
+        @MainActor
+        private static func pendingLink(_ scene: Scene, closing: Bool) async throws -> String? {
+            let link = URL(string: "https://example.invalid/held")!
+            scene.coordinator.fetchesLinkPreviews = true
+            let shelf = scene.shelf()
+            shelf.ingest(.webLinks([link]))
+            if closing { shelf.close() }
+            // Quit in the same turn, before the preview task has even started.
+            let outcome = await scene.quit([])
+            if let problem = expect(outcome, true, []) { return problem }
+            guard let recent = scene.recent else { return "no Recent" }
+            try recent.load()
+            guard let saved = recent.shelves.first(where: { $0.id == shelf.id }) else { return "link lost" }
+            let opened = RecentShelfArchive.resolve(saved, policy: recent.bookmarkPolicy, mounts: false)
+            return opened.items.map(\.linkKey) == [LinkIdentity.key(for: link)] ? nil : "wrong link after quit"
         }
 
         /// Recent didn't load: its files' bookmarks are for nothing.

@@ -1167,7 +1167,7 @@ extension ShelfController {
         // Held strongly until it settles (promises and link previews have deadlines): a shelf closed meanwhile then
         // passes what arrives on through `onLateItems`, rather than drop it.
         // Mixed file drops are already in hand. Wait for their bounded identification before saving,
-        // but don't keep quit waiting for network previews or promises from another app.
+        // but don't wait for promises from another app. Quit skips previews through the shared ingestor.
         let isFileDrop = if case .files = content { true } else { false }
         let ingestion = ingestor.ingest(content) { [self] delivered, settles in
             if settles { pendingDeliveries -= 1 }

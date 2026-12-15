@@ -49,6 +49,8 @@ stalled the UI for 830 ms. Even a single network file can take minutes.
   the shelves open. Quit Anyway saves what it can. Accepting one problem (a missing file or an
   unwritable store) never suppresses a warning about the other. When Recent didn't load, shelves aren't
   kept there at all, at quit as on close: nothing to retry, so no question.
+- On quit, cancel any remaining link preview fetches, not their deliveries. The normal plain-link fallback runs
+  even for shelves already closed. Wait for delivery and bookmarking, not a network timeout (ADR 0005).
 - Files waiting for a hidden pin to open count as arrivals even when no shelves are open. Quit waits for the
   handoff and the receiving shelf's bookmarks, or asks before giving up. If the pin can't open, a regular shelf
   takes the files (ADR 0018). When Recent is unavailable too, cancel the pending quit to keep that shelf open.

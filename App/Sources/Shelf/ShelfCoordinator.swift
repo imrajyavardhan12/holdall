@@ -129,6 +129,7 @@ final class ShelfCoordinator {
                 BookmarkMaker(policy: policy, storage: storage)
             #endif
         }
+        ingestor.previews.onDrained = { [weak self] in self?.finishQuitIfReady() }
     }
 
     var hasOpenShelves: Bool { !shelves.isEmpty }
@@ -525,7 +526,8 @@ final class ShelfCoordinator {
     }
 
     private var hasArrivals: Bool {
-        !lateItems.isEmpty || waitingContent.values.contains { $0.contains(where: \.hasFiles) }
+        ingestor.previews.isPending || !lateItems.isEmpty
+            || waitingContent.values.contains { $0.contains(where: \.hasFiles) }
             || shelves.contains { $0.isIdentifyingDrops && isKept($0) }
     }
 
@@ -549,6 +551,7 @@ final class ShelfCoordinator {
 
     private func continueQuit(reply: @escaping (Bool) -> Void) -> NSApplication.TerminateReply {
         while true {
+            ingestor.previews.skip()
             let problem: QuitProblem
             switch quitFlow.next(isPreparing: preparingSaves, hasArrivals: hasArrivals) {
             case .wait(let patience):
