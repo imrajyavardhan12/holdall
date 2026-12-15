@@ -16,9 +16,14 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
 - Debug builds are "Holdall Debug" (`HoldallDebug`, bundle ID `io.github.imrajyavardhan12.Holdall.dev`): their own
   sandbox container, defaults and logs, so they never see the installed copy's shelves (ADR 0008)
 - `make check-app`: build the Debug app and run its scripted checks one after another (snapshot, dock, pin, placement,
-  notch, links, services, share, intents, restore, late, promise, memory `many`, stalls, hung, watch, actions, ux; `CHECKS="pin links"` for some). It fails on
+  notch, links, services, share, intents, restore, quit, late, promise, memory `many`, stalls, hung, watch, actions, ux; `CHECKS="pin links"` for some). It fails on
   an `UNEXPECTED` line, a crash, or a check that never logs its `… check done` line. It takes about five minutes, opens
   shelves on screen and beeps; don't click while `memory` runs
+- `make dist`: package the last commit as a release (universal, ad-hoc signed disk image in `.build/dist`) and verify it;
+  CI runs it on every pull request. `make release-prepare VERSION=x.y.z` sets the version and changelog. Releases follow
+  `docs/RELEASING.md` (ADR 0025): a `v*` tag makes GitHub draft one. Never push a tag or publish without the user's word.
+  Never open a packaged app here: it has the installed copy's bundle ID. Try one with a bundle ID of its own:
+  `Scripts/release/package.sh HOLDALL_APP_ID=…Holdall.qa2 APP_URL_SCHEME=holdall-qa2`, then `Scripts/release/smoke.sh`
 - `make qa-tools`: build the scripted-input tools into `.build/qa/`
 - `make icon`: draw the app icon set again from `Scripts/icon/render.swift` into `App/Assets.xcassets` (ADR 0014).
   The script is the source; never edit the PNGs by hand
@@ -75,6 +80,9 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
 - Reopening recent shelves: `-HoldallDebugRestore YES` reopens them as ⌃⌥⌘R and the menu do (the installed copy holds
   the real shortcut) and logs `Restore check` lines. It beeps three times: a shelf whose file is gone, and two saves
   it makes fail by making its own Application Support folder read-only for a moment.
+- Quitting: `-HoldallDebugQuit YES` quits with files still being read, saves that fail and each answer to the alert, in
+  the combinations that could lose a file, and logs `Quit check ok` or `UNEXPECTED` lines (ADR 0024). Scratch stores and
+  scripted answers: it never ends the app. Add a combination there before changing how quitting saves (`QuitFlow`).
 - Late deliveries: `-HoldallDebugLate YES` closes shelves (empty, holding text, pinned) while a link's preview is
   still being fetched, and logs `Late check` lines: where the link ended up, and that the closed shelf was freed.
 - File promises: `-HoldallDebugPromise YES` drops scripted promises (two files from one, a failure then a file, a
@@ -93,14 +101,15 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
   shelf's bookmarks and names are made ahead as items arrive (`ShelfController.bookmarksMadeAhead`).
 - Volumes that stop answering: `-HoldallDebugHung YES` makes a folder's reads block, as a server's do when it goes
   away, with that folder's files and others on one shelf, and logs `Hung check ok` or `UNEXPECTED` lines: the main
-  thread keeps answering, files elsewhere get pictures, at most two reads block, and everything arrives once it answers
-  (ADR 0022). Shelves never read an item's file on the main thread to draw it: pictures and looks come through
-  `ThumbnailProvider` (`VolumeReads`).
+  thread keeps answering, files elsewhere get pictures, at most two reads block, and everything arrives once it
+  answers (ADR 0022); then that a save leaves out only the file that hangs (ADR 0024). Shelves never read an item's
+  file on the main thread to draw it: pictures and looks come through `ThumbnailProvider` (`VolumeReads`).
 - Watched folders: `-HoldallDebugWatch YES` watches a folder in the app's own storage, writes files into it the ways
-  apps do (matching and not, slowly, a partial download renamed, a screenshot, 300 at once with the stall meter), turns
-  it off and on, hides and unpins its shelf, moves and deletes the folder, and logs `Watch check ok` or `UNEXPECTED`
-  lines (ADR 0020). `-HoldallDebugWatch relaunch`, launched twice with a normal quit between, checks that watching and
-  the folder's shelf come back. Real folders need the user's open panel: Settings › Folders.
+  apps do (matching and not, slowly, a partial download renamed, a screenshot, 300 at once with the stall meter, 300
+  from a slow drive, a drive that stops answering), turns it off and on, hides and unpins its shelf, moves and deletes
+  the folder, and logs `Watch check ok` or `UNEXPECTED` lines (ADR 0020). `-HoldallDebugWatch relaunch`, launched
+  twice with a normal quit between, checks that watching and the folder's shelf come back. Real folders need the
+  user's open panel: Settings › Folders.
 - Actions and the palette: `-HoldallDebugActions YES` puts files from a scratch folder on a shelf, saves a folder there
   as a destination, and runs every file, image and PDF action through the shelf's runner and palette (⌘K, typing, Return,
   Compress, copy/move/Trash, Strip Metadata, Convert Image, Extract Text OCR, Images to PDF, Merge PDFs), and logs

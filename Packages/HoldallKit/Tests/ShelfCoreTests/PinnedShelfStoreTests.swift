@@ -54,6 +54,26 @@ struct PinnedShelfStoreTests {
         #expect(try reloaded().shelves.map(\.label.name) == ["To Upload"])
     }
 
+    @Test func savingAShelfThatDidNotChangeWritesNothing() throws {
+        let items = [ShelfItem(url: try scratch.makeFile(named: "a.txt"), origin: .userFile)]
+        let store = makeStore()
+        let id = UUID()
+        // Each write replaces the file with a new one.
+        func fileNumber() throws -> Int? {
+            try FileManager.default.attributesOfItem(atPath: storeURL.path)[.systemFileNumber] as? Int
+        }
+        func save(isOpen: Bool) throws {
+            try store.save(id: id, label: ShelfLabel(name: "Kept"), items: items, placement: nil, isOpen: isOpen)
+        }
+        try save(isOpen: true)
+        let first = try #require(try fileNumber())
+        try save(isOpen: true)
+        #expect(try fileNumber() == first)
+        try save(isOpen: false)
+        #expect(try fileNumber() != first)
+        #expect(try reloaded().shelves == store.shelves)
+    }
+
     @Test func savingAgainUpdatesTheShelfInPlace() throws {
         let a = try scratch.makeFile(named: "a.txt")
         let b = try scratch.makeFile(named: "b.txt")
@@ -162,6 +182,115 @@ struct PinnedShelfStoreTests {
         ).shelf
         #expect(second.items.map(\.bookmark) == first.items.map(\.bookmark))
         #expect(second.items.map(\.displayName) == ["final.txt"])
+    }
+
+    @Test(arguments: [false, true], [ShelfItem.Origin.userFile, .materialized])
+    func movingToAnotherVolumeKeepsTheDestination(bookmarkedAhead: Bool, origin: ShelfItem.Origin) throws {
+        let store = makeStore()
+        let id = UUID()
+        let source = ShelfItem(url: try scratch.makeFile(named: "note.txt"), origin: origin)
+        try store.save(id: id, label: ShelfLabel(), items: [source], placement: nil, isOpen: true)
+
+        let original = ArchivedShelf.Item.bookmarks(for: [source], policy: .plain)
+        // Across volumes a move copies and deletes: the old bookmark can't follow the file by identity.
+        let folder = try TemporaryDirectory()
+        let destination = folder.url.appendingPathComponent("note.txt")
+        try FileManager.default.copyItem(at: source.url, to: destination)
+        try FileManager.default.removeItem(at: source.url)
+        let moved = ShelfItem(id: source.id, url: destination, origin: .userFile)
+        let known = bookmarkedAhead ? ArchivedShelf.Item.bookmarks(for: [moved], policy: .plain) : original
+        try store.save(id: id, label: ShelfLabel(), items: [moved], placement: nil, isOpen: false, known: known)
+
+        let reopened = try reloaded()
+        let pinned = try #require(reopened.shelf(id: id))
+        let restored = try #require(reopened.restore(pinned).items.first)
+        #expect(restored.url.standardizedFileURL == destination.standardizedFileURL)
+        #expect(restored.origin == .userFile)
+    }
+
+    @Test func aMovedFileThatCannotBeBookmarkedNowKeepsItsOldBookmark() throws {
+        let store = makeStore()
+        let id = UUID()
+        let source = ShelfItem(url: try scratch.makeFile(named: "note.txt"), origin: .materialized)
+        let first = try store.save(id: id, label: ShelfLabel(), items: [source], placement: nil, isOpen: true).shelf
+        // Moved to a drive (copied and deleted) that went away before the new bookmark was made.
+        try FileManager.default.removeItem(at: source.url)
+        let moved = ShelfItem(
+            id: source.id, url: URL(fileURLWithPath: "/Volumes/Gone-\(UUID().uuidString)/note.txt"), origin: .userFile)
+
+        let saved = try store.save(id: id, label: ShelfLabel(), items: [moved], placement: nil, isOpen: true)
+        #expect(saved.unsaved.isEmpty)
+        #expect(saved.shelf.items.map(\.bookmark) == first.items.map(\.bookmark))
+        #expect(saved.shelf.items.map(\.origin) == [.userFile])
+
+        // Moved back beside its old place, and still not bookmarked: saving it again must not forget it moved.
+        let back = ShelfItem(
+            id: source.id, url: scratch.url.appendingPathComponent("note 2.txt"), origin: .userFile)
+        try store.save(id: id, label: ShelfLabel(), items: [back], placement: nil, isOpen: true)
+        // Another file takes the old place: it isn't the item, which stays pinned, out of reach.
+        let another = try scratch.makeFile(named: "note.txt", contents: "another")
+        try FileManager.default.setAttributes(
+            [.creationDate: Date(timeIntervalSinceNow: 60)], ofItemAtPath: another.path)
+        let reopened = try reloaded()
+        let restored = reopened.restore(try #require(reopened.shelf(id: id)))
+        #expect(restored.items.isEmpty)
+        #expect(restored.unavailableCount == 1)
+    }
+
+    @Test func anOldBookmarkStandingInFollowsItsFileAndIsReplacedOnceItCanBe() throws {
+        let store = makeStore()
+        let id = UUID()
+        let first = ShelfItem(url: try scratch.makeFile(named: "note.txt"), origin: .userFile)
+        let known = ArchivedShelf.Item.bookmarks(for: [first], policy: .plain)
+        // Saved at a second place, whose bookmark is the newer one; then moved on, where none can be made.
+        let second = try TemporaryDirectory()
+        let copy = second.url.appendingPathComponent("note.txt")
+        try FileManager.default.copyItem(at: first.url, to: copy)
+        try FileManager.default.removeItem(at: first.url)
+        try store.save(
+            id: id, label: ShelfLabel(), items: [ShelfItem(id: first.id, url: copy, origin: .userFile)],
+            placement: nil, isOpen: true, known: known)
+        let third = try TemporaryDirectory()
+        let final = third.url.appendingPathComponent("note.txt")
+        try FileManager.default.moveItem(at: copy, to: final)
+        let moved = ShelfItem(id: first.id, url: final, origin: .userFile)
+        _ = try third.whileOutOfReach {
+            try store.save(id: id, label: ShelfLabel(), items: [moved], placement: nil, isOpen: true, known: known)
+        }
+        // Renamed in Finder since: the bookmark follows it there too.
+        let renamed = third.url.appendingPathComponent("renamed.txt")
+        try FileManager.default.moveItem(at: final, to: renamed)
+
+        let reopened = try reloaded()
+        let restored = reopened.restore(try #require(reopened.shelf(id: id)))
+        #expect(restored.items.map(\.url.standardizedFileURL) == [renamed.standardizedFileURL])
+        // Within reach again: a bookmark of its own, so a file put where it was can't be taken for it.
+        #expect(restored.refreshedItems.map(\.movedTo) == [nil])
+    }
+
+    @Test func aSecondMoveCanUseANewerBookmarkThanTheLastPinSave() throws {
+        let store = makeStore()
+        let id = UUID()
+        let original = ShelfItem(url: try scratch.makeFile(named: "first.txt"), origin: .userFile)
+        var contents = ShelfContents([original])
+        try store.save(id: id, label: ShelfLabel(), items: contents.items, placement: nil, isOpen: true)
+
+        let destination = try TemporaryDirectory()
+        let copy = destination.url.appendingPathComponent("copy.txt")
+        try FileManager.default.copyItem(at: original.url, to: copy)
+        try FileManager.default.removeItem(at: original.url)
+        _ = contents.replace([(original.id, copy, .userFile)])
+        contents.receiveBookmarks(ArchivedShelf.Item.bookmarks(for: contents.items, policy: .plain))
+        // Moved again before the pin saved. Only the intermediate bookmark can follow the second move.
+        let final = destination.url.appendingPathComponent("final.txt")
+        try FileManager.default.moveItem(at: copy, to: final)
+        _ = contents.replace([(original.id, final, .userFile)])
+        let saved = try destination.whileOutOfReach {
+            try store.save(
+                id: id, label: ShelfLabel(), items: contents.items, placement: nil, isOpen: false,
+                known: contents.bookmarks)
+        }
+        #expect(store.restore(saved.shelf).items.map(\.url.lastPathComponent) == ["final.txt"])
     }
 
     @Test func aShownShelfKeepsItsItemsIdentity() throws {
@@ -371,6 +500,51 @@ struct PinnedShelfStoreTests {
     }
 
     // MARK: Bookmarks made ahead
+
+    @Test func preparedPinCanSaveAFallbackButCannotReadItsDestinationOrLoseANewItem() throws {
+        let store = makeStore()
+        let id = UUID()
+        let item = ShelfItem(url: try scratch.makeFile(named: "source.txt"), origin: .userFile)
+        var contents = ShelfContents([item])
+        contents.receiveBookmarks(ArchivedShelf.Item.bookmarks(for: contents.items, policy: .plain))
+        let moved = scratch.url.appendingPathComponent("moved.txt")
+        try FileManager.default.moveItem(at: item.url, to: moved)
+        _ = contents.replace([(item.id, moved, .userFile)])
+        // The destination is readable, but preparation has not finished. The pin must use the fallback.
+        let saved = try store.save(
+            id: id, label: ShelfLabel(), items: contents.items, placement: nil, isOpen: true,
+            known: contents.bookmarks, preparedOnly: true)
+        #expect(saved.shelf.items.first?.movedTo == moved.path)
+
+        let new = ShelfItem(url: try scratch.makeFile(named: "new.txt"), origin: .userFile)
+        #expect(throws: ItemBookmark.NotPrepared.self) {
+            try store.save(
+                id: id, label: ShelfLabel(), items: contents.items + [new], placement: nil, isOpen: false,
+                known: contents.bookmarks, preparedOnly: true)
+        }
+        #expect(try reloaded().shelf(id: id) == saved.shelf)
+    }
+
+    @Test func autosaveKeepsPreparedChangesWithoutForgettingAnUnavailablePin() throws {
+        let store = makeStore()
+        let id = UUID()
+        let old = ShelfItem(url: try scratch.makeFile(named: "old.txt"), origin: .userFile)
+        let initial = try store.save(id: id, label: ShelfLabel(), items: [old], placement: nil, isOpen: true)
+        try FileManager.default.removeItem(at: old.url)
+        #expect(store.restore(initial.shelf).unavailableCount == 1)
+
+        let pending = ShelfItem(url: old.url, origin: .userFile)
+        let good = ShelfItem(url: try scratch.makeFile(named: "new.txt"), origin: .userFile)
+        let label = ShelfLabel(name: "Invoices")
+        let result = try store.save(
+            id: id, label: label, items: [pending, good], placement: nil, isOpen: true,
+            known: ArchivedShelf.Item.bookmarks(for: [good], policy: .plain), preparedOnly: true)
+
+        #expect(result.unsaved == [pending])
+        let saved = try #require(try reloaded().shelf(id: id))
+        #expect(saved.label == label)
+        #expect(saved.items.map(\.id) == [old.id, good.id])
+    }
 
     @Test func pinningUsesBookmarksMadeAhead() throws {
         // A thousand items bookmarked as the shelf was pinned froze it for most of a second.

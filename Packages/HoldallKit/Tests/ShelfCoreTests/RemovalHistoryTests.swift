@@ -44,6 +44,16 @@ struct RemovalHistoryTests {
         #expect(outcome.items.map(\.url) == [readdedA.url, b.url])
     }
 
+    @Test func undoDoesNotDuplicateALinkDroppedAgainUnderAnotherName() {
+        let first = ShelfItem(url: item("first.webloc").url, origin: .materialized, linkKey: "https://example.com")
+        let second = ShelfItem(url: item("second.webloc").url, origin: .userFile, linkKey: first.linkKey)
+        let other = item("notes.txt")
+        let batch = [RemovalHistory.Entry(index: 0, item: first), .init(index: 1, item: other)]
+        let outcome = RemovalHistory.restore(batch, into: [second])
+        #expect(outcome.items == [second, other])
+        #expect(outcome.restored == [other])
+    }
+
     @Test func dropsOldestBatchesPastCapacityAndReportsEvictedAndReferencedURLs() {
         var history = RemovalHistory(capacity: 2)
         let items = (0..<3).map { item("file-\($0).txt") }

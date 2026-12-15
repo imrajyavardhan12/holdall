@@ -72,6 +72,7 @@ final class StatusItemController: NSObject {
         menu.addItem(.separator())
 
         menu.addItem(item("About Holdall", action: #selector(showAbout)))
+        menu.addItem(item("Check for Updates…", action: #selector(showReleases)))
         menu.addItem(item("Quit Holdall", action: #selector(quit), keyEquivalent: "q"))
     }
 
@@ -221,8 +222,16 @@ final class StatusItemController: NSObject {
         openAbout()
     }
 
+    /// The newest release, in the browser: nothing updates Holdall by itself yet (ADR 0025).
+    @objc private func showReleases() {
+        guard let url = URL(string: "https://github.com/imrajyavardhan12/holdall/releases/latest") else { return }
+        NSWorkspace.shared.open(url)
+    }
+
     @objc private func quit() {
-        NSApp.terminate(nil)
+        // AppKit waits in a nested event loop for a deferred quit. Return from the current action first
+        // so a caller on the main queue can't block the bookmark tasks that must reply.
+        NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0)
     }
 
     #if DEBUG

@@ -56,6 +56,7 @@ final class WatchedFolders: ObservableObject {
         let watcher = FolderWatcher(
             id: folder.id, bookmark: folder.bookmark, rules: folder.rules, paused: folder.isPaused)
         watcher.onFiles = { [weak self] urls in self?.deliver(urls, from: folder.id) }
+        watcher.mayHandOn = { [weak self] in self?.coordinator?.isQuitting != true }
         watcher.onStateChange = { [weak self] in self?.refreshRows() }
         watcher.onBookmarkRefreshed = { [weak self] bookmark in self?.change(folder.id) { $0.bookmark = bookmark } }
         watchers[folder.id] = watcher

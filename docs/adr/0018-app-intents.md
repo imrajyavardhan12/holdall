@@ -83,8 +83,9 @@ All run without opening a window of Holdall's own, and none needs a setting.
   runs and its shelf exists, but no window reaches the screen, the menu bar icon included, until it quits. So at launch it
   asks for the `accessory` policy, what `LSUIElement` gives any other launch, and unhides itself without taking focus.
 - **An action that does part of its job says so.** What could be added is added, then the action fails with a message
-  naming what wasn't ("couldn't read 2 of the items"). The one exception is a hidden pinned shelf, which can fail to show
-  only after the action has returned: the Mac beeps and the additions are logged and dropped.
+  naming what wasn't ("couldn't read 2 of the items"). A hidden pinned shelf can fail to show after the action has
+  returned. The Mac beeps, and files already received, including materialized text and pictures, go on a regular
+  shelf with their access intact. Links still require the chosen pin (ADR 0016).
 - **A reopen event from Shortcuts doesn't open a shelf** (`ReopenEvent`). Shortcuts' runner sends one on its way to an
   action, which opened an empty shelf beside whatever the action did. In about a third of 20 runs the runner couldn't be
   named yet, as `open` from the command line can't, so an unnamed sender waits 250 ms: for a name, or for an action to

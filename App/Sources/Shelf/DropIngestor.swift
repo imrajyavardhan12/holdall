@@ -28,6 +28,7 @@ final class DropIngestor {
 
     /// Fetch page titles and preview images for dropped links (needs network access).
     var fetchesLinkPreviews = true
+    let previews = PendingLinkPreviews()
 
     /// Promise files are written on a background queue, never the main thread.
     private let promiseQueue: OperationQueue = {
@@ -45,7 +46,21 @@ final class DropIngestor {
         do {
             switch content {
             case .files(let urls):
-                return Ingestion(immediate: urls.map { ShelfItem(url: $0, origin: .userFile) }, pendingCount: 0)
+                let byPath = { urls.map { ShelfItem(url: $0, origin: .userFile) } }
+                guard urls.contains(where: ShelfItem.isLinkFile) else {
+                    return Ingestion(immediate: byPath(), pendingCount: 0)
+                }
+                // Deliver a mixed drop in order. If a volume stops answering, keep the files by path.
+                Task {
+                    let identified = try? await BlockingIO.fileSystem.run(until: .now + .seconds(3)) {
+                        #if DEBUG
+                            urls.forEach(DebugHangingVolume.pause(reading:))
+                        #endif
+                        return urls.map { ShelfItem(reading: $0, origin: .userFile) }
+                    }
+                    deliver(identified ?? byPath(), true)
+                }
+                return Ingestion(immediate: [], pendingCount: 1)
             case .promises(let receivers, let fallback):
                 // One folder for the whole drop: AppKit requires every receiver of a drag to write to the same place.
                 let destination = Result { try storage.makeItemDirectory() }
@@ -58,7 +73,11 @@ final class DropIngestor {
                 return Ingestion(immediate: [try materialize(image)], pendingCount: 0)
             case .webLinks(let urls):
                 guard fetchesLinkPreviews else {
-                    let items = try urls.map { ShelfItem(url: try storage.writeWebLink($0), origin: .materialized) }
+                    let items = try urls.map {
+                        ShelfItem(
+                            url: try storage.writeWebLink($0), origin: .materialized, linkKey: LinkIdentity.key(for: $0)
+                        )
+                    }
                     return Ingestion(immediate: items, pendingCount: 0)
                 }
                 for url in urls {
@@ -84,8 +103,9 @@ final class DropIngestor {
     /// as its file icon, so it also shows in Finder after the link is dragged out. Falls back to a plain
     /// link file when the page can't be reached.
     private func materializeLinkWithPreview(_ url: URL, deliver: @escaping Deliver) {
-        Task { @MainActor in
-            let preview = await LinkPreviewFetcher.fetch(url)
+        previews.start {
+            await LinkPreviewFetcher.fetch(url)
+        } deliver: { [self] preview in
             do {
                 let file = try storage.writeWebLink(url, title: preview?.title)
                 let artwork = preview?.artwork
@@ -97,7 +117,7 @@ final class DropIngestor {
                 Log.shelf.notice(
                     "Link stored (title: \(preview?.title != nil, privacy: .public), artwork: \(artwork.logDescription, privacy: .public))"
                 )
-                deliver([ShelfItem(url: file, origin: .materialized)], true)
+                deliver([ShelfItem(url: file, origin: .materialized, linkKey: LinkIdentity.key(for: url))], true)
             } catch {
                 Log.shelf.error("Could not store link: \(error.logCode, privacy: .public)")
                 deliver([], true)
@@ -124,14 +144,14 @@ final class DropIngestor {
         let started = ContinuousClock.now
         let promise = PromiseState(deliver: deliver, hasFallback: fallback != nil)
 
-        let handle: @MainActor (PromiseDelivery.Action, String) -> Void = { [weak self] action, outcome in
+        let handle: @MainActor (PromiseDelivery.Action, String, String?) -> Void = { [weak self] action, outcome, key in
             let elapsed = (ContinuousClock.now - started).description
             switch action {
             case .deliver(let url, let settles):
                 Log.shelf.notice(
                     "Promise delivered \(settles ? "" : "another file ", privacy: .public)in \(elapsed, privacy: .public)"
                 )
-                promise.deliver([ShelfItem(url: url, origin: .materialized)], settles)
+                promise.deliver([ShelfItem(url: url, origin: .materialized, linkKey: key)], settles)
             case .useFallback:
                 Log.shelf.error(
                     "Promise not delivered after \(elapsed, privacy: .public): \(outcome, privacy: .public)")
@@ -159,7 +179,7 @@ final class DropIngestor {
         case .success(let url):
             destination = url
         case .failure(let error):
-            handle(promise.delivery.fileFailed(), "no destination: \(error.logCode)")
+            handle(promise.delivery.fileFailed(), "no destination: \(error.logCode)", nil)
             return
         }
 
@@ -168,8 +188,9 @@ final class DropIngestor {
         receiver.receivePromisedFiles(atDestination: destination, options: [:], operationQueue: promiseQueue) {
             @Sendable url, error in
             let outcome = error.map { "error: \($0.logCode)" } ?? "ok"
+            let key = error == nil ? ShelfItem.readLinkKey(at: url) : nil
             Task { @MainActor in
-                handle(error == nil ? promise.delivery.fileArrived(url) : promise.delivery.fileFailed(), outcome)
+                handle(error == nil ? promise.delivery.fileArrived(url) : promise.delivery.fileFailed(), outcome, key)
             }
         }
         // Named once receiving has begun; the files' answers come later, on the main actor.
@@ -179,7 +200,7 @@ final class DropIngestor {
         promise.timeout = Task { @MainActor in
             try? await Task.sleep(for: timeout)
             guard !Task.isCancelled else { return }
-            handle(promise.delivery.timedOut(), "timed out after \(timeout)")
+            handle(promise.delivery.timedOut(), "timed out after \(timeout)", nil)
         }
     }
 }

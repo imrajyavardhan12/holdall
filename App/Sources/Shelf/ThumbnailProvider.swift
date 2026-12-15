@@ -74,6 +74,10 @@ final class ThumbnailProvider {
         looks[url.path]
     }
 
+    func displayName(for url: URL) -> String {
+        knownLook(of: url)?.displayName ?? ShelfItem.displayName(of: url)
+    }
+
     /// The icon Finder shows for files of this kind, by name alone, sized for a `side`-point view. Unknown whether
     /// it is a folder, an item without an extension is taken for one: on a shelf, it usually is.
     func kindIcon(for url: URL, isFolder: Bool?, side: CGFloat) -> NSImage {

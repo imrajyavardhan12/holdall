@@ -74,11 +74,7 @@ final class ItemTableBrowser: NSScrollView, ItemBrowser {
             }
             tableView.endUpdates()
         }
-        for row in reloaded where row < tableView.numberOfRows {
-            if let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? ListCell {
-                configure(cell, row: row, updatingName: true)
-            }
-        }
+        refresh(at: reloaded)
     }
 
     func refresh(at indexes: IndexSet) {
@@ -86,7 +82,7 @@ final class ItemTableBrowser: NSScrollView, ItemBrowser {
             guard let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? ListCell else {
                 continue
             }
-            configure(cell, row: row, updatingName: false)
+            configure(cell, row: row)
         }
     }
 
@@ -121,19 +117,14 @@ final class ItemTableBrowser: NSScrollView, ItemBrowser {
         host?.browserDidDoubleClick(at: tableView.clickedRow)
     }
 
-    private func configure(_ cell: ListCell, row: Int, updatingName: Bool) {
+    private func configure(_ cell: ListCell, row: Int) {
         guard let host, row < host.entries.count else { return }
         let entry = host.entries[row]
         let (image, isPreview) = host.image(for: entry)
         let detail = host.detail(for: entry)
         cell.show(image: image, isPreview: isPreview, detail: detail)
-        let displayName: String
-        if updatingName {
-            displayName = entry.displayName
-            cell.setName(displayName)
-        } else {
-            displayName = cell.cachedDisplayName
-        }
+        let displayName = host.displayName(for: entry.url)
+        cell.setName(displayName)
         cell.toolTip = "\(displayName)\n\(detail)"
         cell.setAccessibilityElement(true)
         cell.setAccessibilityRole(.cell)
@@ -150,7 +141,7 @@ extension ItemTableBrowser: NSTableViewDataSource, NSTableViewDelegate {
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let cell =
             tableView.makeView(withIdentifier: ListCell.identifier, owner: nil) as? ListCell ?? ListCell()
-        configure(cell, row: row, updatingName: true)
+        configure(cell, row: row)
         return cell
     }
 
@@ -261,18 +252,14 @@ private final class ListCell: NSTableCellView {
         detailField.stringValue = detail
     }
 
-    private(set) var cachedDisplayName = ""
-
     override func prepareForReuse() {
         super.prepareForReuse()
-        cachedDisplayName = ""
         // Scrolled away mid-rename: end that rename, keeping what was typed, before the field shows another item.
         (nameField.delegate as? RenameEditor)?.commit()
     }
 
     func setName(_ name: String) {
-        cachedDisplayName = name
-        guard nameField.currentEditor() == nil else { return }
+        guard nameField.currentEditor() == nil, nameField.stringValue != name else { return }
         nameField.stringValue = name
         nameField.lineBreakMode = .forName(name)
     }

@@ -7,12 +7,12 @@
     /// as a server that went away does, and files elsewhere. Logs `Hung check ok` or `UNEXPECTED` lines (ADR 0022):
     /// the main thread keeps answering, files elsewhere get their pictures, the hung folder holds at most two
     /// threads, a folder not yet known to be one opens once its volume answers, and once it answers every picture
-    /// arrives.
+    /// arrives. Then saves (ADR 0024): they wait for bookmarks without stalling, and only a file that doesn't answer is
+    /// ever left out of one.
     ///
     ///     open HoldallDebug.app --args -HoldallDebugHung YES
     ///
-    /// Only reads through `VolumeReads` hang: a read of the folder on the main thread wouldn't, so this can't tell
-    /// one exists. Those are kept out by `ThumbnailProvider` asking nothing of the disk itself.
+    /// Preview reads and bookmarks of files on the hung volume wait until it answers.
     @MainActor
     enum DebugHung {
         static let argumentKey = "HoldallDebugHung"
@@ -136,16 +136,45 @@
                 try? await Task.sleep(for: .seconds(0.1))
             }
             let pileAfter = view.debugThumbnailCount
+            let heldBackAfter = list.debugIsHeldBack(hung[0])
             step("close the list")
-            let over = stalls.filter { $0.1 > budget }.map { "\($0.0) \(Int($0.1 / .milliseconds(1))) ms" }
+            shelf.close()
+
+            // Hold back a cold bookmark batch. Neither close nor quit may bypass it with a synchronous save.
+            DebugHangingVolume.hang(hungFolder)
+            let cold = coordinator.openShelf(holding: .files([hung[0]]), at: center)
+            cold.close()
+            var quitAllowed: Bool?
+            let reply = coordinator.requestQuit { quitAllowed = $0 }
+            try? await Task.sleep(for: .milliseconds(300))
+            if cold.isClosed || !cold.isPreparingSave || reply != .terminateLater || quitAllowed != nil {
+                problems.append("close or quit ran ahead of a missing bookmark")
+            }
+            step("close and quit while bookmarking")
+            DebugHangingVolume.answer()
+            for _ in 0..<50 where quitAllowed == nil {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            let saved = coordinator.recentShelves.first { $0.id == cold.id }
+            if !cold.isClosed || quitAllowed != true || saved?.items.map(\.id) != cold.items.map(\.id) {
+                problems.append("immediate close did not keep the item before quit")
+            }
+            step("finish deferred saves")
+            problems += await savesBesideAHungFile(
+                hung[1], in: hungFolder, with: Array(local.prefix(3)), at: center,
+                coordinator: coordinator)
+            step("save beside a hung file")
+            let saving = stalls.count - 1
+            let over = stalls.enumerated().filter { $1.1 > budget + ($0 == saving ? alertTime : .zero) }.map(\.element)
+                .map { "\($0.0) \(Int($0.1 / .milliseconds(1))) ms" }
             Log.app.notice(
                 "Hung check stalls: \(stalls.map { "\($0.0) \(Int($0.1 / .milliseconds(1))) ms" }.joined(separator: ", "), privacy: .public)"
             )
             Log.app.notice(
-                "Hung check after it answers: entered-folder=\(entered, privacy: .public) held-back=\(list.debugIsHeldBack(hung[0]), privacy: .public) recovered-in=\(Int(recovered / .milliseconds(1)), privacy: .public) ms hung-pictures=\(hungAfter, privacy: .public)/\(hungNames.count, privacy: .public) pile-pictures=\(pileAfter, privacy: .public) (was \(pile, privacy: .public))"
+                "Hung check after it answers: entered-folder=\(entered, privacy: .public) held-back=\(heldBackAfter, privacy: .public) recovered-in=\(Int(recovered / .milliseconds(1)), privacy: .public) ms hung-pictures=\(hungAfter, privacy: .public)/\(hungNames.count, privacy: .public) pile-pictures=\(pileAfter, privacy: .public) (was \(pile, privacy: .public))"
             )
             if !entered { problems.append("the folder didn't open once its volume answered") }
-            if list.debugIsHeldBack(hung[0]) { problems.append("the folder is still held back") }
+            if heldBackAfter { problems.append("the folder is still held back") }
             if hungAfter < hungNames.count {
                 problems.append("\(hungNames.count - hungAfter) hung files got no picture")
             }
@@ -153,7 +182,96 @@
                 problems.append("the pile has \(pileAfter) pictures")
             }
             if !over.isEmpty { problems.append("the main thread stalled: " + over.joined(separator: ", ")) }
+        }
+
+        /// How long the scripted quit alert holds the main thread, as the real one does.
+        private static let alertTime: Duration = .milliseconds(500)
+
+        /// One drop of files that answer and one that doesn't, then a file that arrives after its shelf closed, while
+        /// every `BlockingIO.fileSystem` thread is stuck.
+        private static func savesBesideAHungFile(
+            _ hung: URL, in hungFolder: URL, with local: [URL], at center: CGPoint,
+            coordinator: ShelfCoordinator
+        ) async -> [String] {
+            var problems: [String] = []
+            func settle(_ isDone: () -> Bool) async {
+                for _ in 0..<250 where !isDone() { try? await Task.sleep(for: .milliseconds(100)) }
+            }
+            DebugHangingVolume.hang(hungFolder)
+            defer { DebugHangingVolume.answer() }
+            let shelf = coordinator.openShelf(holding: .files([hung] + local), at: center)
+            await settle { !shelf.isPreparingSave }
+            let made = shelf.bookmarksMadeAhead.count
+            if made != local.count { problems.append("\(made) of \(local.count) files beside a hung one can be saved") }
+
             shelf.close()
+            await settle { !shelf.isPreparingSave }
+            if shelf.isClosed { problems.append("a shelf closed without its hung file") }
+
+            let decide = coordinator.decideQuit
+            defer { coordinator.decideQuit = decide }
+            let patience = coordinator.quitPatience
+            defer { coordinator.quitPatience = patience }
+            coordinator.quitPatience = .seconds(2)
+            var asked = 0
+            coordinator.decideQuit = { _ in
+                asked += 1
+                if asked == 1 { return .retry }
+                // The drive answers while the alert is up, when nothing can be handed over.
+                DebugHangingVolume.answer()
+                Thread.sleep(forTimeInterval: alertTime / .seconds(1))
+                return .quit
+            }
+            let quitting = ContinuousClock.now
+            var quitAllowed: Bool?
+            let reply = coordinator.requestQuit { quitAllowed = $0 }
+            if reply != .terminateLater { quitAllowed = reply == .terminateNow }
+            await settle { quitAllowed != nil }
+            let quitTook = ContinuousClock.now - quitting
+            if asked != 2 || quitTook > .seconds(10) {
+                problems.append("quitting asked \(asked) times in \(quitTook / .seconds(1)) s, not twice in 4 s")
+            }
+            let kept = coordinator.recentShelves.first { $0.id == shelf.id }?.items.count ?? 0
+            if quitAllowed != true || kept != local.count + 1 {
+                problems.append("Quit Anyway kept \(kept) of \(local.count + 1) files that answered")
+            }
+
+            // A pinned shelf is saved while one of its files keeps it waiting.
+            let pinned = coordinator.openShelf(holding: .files([local[0]]), at: center)
+            await settle { !pinned.isPreparingSave }
+            pinned.onPinChange?(pinned, true)
+            DebugHangingVolume.hang(hungFolder)
+            pinned.receive([hung, local[1]].map { ShelfItem(url: $0, origin: .userFile) })
+            let pinnedCount = { coordinator.pinnedShelves?.first { $0.shelf.id == pinned.id }?.shelf.items.count ?? 0 }
+            await settle { pinnedCount() == 2 || !pinned.isPreparingSave }
+            if pinnedCount() != 2 || !pinned.isPreparingSave {
+                problems.append("a pinned shelf waited for its hung file to be saved")
+            }
+            DebugHangingVolume.answer()
+            await settle { pinnedCount() == 3 }
+            if pinnedCount() != 3 { problems.append("a pinned shelf wasn't saved again once its file answered") }
+            pinned.onPinChange?(pinned, false)
+            pinned.close()
+
+            let gate = DispatchSemaphore(value: 0)
+            let stuck = BlockingIO.fileSystem.limit
+            for _ in 0..<stuck { Task.detached { try? await BlockingIO.fileSystem.run { gate.wait() } } }
+            defer { for _ in 0..<stuck { gate.signal() } }
+            try? await Task.sleep(for: .milliseconds(300))
+            guard let url = try? ItemStorage.applicationDefault().writeText("Hung check: late") else {
+                return problems + ["no late file"]
+            }
+            let late = ShelfItem(url: url, origin: .materialized)
+            shelf.receive([late])
+            func isKept() -> Bool {
+                coordinator.recentShelves.first { $0.id == shelf.id }?.items.contains { $0.id == late.id } == true
+            }
+            await settle(isKept)
+            if !isKept() { problems.append("a file that arrived late was lost while other reads were stuck") }
+            Log.app.notice(
+                "Hung check saves: beside-a-hung-file=\(made, privacy: .public)/\(local.count, privacy: .public) quit-anyway-kept=\(kept, privacy: .public)/\(local.count + 1, privacy: .public) late-kept=\(isKept(), privacy: .public)"
+            )
+            return problems
         }
     }
 #endif

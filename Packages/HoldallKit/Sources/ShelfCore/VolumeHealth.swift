@@ -1,11 +1,19 @@
+import Darwin
 import Foundation
+import os
 
 /// Which volume a file is on, worked out from its path alone: asking the disk is what may not answer.
 ///
 /// Files on one volume share its fate: when a server or a cloud provider stops answering, every read of a file there
-/// blocks. A disk mounted outside these places counts as the startup disk, which only costs it sharing that turn.
+/// blocks. A disk mounted elsewhere is found in the system's list of mounts, which doesn't ask the disk either. A path
+/// through a symbolic link counts as where the link is: following it could block.
 public enum VolumeKey {
-    public static func of(_ url: URL) -> String {
+    public static let startup = "/"
+
+    public static func of(_ url: URL) -> String { of(url, mounts: Mounts.current) }
+
+    /// - Parameter mounts: Where volumes are mounted.
+    static func of(_ url: URL, mounts: @autoclosure () -> [String]) -> String {
         let parts = url.pathComponents
         func prefix(_ count: Int) -> String { "/" + parts[1..<count].joined(separator: "/") }
         if parts.count >= 3, parts[1] == "Volumes" { return prefix(3) }
@@ -20,7 +28,35 @@ public enum VolumeKey {
             default: break
             }
         }
-        return "/"
+        // The startup disk is several volumes, all under /System/Volumes but the first.
+        let path = url.path
+        return mounts().filter { path == $0 || path.hasPrefix($0 + "/") }.max { $0.count < $1.count } ?? startup
+    }
+
+    private enum Mounts {
+        private static let cached = OSAllocatedUnfairLock(
+            initialState: (paths: [String](), readAt: ContinuousClock.Instant?.none))
+
+        /// Read again after a second: a large drop asks once per file.
+        static var current: [String] {
+            cached.withLock { cached in
+                if let readAt = cached.readAt, .now - readAt < .seconds(1) { return cached.paths }
+                cached = (read(), .now)
+                return cached.paths
+            }
+        }
+
+        /// `MNT_NOWAIT`: what the system knows already, without asking any volume.
+        private static func read() -> [String] {
+            let count = getfsstat(nil, 0, MNT_NOWAIT)
+            guard count > 0 else { return [] }
+            var mounts = [Darwin.statfs](repeating: Darwin.statfs(), count: Int(count) + 4)
+            let size = Int32(mounts.count * MemoryLayout<statfs>.stride)
+            let filled = getfsstat(&mounts, size, MNT_NOWAIT)
+            return mounts.prefix(max(0, Int(filled))).map { mount in
+                withUnsafeBytes(of: mount.f_mntonname) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+            }.filter { $0 != startup && !$0.hasPrefix("/System/") }
+        }
     }
 }
 

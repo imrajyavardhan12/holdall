@@ -210,6 +210,42 @@
                 meter.stop()
                 check("the main thread through the burst", longest <= 100, "longest stall \(longest) ms (100)")
 
+                // A drive that stops answering, with files arriving meanwhile.
+                // The shelf's own reads of the files above are done first: only the watching is counted.
+                _ = await wait(seconds: 10) { shelf(of: id)?.isPreparingSave == false }
+                DebugHangingVolume.hang(root)
+                for name in ["hung one.txt", "hung two.txt"] {
+                    await write(name)
+                    try? await Task.sleep(for: .seconds(4))
+                }
+                let blocked = DebugHangingVolume.blockedCount
+                check(
+                    "a drive that stops answering holds at most two reads",
+                    (1...VolumeHealth.callLimit).contains(blocked), "\(blocked) blocked")
+                DebugHangingVolume.answer()
+                held += ["hung one.txt", "hung two.txt"]
+                let recovered = await wait(seconds: 30) { Set(names(on: id)) == Set(held) }
+                check("its files, once it answers", recovered, "\(names(on: id).count) items (\(held.count))")
+                DebugHangingVolume.forget()
+
+                // Three hundred from a slow drive: more than twenty seconds of reading, which once had to fit in one go.
+                DebugHangingVolume.slow(root, by: 0.08)
+                _ = await Task.detached { [root] in
+                    for number in 1...300 {
+                        try? Data("slow".utf8).write(to: root.appendingPathComponent("slow \(number).txt"))
+                    }
+                }.value
+                let before = held.count
+                let started = await wait(seconds: 15) { names(on: id).count > before }
+                check(
+                    "a slow drive's files arrive as they are read", started && names(on: id).count < before + 300,
+                    "\(names(on: id).count - before) so far")
+                await write("after the slow ones.txt")
+                held += (1...300).map { "slow \($0).txt" } + ["after the slow ones.txt"]
+                await expect("all of them, and one after", on: id, holding: held, seconds: 75)
+                DebugHangingVolume.forget()
+                _ = await wait(seconds: 15) { shelf(of: id)?.isPreparingSave == false }
+
                 // Hidden: shown again with what arrives.
                 shelf(of: id)?.close()
                 _ = await wait(seconds: 3) { shelf(of: id) == nil }

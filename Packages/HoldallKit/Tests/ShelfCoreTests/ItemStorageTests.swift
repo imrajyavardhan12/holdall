@@ -80,5 +80,7 @@ struct ItemStorageTests {
         #expect(storage.owns(owned))
         #expect(!storage.owns(foreign))
         #expect(!storage.owns(storage.rootDirectory))
+        let outside = storage.rootDirectory.appendingPathComponent("../elsewhere.txt")
+        #expect(!storage.owns(outside))
     }
 }

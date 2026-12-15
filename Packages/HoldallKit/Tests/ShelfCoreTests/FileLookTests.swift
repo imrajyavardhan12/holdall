@@ -13,6 +13,16 @@ struct FileLookTests {
         #expect(look.changed != nil)
     }
 
+    @Test func aNameBeforeTheLookArrivesDoesNotConsultFinder() throws {
+        let directory = try TemporaryDirectory()
+        let url = try directory.makeFile(named: "one:two.txt")
+        // Finder translates the colon to a slash. Before a read finishes we have only the file name.
+        #expect(ShelfItem.displayName(of: url) == "one:two.txt")
+        let look = try #require(try FileLook.read(url))
+        try FileManager.default.removeItem(at: url)
+        #expect(look.displayName == "one/two.txt")
+    }
+
     @Test func aFolderIsOneAndAPackageIsNot() throws {
         let directory = try TemporaryDirectory()
         let folder = directory.url.appendingPathComponent("Project", isDirectory: true)

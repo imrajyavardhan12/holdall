@@ -14,12 +14,9 @@ public enum Duplicates {
     /// Sorts dropped items against a shelf. A repeat of something on the shelf is reported in `repeated`;
     /// the same thing twice within one drop is kept once without being reported.
     ///
-    /// - Parameters:
-    ///   - links: The address keys of the link files on the shelf, with their items.
-    ///   - linkKey: Reads an item's address key, or `nil` when it isn't a link file.
+    /// Link keys come from the items themselves; comparing a drop never needs the disk.
     public static func sort(
-        _ newItems: [ShelfItem], onShelf: [ShelfItem], links: [String: UUID],
-        linkKey: (ShelfItem) -> String? = linkKey(of:)
+        _ newItems: [ShelfItem], onShelf: [ShelfItem], links: [String: UUID]
     ) -> Sorted {
         let shelfFiles = Dictionary(
             onShelf.map { (comparablePath(of: $0.url), $0.id) }, uniquingKeysWith: { a, _ in a })
@@ -27,13 +24,12 @@ public enum Duplicates {
         var sorted = Sorted()
         for item in newItems {
             let file = comparablePath(of: item.url)
-            // The same file is the cheap check; reading a link file's address only comes after.
             if let existing = shelfFiles[file] {
                 sorted.repeated.insert(existing)
                 continue
             }
             guard !droppedFiles.contains(file) else { continue }
-            let link = linkKey(item)
+            let link = item.linkKey
             if let existing = link.flatMap({ links[$0] }) {
                 sorted.repeated.insert(existing)
                 continue
@@ -75,10 +71,5 @@ public enum Duplicates {
             sawSlash = byte == 47  // '/'
         }
         return false
-    }
-
-    /// The address key of a link file (`.webloc`, `.inetloc`), read from the file.
-    public static func linkKey(of item: ShelfItem) -> String? {
-        ShelfItem.linkAddress(of: item.url).map(LinkIdentity.key(for:))
     }
 }

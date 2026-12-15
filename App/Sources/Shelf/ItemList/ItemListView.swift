@@ -561,7 +561,10 @@ final class ItemListView: NSView {
 
             titleField.centerXAnchor.constraint(equalTo: header.centerXAnchor).withPriority(.defaultLow),
             titleField.centerYAnchor.constraint(equalTo: collapseButton.centerYAnchor),
-            titleField.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 6),
+            // Gives way before the window does: the header is wider than the collapsed shelf, which the hidden list
+            // still fills, and held it 13 points too wide.
+            titleField.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 6)
+                .withPriority(.dragThatCannotResizeWindow),
             titleField.trailingAnchor.constraint(lessThanOrEqualTo: filterButton.leadingAnchor, constant: -6),
 
             filterButton.centerYAnchor.constraint(equalTo: collapseButton.centerYAnchor),
@@ -922,7 +925,7 @@ final class ItemListView: NSView {
         backButton.isHidden = navigation.isAtTop
         guard shelfNameEditor == nil else { return renderBody() }
         if let folder = navigation.current {
-            titleField.stringValue = FileManager.default.displayName(atPath: folder.path)
+            titleField.stringValue = displayName(for: folder)
             titleField.toolTip = folder.path
         } else {
             titleField.stringValue = shelfTitle
@@ -1259,7 +1262,7 @@ final class ItemListView: NSView {
         }
         finishRename()
         let editor = RenameEditor(
-            field: field, fileName: item.url.lastPathComponent, displayName: entries[index].displayName,
+            field: field, fileName: item.url.lastPathComponent, displayName: displayName(for: item.url),
             onCommit: { [weak self] name in self?.rename(item, to: name) },
             onFinish: { [weak self] in
                 guard let self else { return }
@@ -1321,7 +1324,7 @@ final class ItemListView: NSView {
             view.bottomAnchor.constraint(equalTo: browserContainer.bottomAnchor, constant: -4),
         ])
         palette = (view, targets)
-        let subject = targets.count == 1 ? "“\(targets[0].displayName)”" : "\(targets.count) items"
+        let subject = targets.count == 1 ? "“\(displayName(for: targets[0].url))”" : "\(targets.count) items"
         view.show(choices, for: subject)
         view.animateIn()
         view.focus()
@@ -1443,6 +1446,10 @@ final class ItemListView: NSView {
 // MARK: - Browser host
 
 extension ItemListView: ItemBrowserHost {
+    func displayName(for url: URL) -> String {
+        thumbnails.displayName(for: url)
+    }
+
     func image(for entry: ItemListEntry) -> (image: NSImage, isPreview: Bool) {
         if let made = images[entry.url] { return made }
         let shown = thumbnails.image(

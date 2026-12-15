@@ -40,7 +40,14 @@ Measured on 2026-11-25 with a throwaway sandboxed build under its own bundle ID,
 - **A file is taken once it has held still**: the same size and date on two looks at least a second apart
   (`FolderWatch`, `ShelfCore`, tested). While one is arriving, the folder is looked at every second. Hidden files,
   Finder's custom icon file and partial downloads are never taken, and a finished download is taken under the name it
-  is renamed to. Subfolders aren't watched.
+  is renamed to. Subfolders aren't watched. A file whose metadata couldn't be read stays pending. When only files
+  unchanged for five seconds or more are pending, retry once a minute; new folder events still take priority.
+- **Slow files don't restart the batch.** Previously a single 20-second deadline covered a listing and all the rule
+  reads, so a slow batch could time out forever. Listings and individual reads now take turns by drive (`VolumeReads`,
+  ADR 0022). A fresh listing checks the size and date again before delivery, at the end of the batch or about every
+  five seconds while more files are coming. Each delivery uses the normal folder shelf, never a remembered shelf
+  that may have been unpinned or cleared from Recent. While quit waits on saves, new deliveries wait too. On Cancel
+  watching continues; on quit the files remain in the folder.
 - **Rules** (`WatchRules`): name (is, is not, contains, doesn't contain, begins with, ends with, ignoring case),
   extension (one or several), kind (picture, PDF, video, audio, document, archive, text, folder, app, from the file's
   type), size (over, under), and whether it is a screenshot. All of them, or any of them. With no rules, every new
@@ -73,8 +80,8 @@ Measured on 2026-11-25 with a throwaway sandboxed build under its own bundle ID,
   user's controls.
 - QA: `-HoldallDebugWatch YES` watches a folder in the app's own storage and covers each rule path, a slow write, a
   partial download renamed, a hidden file, a subfolder, turning off and on, 300 files at once (with the stall meter),
-  a hidden and an unpinned shelf, a moved and a deleted folder. It is part of `make check-app`.
-  `-HoldallDebugWatch relaunch`, run twice with a normal quit between, checks that watching and the shelf come back
-  after a relaunch.
+  300 from a slow drive, a drive that stops answering, a hidden and an unpinned shelf, a moved and a deleted folder.
+  It is part of `make check-app`. `-HoldallDebugWatch relaunch`, run twice with a normal quit between, checks that
+  watching and the shelf come back after a relaunch.
 - Not decided here: watching subfolders, acting on files as they arrive (moving, renaming, v0.4's actions), and a
   notification instead of a shelf.

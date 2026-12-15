@@ -19,7 +19,8 @@ SIGNING_TEAM ?=
 PACKAGE := Packages/HoldallKit
 XCODEBUILD := xcodebuild -project Holdall.xcodeproj -scheme Holdall -quiet
 
-.PHONY: help project build release test run install quit-installed lint format clean qa-tools qa-signed icon check-app
+.PHONY: help project build release test run install quit-installed lint format clean qa-tools qa-signed icon check-app dist \
+	release-prepare
 
 help:
 	@echo "make project  Generate Holdall.xcodeproj from project.yml"
@@ -35,6 +36,8 @@ help:
 	@echo "make qa-tools Build the input driver and drag source for scripted QA (.build/qa)"
 	@echo "make qa-signed Build a team-signed test copy with its own bundle ID, for Shortcuts checks (.build/QASigned)"
 	@echo "make icon     Draw the app icon set again from Scripts/icon/render.swift"
+	@echo "make dist     Package the last commit as a release would be, and verify it (.build/dist)"
+	@echo "make release-prepare VERSION=0.4.0  Set the version and the changelog for a release (docs/RELEASING.md)"
 	@echo "make clean    Remove build output"
 
 project:
@@ -48,6 +51,14 @@ build: project
 release: project
 	$(XCODEBUILD) -configuration Release -derivedDataPath .build/Release build \
 		$(if $(SIGNING_TEAM),"CODE_SIGN_IDENTITY=Apple Development" DEVELOPMENT_TEAM=$(SIGNING_TEAM))
+
+# Only CI's copy is published; this one is for trying the packaging (ADR 0025).
+dist:
+	Scripts/release/package.sh
+	Scripts/release/verify.sh
+
+release-prepare:
+	Scripts/release/prepare.sh "$(VERSION)"
 
 test:
 	swift test --package-path $(PACKAGE)

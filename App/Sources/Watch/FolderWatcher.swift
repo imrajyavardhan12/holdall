@@ -5,8 +5,12 @@ import ShelfCore
 /// (`FolderWatch`) and if they meet its rules (`WatchRules`).
 ///
 /// The folder's own events say that an entry appeared or went, so each one is followed by a look at the folder, off
-/// the main thread (`BlockingIO`). A file that grows doesn't change its folder: while one is arriving, the folder is
-/// looked at again every `FolderWatch.settlingTime`.
+/// the main thread. A file that grows doesn't change its folder: while one is arriving, the folder is looked at again
+/// every `FolderWatch.settlingTime`.
+///
+/// Listing the folder and reading each file that settled take their turn on their drive (`VolumeReads`) for as long as
+/// they need. Every answer counts by itself, so a slow drive's files arrive as they are read, and one that stops
+/// answering picks up where it was.
 @MainActor
 final class FolderWatcher {
     enum State: Equatable {
@@ -26,6 +30,8 @@ final class FolderWatcher {
     var rules: WatchRules
     /// Files that arrived and meet the rules.
     var onFiles: (([URL]) -> Void)?
+    /// `false` while files must wait: Holdall may be about to quit.
+    var mayHandOn: (() -> Bool)?
     var onStateChange: (() -> Void)?
     /// A fresh bookmark, made because the folder moved or the old one was stale.
     var onBookmarkRefreshed: ((Data) -> Void)?
@@ -34,24 +40,33 @@ final class FolderWatcher {
     /// Every access started for this folder, kept for as long as Holdall runs: files already on a shelf from it are
     /// reachable through it until their own bookmarks are resolved at the next launch.
     private(set) var accesses: [SecurityScopedAccess] = []
+    // Shared across folders so a single drive can hold at most two reads.
+    #if DEBUG
+        private static let reads = VolumeReads(
+            lane: .fileSystem, volume: { DebugHangingVolume.volume(of: $0) ?? VolumeKey.of($0) },
+            pause: { DebugHangingVolume.pause(reading: $0) })
+    #else
+        private static let reads = VolumeReads(lane: .fileSystem)
+    #endif
     private var source: DispatchSourceFileSystemObject?
     private var watch: FolderWatch?
     /// Counts starts, so the answer to an earlier one, arriving late, is dropped.
     private var generation = 0
-    private var nextLook: Task<Void, Never>?
-    /// The generation of the look under way. A look of an earlier one, still running, leaves this one alone.
-    private var lookingGeneration: Int?
+    private var nextLook: (at: ContinuousClock.Instant, task: Task<Void, Never>)?
+    private var listing: Task<Void, Never>?
     private var needsAnotherLook = false
-    /// Files settled and being checked against the rules, not yet handed on.
-    private var handingOn: Set<String> = []
+    /// A completed read stays pending until a fresh listing confirms the file didn't change meanwhile.
+    private var checks: [String: Task<Void, Never>] = [:]
+    private var answers: [String: WatchedFile?] = [:]
     private var retry: Task<Void, Never>?
 
-    /// How long finding and opening the folder, or looking at it, may take: a network share that doesn't answer
-    /// leaves the folder `missing` rather than holding the line other file work waits in.
+    /// How long finding and opening the folder may take: a network share that doesn't answer leaves it `missing`.
     private static let deadline: Duration = .seconds(20)
     /// Events come in bursts (a hundred files unzipped); one look follows them.
     private static let gatherDelay: Duration = .milliseconds(200)
     private static let retryDelay: Duration = .seconds(60)
+    /// Don't wait for a whole slow batch before delivering what is ready.
+    private static let batchDelay: Duration = .seconds(5)
 
     init(id: UUID, bookmark: Data, rules: WatchRules, paused: Bool) {
         self.id = id
@@ -94,10 +109,14 @@ final class FolderWatcher {
         source?.cancel()
         source = nil
         watch = nil
-        nextLook?.cancel()
+        nextLook?.task.cancel()
         nextLook = nil
+        listing?.cancel()
+        listing = nil
         needsAnotherLook = false
-        handingOn = []
+        for check in checks.values { check.cancel() }
+        checks = [:]
+        answers = [:]
         retry?.cancel()
         retry = nil
     }
@@ -167,7 +186,7 @@ final class FolderWatcher {
             retry = Task { [weak self] in
                 try? await Task.sleep(for: Self.retryDelay)
                 guard !Task.isCancelled, let self, state == .missing else { return }
-                begin()
+                begin(carrying: carried)
             }
             return
         }
@@ -205,65 +224,74 @@ final class FolderWatcher {
         if !event.isDisjoint(with: [.rename, .delete, .revoke]) {
             // Moved, deleted or unmounted: found again through its bookmark, or missing.
             Log.watch.notice("Watched folder \(self.id, privacy: .public) moved or went; finding it again")
-            begin(carrying: (watch?.arrivingNames ?? []).union(handingOn))
+            begin(carrying: watch?.arrivingNames ?? [])
             return
         }
         scheduleLook(after: Self.gatherDelay)
     }
 
     private func scheduleLook(after delay: Duration) {
-        guard nextLook == nil else { return }
-        nextLook = Task { [weak self] in
-            try? await Task.sleep(for: delay)
-            guard !Task.isCancelled else { return }
-            await self?.look()
+        // A new arrival needn't wait behind a slow retry. A burst still gets just one look.
+        let at = ContinuousClock.now + delay
+        if let nextLook {
+            guard at < nextLook.at else { return }
+            nextLook.task.cancel()
         }
+        let task = Task { [weak self] in
+            try? await Task.sleep(until: at, clock: .continuous)
+            guard !Task.isCancelled else { return }
+            self?.look()
+        }
+        nextLook = (at, task)
     }
 
-    private func look() async {
+    private func look() {
         nextLook = nil
         guard state == .watching, let location else { return }
-        let generation = generation
-        guard lookingGeneration != generation else {
+        guard listing == nil else {
             needsAnotherLook = true
             return
         }
-        lookingGeneration = generation
-        let listing = try? await BlockingIO.fileSystem.run(until: .now + Self.deadline) {
-            try FolderWatch.listing(of: location)
+        let ready = Array(answers.keys)
+        listing = Task { [weak self] in
+            let found = try? await Self.reads.read(location) { try FolderWatch.listing(of: $0) }
+            guard !Task.isCancelled else { return }
+            self?.listed(found, in: location, ready: ready)
         }
-        // Started again meanwhile (turned off and on, moved): the new watch looks for itself.
-        guard generation == self.generation, var watch else { return }
-        guard let listing else {
-            // Unreadable for now: its events will say if it went.
-            lookingGeneration = nil
-            scheduleLook(after: .seconds(FolderWatch.settlingTime * 5))
-            return
-        }
-        let settled = watch.look(at: listing, time: ProcessInfo.processInfo.systemUptime)
-        self.watch = watch
-        if !settled.isEmpty {
-            let urls = settled.map { location.appendingPathComponent($0) }
-            handingOn = Set(settled)
-            let rules = rules
-            let taken =
-                (try? await BlockingIO.fileSystem.run(until: .now + Self.deadline) {
-                    urls.filter { url in WatchedFile.read(url).map(rules.matches) ?? false }
-                }) ?? []
-            Log.watch.notice(
-                "Watched folder \(self.id, privacy: .public): \(settled.count, privacy: .public) new, \(taken.count, privacy: .public) meet its rules"
-            )
-            // Paused or stopped meanwhile: left alone. Moved: carried over, and taken where the folder went.
-            guard generation == self.generation else { return }
-            handingOn = []
-            if !taken.isEmpty { onFiles?(taken) }
-        }
-        lookingGeneration = nil
+    }
+
+    private func listed(_ found: [FolderWatch.Entry]?, in location: URL, ready: [String]) {
+        listing = nil
         if needsAnotherLook {
             needsAnotherLook = false
             scheduleLook(after: Self.gatherDelay)
-        } else if self.watch?.isWaiting == true {
-            scheduleLook(after: .seconds(FolderWatch.settlingTime))
         }
+        guard let found else { return scheduleLook(after: Self.batchDelay) }
+        guard mayHandOn?() ?? true else { return scheduleLook(after: .seconds(1)) }
+
+        let time = ProcessInfo.processInfo.systemUptime
+        for name in watch?.look(at: found, time: time) ?? [] {
+            // A new version of the file invalidates an older read, finished or not.
+            checks[name]?.cancel()
+            answers[name] = nil
+            checks[name] = Task { [weak self] in
+                let file = try? await Self.reads.read(location.appending(path: name), urgency: .ahead, WatchedFile.read)
+                guard !Task.isCancelled, let self else { return }
+                checks[name] = nil
+                answers.updateValue(file, forKey: name)
+                scheduleLook(after: checks.isEmpty ? .zero : Self.batchDelay)
+            }
+        }
+
+        // Only answers from before this listing were rechecked. A file that resumed growing settles again.
+        var files: [URL] = []
+        for name in ready.sorted() {
+            guard let file = answers.removeValue(forKey: name) else { continue }
+            if watch?.checked(name, meetsRules: file.map(rules.matches), time: time) == true {
+                files.append(location.appending(path: name))
+            }
+        }
+        if let delay = watch?.nextLookDelay(at: time) { scheduleLook(after: delay) }
+        if !files.isEmpty { onFiles?(files) }
     }
 }

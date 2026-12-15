@@ -16,26 +16,45 @@ public struct ShelfItem: Identifiable, Hashable, Sendable {
     public let id: UUID
     public let url: URL
     public let origin: Origin
+    /// In-memory only: going away and back can put a different file at the same URL.
+    var locationRevision = 0
 
-    public init(id: UUID = UUID(), url: URL, origin: Origin) {
+    /// Captured on arrival, never by reading the file while comparing items on screen.
+    public let linkKey: String?
+
+    public init(id: UUID = UUID(), url: URL, origin: Origin, linkKey: String? = nil) {
         precondition(url.isFileURL, "Shelf items must be file URLs")
         self.id = id
         self.url = url
         self.origin = origin
+        self.linkKey = linkKey
     }
 
-    public var displayName: String { Self.displayName(of: url) }
+    /// For existing files. May read a link file, so call off the main thread.
+    public init(id: UUID = UUID(), reading url: URL, origin: Origin) {
+        self.init(id: id, url: url, origin: origin, linkKey: Self.readLinkKey(at: url))
+    }
 
-    /// The name to show for a file: as Finder shows it, except that link files never show their
-    /// extension. A link is named after its page, and ".webloc" adds nothing but length.
+    public static func readLinkKey(at url: URL) -> String? {
+        linkAddress(of: url).map(LinkIdentity.key(for:))
+    }
+
+    /// The name available without consulting the disk. Links never show their extension.
     public static func displayName(of url: URL) -> String {
+        isLinkFile(url) ? url.deletingPathExtension().lastPathComponent : url.lastPathComponent
+    }
+
+    /// Ask Finder how to show the name. Like a bookmark or a file look, read this off the main thread.
+    static func readDisplayName(of url: URL) -> String {
         isLinkFile(url)
             ? url.deletingPathExtension().lastPathComponent : FileManager.default.displayName(atPath: url.path)
     }
 
     /// The address a link file points to: the `URL` entry of its property list.
     public static func linkAddress(of file: URL) -> URL? {
-        guard isLinkFile(file), let data = try? Data(contentsOf: file, options: .mappedIfSafe), data.count < 64 * 1024,
+        guard isLinkFile(file), let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: 64 * 1024), data.count < 64 * 1024,
             let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
             let string = plist["URL"] as? String
         else { return nil }

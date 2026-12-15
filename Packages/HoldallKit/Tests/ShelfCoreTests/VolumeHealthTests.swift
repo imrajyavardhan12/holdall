@@ -27,6 +27,16 @@ struct VolumeKeyTests {
         #expect(key("/net/nas/a.txt") != key("/net/other/a.txt"))
     }
 
+    @Test func aVolumeMountedElsewhereIsItsOwn() {
+        let mounts = ["/Users/someone/mnt", "/Users/someone/mnt/inner"]
+        func key(_ path: String) -> String { VolumeKey.of(URL(fileURLWithPath: path), mounts: mounts) }
+        #expect(key("/Users/someone/mnt/a.txt") == "/Users/someone/mnt")
+        #expect(key("/Users/someone/mnt") == "/Users/someone/mnt")
+        #expect(key("/Users/someone/mnt/inner/a.txt") == "/Users/someone/mnt/inner")
+        #expect(key("/Users/someone/mnt-notes/a.txt") == VolumeKey.startup)
+        #expect(key("/Users/someone/a.txt") == VolumeKey.startup)
+    }
+
     @Test func cloudStorageProvidersAreTheirOwn() {
         // A file provider that stops answering blocks reads of its folder like a server would.
         let drive = key("/Users/someone/Library/CloudStorage/GoogleDrive-x/My Drive/a.txt")

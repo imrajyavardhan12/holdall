@@ -36,7 +36,7 @@ Measured on 2026-11-30, macOS 27.2:
   Quick Look reads files in its own process and is asked only once the file's look was read, so it holds no thread
   here.
 - **Each volume's reads take turns** (`VolumeKey`: `/Volumes/<name>`, a server under `/Network/Servers` or `/net`, a
-  provider under `~/Library/CloudStorage`, iCloud Drive, else the startup disk). One call at a time reads up to 32 of a
+  provider under `~/Library/CloudStorage`, iCloud Drive, another mount, else the startup disk). One call at a time reads up to 32 of a
   volume's files in turn, files on screen before files near it. A volume that stops answering therefore holds one
   thread, and its other reads wait in line, holding none.
 - **A read running longer than 3 s marks its volume unresponsive** (`VolumeHealth`). Its waiting reads are held back
@@ -62,8 +62,8 @@ Measured on 2026-11-30, macOS 27.2:
   badge) replaces it. On the startup disk that takes milliseconds.
 - One more lane: the four `BlockingIO` lanes now total 40 threads of Dispatch's few dozen. Three volumes that
   stop answering at once take all six `fileLooks` threads, and pictures of files elsewhere wait until one answers.
-- The check can only make reads through `VolumeReads` block: a read added on the main thread wouldn't hang in it.
-  Such reads are kept out by `ThumbnailProvider`, the only place shelves get pictures from.
+- The check blocks reads for pictures and bookmarks (ADR 0024). It cannot intercept arbitrary
+  filesystem calls. Rendering uses `ThumbnailProvider`, and saves use prepared bookmarks only.
 
 ## Not covered
 

@@ -96,6 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DebugSettings.performIfRequested(
                 settings: settings, coordinator: coordinator, preferences: preferences, hotKeys: hotKeys)
             DebugRestore.performIfRequested(coordinator: coordinator)
+            DebugQuit.performIfRequested()
             DebugLate.performIfRequested(coordinator: coordinator)
             DebugPromise.performIfRequested(coordinator: coordinator)
             DebugLinks.performIfRequested(
@@ -209,10 +210,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Open shelves are archived on quit so they can be restored next time; pinned ones show again at launch.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        coordinator?.requestQuit { sender.reply(toApplicationShouldTerminate: $0) } ?? .terminateNow
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         activationMonitor.stop()
         watchedFolders?.saveRules()
-        coordinator?.closeAll(quitting: true)
     }
 
     private func applyPreferences() {

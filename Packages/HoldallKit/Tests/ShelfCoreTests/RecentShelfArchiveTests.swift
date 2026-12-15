@@ -34,6 +34,17 @@ struct RecentShelfArchiveTests {
         #expect(reloaded.shelves.first?.items.first?.displayName == "notes.txt")
     }
 
+    @Test func theNextShelfToReopenPassesOverOthers() throws {
+        let file = try scratch.makeFile(named: "a.txt")
+        let archive = makeArchive()
+        #expect(archive.newest(besides: []) == nil)
+        let older = try #require(try archive.archive(items: [ShelfItem(url: file, origin: .userFile)]))
+        let newer = try #require(try archive.archive(items: [ShelfItem(url: file, origin: .userFile)]))
+        #expect(archive.newest(besides: []) == newer)
+        #expect(archive.newest(besides: [newer.id]) == older)
+        #expect(archive.newest(besides: [newer.id, older.id]) == nil)
+    }
+
     @Test func archivedFilesAreReportedEvenOnceGone() throws {
         let storage = ItemStorage(rootDirectory: scratch.url.appendingPathComponent("Items"))
         let saved = try storage.writeText("archived note")
@@ -189,6 +200,20 @@ struct RecentShelfArchiveTests {
         #expect(archive.shelves.map(\.id) == [id, existing.id])
         #expect(archive.shelves.first?.label == label)
         #expect(archive.shelves.first?.items.map(\.displayName) == ["late.txt"])
+    }
+
+    @Test func lateItemsUseOnlyTheBookmarksPreparedWhileTheyWereReachable() throws {
+        let archive = makeArchive()
+        let id = UUID()
+        let first = ShelfItem(url: try scratch.makeFile(named: "first.txt"), origin: .userFile)
+        let late = ShelfItem(url: try scratch.makeFile(named: "late.txt"), origin: .userFile)
+        let skipped = ShelfItem(url: try scratch.makeFile(named: "skipped.txt"), origin: .userFile)
+        let made = ArchivedShelf.Item.bookmarks(for: [first, late], policy: .plain)
+        try FileManager.default.removeItem(at: first.url)
+        try FileManager.default.removeItem(at: late.url)
+        #expect(try archive.add([first], toShelf: id, prepared: made).isEmpty)
+        #expect(try archive.add([late, skipped], toShelf: id, prepared: made) == [skipped])
+        #expect(archive.shelves.first?.items.map(\.id) == [first.id, late.id])
     }
 
     @Test func lateItemsAlreadyKeptAreNotAddedTwice() throws {
@@ -361,6 +386,41 @@ struct RecentShelfArchiveTests {
         #expect(saved.items.map(\.id) == [early.id, late.id])
     }
 
+    @Test func quittingWithAnUnpreparedItemDoesNotConsumeOtherShelvesBeforeConfirmation() throws {
+        let archive = makeArchive()
+        let first = ShelfItem(url: try scratch.makeFile(named: "first.txt"), origin: .userFile)
+        let other = ShelfItem(url: try scratch.makeFile(named: "other.txt"), origin: .userFile)
+        let missing = ShelfItem(url: scratch.url.appendingPathComponent("gone.txt"), origin: .userFile)
+        let known = ArchivedShelf.Item.bookmarks(for: [first, other], policy: .plain)
+        let earlier = try #require(try archive.archive(items: [first]))
+        let closing = [
+            (id: UUID(), label: ShelfLabel(), items: [first], known: known),
+            (id: UUID(), label: ShelfLabel(name: "Keep"), items: [other, missing], known: known),
+        ]
+        #expect(throws: ItemBookmark.NotPrepared.self) { try archive.archiveOnQuit(closing) }
+        try archive.load()
+        #expect(archive.shelves == [earlier])
+
+        try archive.archiveOnQuit(closing, skippingUnprepared: true)
+        try archive.load()
+        #expect(archive.shelves.map(\.id) == [closing[1].id, closing[0].id, earlier.id])
+        #expect(archive.shelves.first?.items.map(\.id) == [other.id])
+        #expect(archive.shelves.first?.label?.name == "Keep")
+    }
+
+    @Test func aPreparedSaveCannotFallBackToOpeningFilesOrPartiallyReplaceRecent() throws {
+        let archive = makeArchive()
+        let first = ShelfItem(url: try scratch.makeFile(named: "first.txt"), origin: .userFile)
+        let second = ShelfItem(url: try scratch.makeFile(named: "second.txt"), origin: .userFile)
+        let saved = try #require(try archive.archive(items: [first]))
+        let known = ArchivedShelf.Item.bookmarks(for: [first], policy: .plain)
+        // The second file is readable but has no bookmark yet. A UI save must wait, never make one here.
+        #expect(throws: ItemBookmark.NotPrepared.self) {
+            try archive.archive(id: saved.id, items: [first, second], known: known, preparedOnly: true)
+        }
+        #expect(archive.shelves == [saved])
+    }
+
     @Test func aBookmarkMadeAheadTakesTheNameItsItemHasNow() throws {
         let file = try scratch.makeFile(named: "draft.txt")
         let item = ShelfItem(url: file, origin: .materialized)
@@ -375,6 +435,18 @@ struct RecentShelfArchiveTests {
         #expect(saved.items.first?.displayName == "final.txt")
         let restored = RecentShelfArchive.resolve(saved, policy: .plain, mounts: false)
         #expect(restored.items.map(\.url.lastPathComponent) == ["final.txt"])
+    }
+
+    @Test func closingImmediatelyAfterAMoveUsesTheNewLocation() throws {
+        let source = ShelfItem(url: try scratch.makeFile(named: "old.txt"), origin: .userFile)
+        let known = ArchivedShelf.Item.bookmarks(for: [source], policy: .plain)
+        let folder = try TemporaryDirectory()
+        let moved = ShelfItem(id: source.id, url: try folder.makeFile(named: "old.txt"), origin: .userFile)
+        try FileManager.default.removeItem(at: source.url)
+
+        let saved = try #require(try makeArchive().archive(items: [moved], known: known))
+        let restored = RecentShelfArchive.resolve(saved, policy: .plain, mounts: false)
+        #expect(restored.items.first?.url.standardizedFileURL == moved.url.standardizedFileURL)
     }
 
     @Test func aBookmarkMadeForAnotherItemIsNotUsed() throws {

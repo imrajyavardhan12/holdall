@@ -16,6 +16,7 @@ make format      # Auto-format all Swift files
 make test        # Run HoldallKit unit tests (Swift Testing)
 make build       # Generate Holdall.xcodeproj and build Debug
 make release     # Build Release (ad-hoc by default)
+make dist        # Package the last commit as a release would be, and verify it
 make run         # Build and launch HoldallDebug.app
 make check-app   # Run scripted QA against the Debug app (CHECKS="actions ux" for a subset)
 ```
@@ -44,4 +45,7 @@ Every change must uphold these core invariants (see [REVIEW.md](REVIEW.md) and [
 - [ ] `make test` passes (and new logic in `HoldallKit` has Swift Testing coverage).
 - [ ] `make build` and `make release` succeed without warnings.
 - [ ] User-facing changes are verified interactively or via `make check-app`.
+- [ ] User-facing changes are listed under `Unreleased` in `CHANGELOG.md`, which becomes the release notes.
 - [ ] Architectural changes include or update an ADR in `docs/adr/`.
+
+Releases are described in [docs/RELEASING.md](docs/RELEASING.md).

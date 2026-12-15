@@ -89,17 +89,15 @@ struct LinkSortingTests {
 
 @Suite("Duplicates")
 struct DuplicatesTests {
-    private func item(_ path: String) -> ShelfItem { ShelfItem(url: URL(fileURLWithPath: path), origin: .userFile) }
-
-    /// Link addresses by file name, standing in for reading `.webloc` files.
-    private let addresses = ["a.webloc": "https://example.com/a", "a2.webloc": "https://EXAMPLE.com/a"]
-    private func linkKey(_ item: ShelfItem) -> String? {
-        addresses[item.url.lastPathComponent].flatMap(URL.init(string:)).map(LinkIdentity.key(for:))
+    private func item(_ path: String) -> ShelfItem {
+        let url = URL(fileURLWithPath: path)
+        let key = ShelfItem.isLinkFile(url) ? "https://example.com/a" : nil
+        return ShelfItem(url: url, origin: .userFile, linkKey: key)
     }
 
     @Test func newItemsAreAdded() {
         let sorted = Duplicates.sort(
-            [item("/x/one.txt"), item("/x/a.webloc")], onShelf: [], links: [:], linkKey: linkKey)
+            [item("/x/one.txt"), item("/x/a.webloc")], onShelf: [], links: [:])
         #expect(sorted.fresh.map(\.url.lastPathComponent) == ["one.txt", "a.webloc"])
         #expect(sorted.links.count == 1)
         #expect(sorted.repeated.isEmpty)
@@ -108,31 +106,47 @@ struct DuplicatesTests {
     @Test func theSameFileIsHeldOnce() {
         let existing = item("/x/one.txt")
         let sorted = Duplicates.sort(
-            [item("/x/./one.txt"), item("/x/two.txt"), item("/x/two.txt")], onShelf: [existing], links: [:],
-            linkKey: linkKey)
+            [item("/x/./one.txt"), item("/x/two.txt"), item("/x/two.txt")], onShelf: [existing], links: [:])
         #expect(sorted.fresh.map(\.url.lastPathComponent) == ["two.txt"])
         #expect(sorted.repeated == [existing.id])
 
         // `/private/tmp` and `/tmp` refer to the same file without touching the disk.
         let tempExisting = item("/tmp/same.txt")
         let tempSorted = Duplicates.sort(
-            [item("/private/tmp/same.txt")], onShelf: [tempExisting], links: [:], linkKey: linkKey)
+            [item("/private/tmp/same.txt")], onShelf: [tempExisting], links: [:])
         #expect(tempSorted.fresh.isEmpty)
         #expect(tempSorted.repeated == [tempExisting.id])
     }
 
     @Test func linksToTheSameAddressAreHeldOnce() {
         let existing = item("/x/a.webloc")
-        let links = [linkKey(existing)!: existing.id]
-        // Another file, same address (spelled differently): a repeat of the link already on the shelf.
-        let sorted = Duplicates.sort([item("/y/a2.webloc")], onShelf: [existing], links: links, linkKey: linkKey)
+        let links = [existing.linkKey!: existing.id]
+        // Another file, same address: a repeat of the link already on the shelf.
+        let sorted = Duplicates.sort([item("/y/a2.webloc")], onShelf: [existing], links: links)
         #expect(sorted.fresh.isEmpty)
         #expect(sorted.repeated == [existing.id])
 
         // Two files with one address in the same drop: the first is kept.
         let batch = Duplicates.sort(
-            [item("/y/a.webloc"), item("/z/a2.webloc")], onShelf: [], links: [:], linkKey: linkKey)
+            [item("/y/a.webloc"), item("/z/a2.webloc")], onShelf: [], links: [:])
         #expect(batch.fresh.map(\.url.path) == ["/y/a.webloc"])
+    }
+
+    @Test func restoredLinksAreComparedWithoutReadingTheirFilesAgain() throws {
+        let scratch = try TemporaryDirectory()
+        let storage = ItemStorage(rootDirectory: scratch.url)
+        let link = try #require(URL(string: "https://example.com"))
+        let items = try ["First", "Second"].map {
+            ShelfItem(url: try storage.writeWebLink(link, title: $0), origin: .materialized)
+        }
+        let archive = RecentShelfArchive(fileURL: scratch.url.appendingPathComponent("shelves.json"), policy: .plain)
+        let saved = try #require(try archive.archive(items: items))
+        let restored = RecentShelfArchive.resolve(saved, policy: .plain, mounts: false)
+        for item in items { try FileManager.default.removeItem(at: item.url) }
+
+        let sorted = Duplicates.sort(restored.items, onShelf: [], links: [:])
+        #expect(sorted.fresh.map(\.id) == [items[0].id])
+        #expect(sorted.links[LinkIdentity.key(for: link)] == items[0].id)
     }
 
     @Test func isLinkFileMatchesExtensionsCaseInsensitively() {

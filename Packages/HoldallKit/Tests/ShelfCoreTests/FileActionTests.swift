@@ -391,6 +391,14 @@ struct ActionTextTests {
         // The budget is spent to the byte, nothing cut; an empty file and one that's gone have nothing to leave out.
         #expect(!ActionText.text(of: filling + [empty, missing]).isCut)
         #expect(ActionText.text(of: filling + [exact]).isCut)
+
+        // With three bytes left, the cut falls just after the UTF-8 mark, before any text.
+        let almost = scratch.url.appendingPathComponent("almost.txt")
+        try Data(repeating: 65, count: ActionText.textLimit - 3).write(to: almost)
+        let marked = try scratch.makeFile(named: "marked.txt", contents: "\u{FEFF}Hello")
+        let cut = ActionText.text(of: filling.dropLast() + [almost, marked])
+        #expect(cut.isCut)
+        #expect(!cut.text.contains("\u{FEFF}"))
     }
 
     @Test func limitsCutFilesButNeverLinks() throws {

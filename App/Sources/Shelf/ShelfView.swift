@@ -551,7 +551,8 @@ final class ShelfView: NSView {
         } else if isEmpty {
             captionField.stringValue = "Drop Here"
         } else {
-            captionField.stringValue = items.count == 1 ? items[0].displayName : "\(items.count) Items"
+            captionField.stringValue =
+                items.count == 1 ? pictures.displayName(for: items[0].url) : "\(items.count) Items"
         }
         if captionEditor == nil {
             captionField.textColor = isDropTargeted ? .controlAccentColor : .labelColor

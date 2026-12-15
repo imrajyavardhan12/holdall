@@ -1,0 +1,10 @@
+# Workflow actions are pinned to commits; this is what moves the pins.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

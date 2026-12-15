@@ -1,6 +1,6 @@
 # 2. Sandboxed app, distributed directly (not the Mac App Store)
 
-Status: accepted (2026-10-14)
+Status: accepted (2026-10-14). How releases are signed and updated: ADR 0025, until there is a paid membership
 
 ## Context
 
