@@ -11,6 +11,8 @@ public struct RemovalHistory: Sendable {
 
         /// May be the only way to save an item if its drive goes away before undo.
         let bookmark: ItemBookmark?
+        /// Links that coexisted with this item, not new drops that would supersede it.
+        fileprivate var originalLinks: Set<UUID> = []
 
         public init(index: Int, item: ShelfItem, bookmark: ItemBookmark? = nil) {
             self.index = index
@@ -40,8 +42,12 @@ public struct RemovalHistory: Sendable {
     public mutating func record(
         removing ids: Set<UUID>, from current: [ShelfItem], bookmarks: [UUID: ItemBookmark] = [:]
     ) -> [Entry] {
-        let removed = current.enumerated().compactMap { index, item in
-            ids.contains(item.id) ? Entry(index: index, item: item, bookmark: bookmarks[item.id]) : nil
+        let links = Set(current.lazy.filter { $0.linkKey != nil }.map(\.id))
+        let removed = current.enumerated().compactMap { index, item -> Entry? in
+            guard ids.contains(item.id) else { return nil }
+            var entry = Entry(index: index, item: item, bookmark: bookmarks[item.id])
+            if item.linkKey != nil { entry.originalLinks = links }
+            return entry
         }
         guard !removed.isEmpty else { return [] }
         batches.append(removed)
@@ -69,14 +75,15 @@ public struct RemovalHistory: Sendable {
         var result = current
         var presentIDs = Set(current.map(\.id))
         var presentPaths = Set(current.map { Duplicates.comparablePath(of: $0.url) })
-        var presentLinks = Set(current.compactMap(\.linkKey))
+        let originalLinks = batch.first { $0.item.linkKey != nil }?.originalLinks ?? []
+        let newLinks = Set(current.lazy.filter { !originalLinks.contains($0.id) }.compactMap(\.linkKey))
         var restored: [ShelfItem] = []
         var bookmarks: [UUID: ItemBookmark] = [:]
 
         for entry in batch.sorted(by: { $0.index < $1.index }) {
             let path = Duplicates.comparablePath(of: entry.item.url)
             guard !presentIDs.contains(entry.item.id), !presentPaths.contains(path) else { continue }
-            if let key = entry.item.linkKey, !presentLinks.insert(key).inserted { continue }
+            if let key = entry.item.linkKey, newLinks.contains(key) { continue }
             let targetIndex = min(max(entry.index, 0), result.count)
             result.insert(entry.item, at: targetIndex)
             presentIDs.insert(entry.item.id)

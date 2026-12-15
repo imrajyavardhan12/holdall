@@ -16,9 +16,20 @@ public struct ShelfContents: Sendable {
     }
 
     public init(restoring shelf: RestoredShelf) {
-        self.init(shelf.items, accessTokens: shelf.accessTokens)
+        // Restoring isn't another drop. Two files accepted by path can turn out to point to the same page.
+        var paths: Set<String> = []
+        items = shelf.items.filter { paths.insert(Duplicates.comparablePath(of: $0.url)).inserted }
+        access = shelf.accessTokens
         let ids = Set(items.map(\.id))
         bookmarks = shelf.bookmarks.filter { ids.contains($0.key) }
+        indexLinks()
+    }
+
+    private mutating func indexLinks() {
+        links = [:]
+        for item in items {
+            if let key = item.linkKey { links[key] = item.id }
+        }
     }
 
     public mutating func add(_ incoming: [ShelfItem], accessTokens: [SecurityScopedAccess] = []) -> Duplicates.Sorted {
@@ -57,7 +68,7 @@ public struct ShelfContents: Sendable {
         if recordUndo { history.record(removing: ids, from: items, bookmarks: bookmarks) }
         items.removeAll { ids.contains($0.id) }
         for id in ids { bookmarks[id] = nil }
-        links = links.filter { !ids.contains($0.value) }
+        if !links.isEmpty { indexLinks() }
         releaseUnusedAccess()
         return before - items.count
     }
@@ -67,7 +78,7 @@ public struct ShelfContents: Sendable {
         var moved = ShelfContents()
         moved.items = items.filter { ids.contains($0.id) }
         moved.bookmarks = bookmarks.filter { ids.contains($0.key) }
-        moved.links = links.filter { ids.contains($0.value) }
+        moved.indexLinks()
         moved.access = access
         moved.releaseUnusedAccess()
         remove(ids)

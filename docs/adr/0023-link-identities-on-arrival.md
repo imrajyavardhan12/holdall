@@ -18,4 +18,6 @@ against the shelf **at delivery**, not a snapshot from before the read.
 
 Moving, renaming and undoing a removal keep the key. The archive format is unchanged: reopening rereads
 the file, so the key isn't a second source of truth. If a file drop doesn't answer in three seconds, keep
-the files by path rather than losing them. Different files for the same address may then coexist until reopen.
+the files by path rather than losing them. Reopening keeps distinct paths even if they turn out to have
+the same address. This is a restore, not another drop. Undo likewise keeps files that coexisted before
+removal, but doesn't add a second copy of an address dropped again since.

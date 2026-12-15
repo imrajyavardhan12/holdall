@@ -165,6 +165,28 @@ struct ShelfContentsTests {
         #expect(recent.reopen(closed).items.map(\.id) == [id])
     }
 
+    @Test func reopeningPreservesBothFilesAcceptedByPathBeforeTheirLinkAddressWasKnown() throws {
+        let scratch = try TemporaryDirectory()
+        let storage = ItemStorage(rootDirectory: scratch.url.appendingPathComponent("Items"))
+        let link = try #require(URL(string: "https://example.com"))
+        // The identification deadline expired. Both paths were accepted, without a link key.
+        let files = try ["First", "Second"].map {
+            ShelfItem(url: try storage.writeWebLink(link, title: $0), origin: .userFile)
+        }
+        let archive = RecentShelfArchive(fileURL: scratch.url.appendingPathComponent("recent.json"), policy: .plain)
+        let saved = try #require(try archive.archive(items: ShelfContents(files).items))
+        let restored = RecentShelfArchive.resolve(saved, policy: .plain, mounts: false)
+        #expect(restored.items.map(\.linkKey) == [LinkIdentity.key(for: link), LinkIdentity.key(for: link)])
+        var opened = ShelfContents(restoring: restored)
+        #expect(opened.items.map(\.id) == files.map(\.id))
+        #expect(Set(opened.bookmarks.keys) == Set(files.map(\.id)))
+        opened.remove([files[0].id], recordUndo: true)
+        #expect(opened.undoRemoval().map(\.id) == [files[0].id])
+        let split = opened.split([files[0].id])
+        #expect(opened.links[LinkIdentity.key(for: link)] == files[1].id)
+        #expect(split.links[LinkIdentity.key(for: link)] == files[0].id)
+    }
+
     @Test func aDuplicateLeftOutOnReopeningTakesNoOtherItemsBookmarkWithIt() throws {
         let scratch = try TemporaryDirectory()
         let file = try scratch.makeFile(named: "twice.txt")
