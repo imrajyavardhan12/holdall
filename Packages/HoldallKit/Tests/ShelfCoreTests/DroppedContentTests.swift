@@ -4,7 +4,8 @@ import UniformTypeIdentifiers
 
 @testable import ShelfCore
 
-@Suite("DroppedContent")
+// One at a time: all at once, beside the text recognition test, they sometimes hung the whole run.
+@Suite("DroppedContent", .serialized)
 struct DroppedContentTests {
     /// A private pasteboard, so tests never touch the user's clipboard.
     private func makePasteboard() -> NSPasteboard {
