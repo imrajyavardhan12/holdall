@@ -76,8 +76,7 @@ final class ShelfController {
     var isIdentifyingDrops: Bool { identifyingDrops > 0 }
     var isChangingFiles: Bool { actions.isChangingFiles }
     var isPreparingSave: Bool { isIdentifyingDrops || (!items.isEmpty && !bookmarkingAhead.isEmpty) }
-    var pinAfterBookmarks = false
-    var closeAfterBookmarks = false
+    var requests = ShelfRequests()
     /// Pictures being made for the pile, by item.
     private var pileLoads: [UUID: Task<Void, Never>] = [:]
     /// Mouse monitors that collapse the item list on a click outside the shelf; empty while collapsed.
@@ -119,8 +118,6 @@ final class ShelfController {
     }
     /// Runs actions on the items (ADR 0021).
     private let actions: ActionRunner
-    /// Closing waits for an action that changes files to stop, so the shelf is saved with where its items went.
-    private var closesWhenActionEnds = false
 
     init(
         id: UUID = UUID(),
@@ -234,6 +231,7 @@ final class ShelfController {
 
     /// Brings an open shelf in front of the others.
     func bringToFront() {
+        requests.show()
         panel.orderFrontRegardless()
     }
 
@@ -253,7 +251,7 @@ final class ShelfController {
         guard !isClosed else { return }
         if actions.isRunning {
             actions.cancel()
-            closesWhenActionEnds = true
+            requests.closeAfter = .action
             return
         }
         shelfView.finishRenaming()
@@ -731,7 +729,7 @@ final class ShelfController {
 
     /// Retry missing and outdated bookmarks once on each explicit save, never in the completion callback.
     func needsBookmarksForSave() -> Bool {
-        if !isPreparingSave, !pinAfterBookmarks, !closeAfterBookmarks {
+        if !isPreparingSave, !requests.isWaitingForBookmarks {
             bookmarkAhead(items)
         }
         if isPreparingSave { shelfView.showNotice("Saving…") }
@@ -1007,8 +1005,8 @@ extension ShelfController: ShelfViewDelegate {
             guard let self else { return }
             itemList.setActivity(message)
             guard message == nil else { return }
-            if closesWhenActionEnds {
-                closesWhenActionEnds = false
+            if requests.closeAfter == .action {
+                requests.closeAfter = nil
                 close()
             }
             // A failed or stopped move may finish without starting any new bookmark reads.

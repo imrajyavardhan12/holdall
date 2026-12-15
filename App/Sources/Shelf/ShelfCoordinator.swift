@@ -543,7 +543,7 @@ final class ShelfCoordinator {
     /// Whether anything saves the shelf when it closes. Without Recent (it didn't load) only a pin does, and waiting
     /// for the files of other shelves, or asking about them, would be for nothing.
     private func isKept(_ shelf: ShelfController) -> Bool {
-        shelf.isPinned || shelf.pinAfterBookmarks || archive != nil
+        shelf.isPinned || shelf.requests.pinAfterBookmarks || archive != nil
     }
 
     private func finishQuitIfReady() {
@@ -598,7 +598,7 @@ final class ShelfCoordinator {
     /// a still-open shelf in Recent. Even on Quit Anyway, save everything we can.
     private func saveForQuit(accepting loss: Set<QuitProblem>) -> QuitProblem? {
         var problem: QuitProblem?
-        for shelf in shelves where shelf.isPinned || shelf.pinAfterBookmarks {
+        for shelf in shelves where shelf.isPinned || shelf.requests.pinAfterBookmarks {
             // Asked for already: pinned with what is ready, rather than not at all.
             let isNew = !shelf.isPinned
             shelf.isPinned = true
@@ -607,7 +607,7 @@ final class ShelfCoordinator {
                 if !loss.contains(.writeFailed) { problem = .writeFailed }
                 continue
             }
-            shelf.pinAfterBookmarks = false
+            shelf.requests.pinAfterBookmarks = false
             if !saved.unsaved.isEmpty, !loss.contains(.missingItems), problem == nil { problem = .missingItems }
         }
         let recent = shelves.filter { !$0.isPinned && !$0.items.isEmpty }
@@ -682,13 +682,14 @@ final class ShelfCoordinator {
         shelf.onSavePrepared = { [weak self] shelf in
             guard let self, !shelf.isClosed else { return }
             // Pin first: a close requested in the meantime should hide it, not send it to Recent.
-            if shelf.pinAfterBookmarks {
+            if shelf.requests.pinAfterBookmarks {
                 setPinned(shelf, true)
-                shelf.pinAfterBookmarks = false
+                shelf.requests.pinAfterBookmarks = false
             }
-            if shelf.closeAfterBookmarks {
+            if shelf.requests.closeAfter == .bookmarks {
                 shelf.close()
-                shelf.closeAfterBookmarks = false
+                // Closing may now be waiting for an action instead.
+                if shelf.requests.closeAfter == .bookmarks { shelf.requests.closeAfter = nil }
             }
             if unsavedShelves.contains(shelf.id) { scheduleSave(of: shelf) }
             finishQuitIfReady()
@@ -791,7 +792,7 @@ final class ShelfCoordinator {
         guard let pinned else { return }
         if pin {
             if shelf.needsBookmarksForSave() {
-                shelf.pinAfterBookmarks = true
+                shelf.requests.pinAfterBookmarks = true
                 return
             }
             shelf.isPinned = true
@@ -876,7 +877,7 @@ final class ShelfCoordinator {
     /// Ordinary close never discards an unsaved item.
     private func mayClose(_ shelf: ShelfController) -> Bool {
         if isKept(shelf), shelf.needsBookmarksForSave() {
-            shelf.closeAfterBookmarks = true
+            shelf.requests.closeAfter = .bookmarks
             return false
         }
         if shelf.isPinned {

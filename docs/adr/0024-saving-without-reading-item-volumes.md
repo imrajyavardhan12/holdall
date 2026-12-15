@@ -17,7 +17,8 @@ stalled the UI for 830 ms. Even a single network file can take minutes.
   while retaining access to the items. Pin before close
   when both were requested. An open pin saves the other items, label and placement even when a new
   file has no bookmark. Keep the unsaved item visible and report the failure. Closing or hiding still
-  needs a complete save. A refused hide leaves the open save pending. The next explicit save retries
+  needs a complete save. Showing a shelf again while its hide waits for bookmarks or an action cancels
+  the hide, not the save. A refused hide leaves the open save pending. The next explicit save retries
   missing bookmarks and old ones standing in for moved items.
 - A file that doesn't answer is the only one left without a bookmark (`BookmarkMaker`). Files used to be
   bookmarked a hundred to a call: one on a dead share lost its whole call, Retry sent the same call again
@@ -69,6 +70,9 @@ stalled the UI for 830 ms. Even a single network file can take minutes.
   are reported by count, never by path.
 
 ## Consequences
+
+A hide still waiting for bookmarks is not a completed hide. If the user chooses Quit Anyway before it
+finishes, the pin can show again at next launch. This doesn't change which items were saved.
 
 The versioned JSON files in Holdall's own Application Support folder are still written synchronously
 and atomically. They stay ordered with reopening, cleanup, and failures. This is not a deadline for

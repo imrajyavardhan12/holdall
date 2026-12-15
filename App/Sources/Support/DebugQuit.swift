@@ -31,6 +31,7 @@
                     ("quit before the preview saves the link", { try await pendingLink($0, closing: false) }),
                     ("close then quit before the preview saves the link", { try await pendingLink($0, closing: true) }),
                     ("quit waits for a moved file and its new bookmark", duringMove),
+                    ("show supersedes a hide waiting for a bookmark", showDuringHide),
                     (unkept, unkeptShelf),
                 ]
                 for (name, run) in scenarios {
@@ -356,6 +357,22 @@
             let saved = recent.shelves.first?.items.first
             return saved?.id == item.id && saved?.origin == .userFile && saved?.movedTo == nil
                 ? nil : "saved the pre-move item"
+        }
+
+        @MainActor
+        private static func showDuringHide(_ scene: Scene) async throws -> String? {
+            let shelf = scene.shelf()
+            shelf.onPinChange?(shelf, true)
+            DebugHangingVolume.hang(scene.drive)
+            shelf.ingest(.files([try scene.file("slow.txt", onDrive: true)]))
+            shelf.close()
+            guard !shelf.isClosed else { return "did not wait for the file" }
+            scene.coordinator.showPinned(id: shelf.id)
+            DebugHangingVolume.answer()
+            await scene.settle { !shelf.isPreparingSave && scene.pins.shelf(id: shelf.id)?.items.count == 1 }
+            try scene.pins.load()
+            return !shelf.isClosed && scene.pins.shelf(id: shelf.id)?.isOpen == true
+                ? nil : "closed after show"
         }
 
         /// Recent didn't load: its files' bookmarks are for nothing.
