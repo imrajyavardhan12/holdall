@@ -132,7 +132,10 @@ extension ArchivedShelf.Item {
 /// A shelf item's bookmark and name, made ahead of the shelf being saved (`ArchivedShelf.Item.bookmarks`).
 public struct ItemBookmark: Equatable, Sendable {
     /// Closing would lose an item that has no usable bookmark.
-    public struct NotPrepared: Error {}
+    public struct NotPrepared: Error {
+        /// The items that can't be saved.
+        public let items: Set<UUID>
+    }
 
     /// Where the item's file was when this was made. A save takes the name from here only while the item is still
     /// there: one renamed since has its name read again.
@@ -293,11 +296,17 @@ public final class RecentShelfArchive {
         id: UUID = UUID(), items: [ShelfItem], label: ShelfLabel = ShelfLabel(), closedAt: Date = Date(),
         known: [UUID: ItemBookmark] = [:], preparedOnly: Bool = false
     ) throws -> ArchivedShelf? {
-        let archivedItems = items.compactMap {
-            ArchivedShelf.Item.saving($0, known: known, policy: preparedOnly ? nil : policy)
+        var saved: [ArchivedShelf.Item] = []
+        var unsaved: Set<UUID> = []
+        for item in items {
+            if let archived = ArchivedShelf.Item.saving(item, known: known, policy: preparedOnly ? nil : policy) {
+                saved.append(archived)
+            } else {
+                unsaved.insert(item.id)
+            }
         }
-        if preparedOnly, archivedItems.count != items.count { throw ItemBookmark.NotPrepared() }
-        return try archive(id: id, saved: archivedItems, label: label, closedAt: closedAt)
+        if preparedOnly, !unsaved.isEmpty { throw ItemBookmark.NotPrepared(items: unsaved) }
+        return try archive(id: id, saved: saved, label: label, closedAt: closedAt)
     }
 
     @discardableResult
@@ -333,7 +342,9 @@ public final class RecentShelfArchive {
         let now = Date()
         let entries = try closing.reversed().compactMap { shelf -> ArchivedShelf? in
             let saved = shelf.items.compactMap { ArchivedShelf.Item.saving($0, known: shelf.known, policy: nil) }
-            if !skippingUnprepared, saved.count != shelf.items.count { throw ItemBookmark.NotPrepared() }
+            if !skippingUnprepared, saved.count != shelf.items.count {
+                throw ItemBookmark.NotPrepared(items: Set(shelf.items.map(\.id)).subtracting(saved.compactMap(\.id)))
+            }
             guard !saved.isEmpty else { return nil }
             return Self.entry(id: shelf.id, saved: saved, label: shelf.label, closedAt: now)
         }

@@ -397,7 +397,8 @@ struct RecentShelfArchiveTests {
             (id: UUID(), label: ShelfLabel(), items: [first], known: known),
             (id: UUID(), label: ShelfLabel(name: "Keep"), items: [other, missing], known: known),
         ]
-        #expect(throws: ItemBookmark.NotPrepared.self) { try archive.archiveOnQuit(closing) }
+        let refusal = #expect(throws: ItemBookmark.NotPrepared.self) { try archive.archiveOnQuit(closing) }
+        #expect(refusal?.items == [missing.id])
         try archive.load()
         #expect(archive.shelves == [earlier])
 
@@ -415,9 +416,10 @@ struct RecentShelfArchiveTests {
         let saved = try #require(try archive.archive(items: [first]))
         let known = ArchivedShelf.Item.bookmarks(for: [first], policy: .plain)
         // The second file is readable but has no bookmark yet. A UI save must wait, never make one here.
-        #expect(throws: ItemBookmark.NotPrepared.self) {
+        let refusal = #expect(throws: ItemBookmark.NotPrepared.self) {
             try archive.archive(id: saved.id, items: [first, second], known: known, preparedOnly: true)
         }
+        #expect(refusal?.items == [second.id])
         #expect(archive.shelves == [saved])
     }
 

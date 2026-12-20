@@ -33,6 +33,9 @@
                     ("quit waits for a moved file and its new bookmark", duringMove),
                     ("show supersedes a hide waiting for a bookmark", showDuringHide),
                     (unkept, unkeptShelf),
+                    ("a shared file that can't be kept stops a close and a quit", unkeptCopy),
+                    ("closing asks before it lets go of a file", { try await unreachableFile($0, pinned: false) }),
+                    ("hiding a pin asks before it lets go of a file", { try await unreachableFile($0, pinned: true) }),
                 ]
                 for (name, run) in scenarios {
                     var problem: String?
@@ -390,6 +393,97 @@
             let outcome = await scene.quit([])
             if scene.lastWait > .seconds(1) { return "quitting waited" }
             return expect(outcome, true, [])
+        }
+
+        /// The app it came from may have deleted its own copy: the shelf has to stay and say so.
+        @MainActor
+        private static func unkeptCopy(_ scene: Scene) async throws -> String? {
+            let root = scene.storage.rootDirectory
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            func setWritable(_ isWritable: Bool) throws {
+                try FileManager.default.setAttributes(
+                    [.posixPermissions: isWritable ? 0o700 : 0o500], ofItemAtPath: root.path)
+            }
+            try setWritable(false)
+            defer { try? setWritable(true) }
+            let copy = DroppedContent.copies([SharedFile(name: "shared.txt", data: Data("shared".utf8))])
+            let closing = scene.coordinator.openShelf(holding: copy, at: nil)
+            closing.close()
+            if closing.isClosed { return "closing didn't wait" }
+            await scene.settle { !closing.isPreparingSave }
+            if closing.isClosed { return "closed" }
+            _ = scene.coordinator.openShelf(holding: copy, at: nil)
+            let outcome = await scene.quit([])
+            if let problem = expect(outcome, false, []) { return problem }
+
+            // Told to quit without what is missing: a copy that fails after that changes nothing.
+            let held = DispatchSemaphore(value: 0)
+            let holding = Task { try? await BlockingIO.sharedCopies.runToEnd { _ in held.wait() } }
+            try? await Task.sleep(for: .milliseconds(100))
+            _ = scene.coordinator.openShelf(holding: copy, at: nil)
+            let accepted = await scene.quit([(.quit, { held.signal() })])
+            await holding.value
+            return expect(accepted, true, [.missingItems])
+        }
+
+        /// A file that can never be saved is let go of only when the user says so, and takes nothing else with it.
+        @MainActor
+        private static func unreachableFile(_ scene: Scene, pinned: Bool) async throws -> String? {
+            var asked: [[Int]] = []
+            var answer = false
+            var shownAgain: ShelfController?
+            scene.coordinator.decideClose = { question in
+                asked.append([question.itemCount, question.shelfCount])
+                shownAgain?.bringToFront()
+                return answer
+            }
+            let kept = try scene.file("kept.txt")
+            let gone = try scene.file("gone.txt")
+            try FileManager.default.removeItem(at: gone)
+            let shelf = scene.shelf([kept])
+            await scene.settle { !shelf.isPreparingSave }
+            if pinned { shelf.onPinChange?(shelf, true) }
+            shelf.ingest(.files([gone]))
+            let alone = scene.shelf([gone])
+            await scene.settle { !shelf.isPreparingSave && !alone.isPreparingSave }
+
+            scene.coordinator.closeAll()
+            await scene.settle { !asked.isEmpty }
+            if shelf.isClosed || alone.isClosed || shelf.items.count != 2 { return "let go without being told to" }
+            // Shown again before the question is on screen: it was about a close that is off.
+            alone.close()
+            await scene.settle { alone.requests.unsaved != nil }
+            guard alone.requests.unsaved != nil, asked.count == 1 else { return "too late to show it again" }
+            alone.bringToFront()
+            try? await Task.sleep(for: .milliseconds(400))
+            if asked.count != 1 { return "asked about a shelf shown again" }
+            answer = true
+            // And while the question is on screen.
+            shownAgain = alone
+            alone.close()
+            await scene.settle { asked.count == 2 }
+            try? await Task.sleep(for: .milliseconds(100))
+            if alone.isClosed { return "closed a shelf shown again" }
+            shownAgain = nil
+            var expected = [[2, 2], [1, 1], [2, 2]]
+            if !pinned {
+                // Told to, but the rest can't be written: nothing may leave the shelf.
+                try scene.setRecentWritable(false)
+                scene.coordinator.closeAll()
+                await scene.settle { alone.isClosed }
+                if shelf.isClosed || shelf.items.count != 2 { return "let go though the rest wasn't saved" }
+                try scene.setRecentWritable(true)
+                expected.append([1, 1])
+            }
+            scene.coordinator.closeAll()
+            await scene.settle { shelf.isClosed && alone.isClosed }
+            guard shelf.isClosed, alone.isClosed else { return "still open" }
+            guard asked == expected else { return "asked \(asked)" }
+            try scene.pins.load()
+            try scene.recent?.load()
+            let saved = pinned ? scene.pins.shelf(id: shelf.id)?.items : scene.recent?.shelves.first?.items
+            guard saved?.map(\.displayName) == ["kept.txt"] else { return "the other file wasn't kept" }
+            return scene.recent?.shelves.count == (pinned ? 0 : 1) ? nil : "an empty shelf was kept"
         }
 
         private static func expect(

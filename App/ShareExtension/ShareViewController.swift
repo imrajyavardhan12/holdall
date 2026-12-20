@@ -4,26 +4,22 @@ import os
 
 /// "Holdall" in the Share menu (ADR 0019). It shows nothing: it loads what was shared, puts it on a pasteboard and
 /// sends that to the app's "Add to Holdall Shelf" service (ADR 0017), which reads it as a drop. A pasteboard carries
-/// the sharing app's access to its files across, so the shelf holds the originals and nothing is copied or left
-/// behind. What a share becomes is decided in `ShareOffer` (`ShelfCore`).
+/// the sharing app's access to its files across, so the shelf holds the originals and nothing is left behind. Files
+/// that won't last where they are, as those Photos shares, are sent whole instead (`SharedFile`). What a share becomes
+/// is decided in `ShareOffer` (`ShelfCore`).
 final class ShareViewController: NSViewController {
     private static let appIdentifier = Bundle.main.object(forInfoDictionaryKey: "HoldallAppIdentifier") as? String ?? ""
     private static let serviceName = Bundle.main.object(forInfoDictionaryKey: "HoldallServiceName") as? String ?? ""
     /// The app's own log, so one `log show` has both sides of a share.
     private let log = Logger(subsystem: ShareViewController.appIdentifier, category: "share")
 
-    /// One pasteboard, named after this extension: the app empties it once it has read it (`ServiceProvider`), so
-    /// nothing is left with the system however this extension ends.
-    private var sharePasteboard: NSPasteboard {
-        NSPasteboard(name: NSPasteboard.Name(Bundle.main.bundleIdentifier ?? Self.appIdentifier))
-    }
-    /// Where the app says why it refused a share; `ServiceProvider.shareRefusalType` in the app.
-    private static let refusalType = NSPasteboard.PasteboardType(
-        "\(Bundle.main.bundleIdentifier ?? appIdentifier).refused")
+    private static let shares = SharePasteboard(extensionID: Bundle.main.bundleIdentifier ?? "")
+    private let pasteboard = shares.make()
 
     private var providers: [NSItemProvider] = []
     private var offers: [Int: ShareOffer] = [:]
     private var waiting = 0
+    private let began = ContinuousClock.now
     private var itemText: String?
 
     override func loadView() {
@@ -78,25 +74,52 @@ final class ShareViewController: NSViewController {
         guard let content = ShareOffer.forwarded(ordered, itemText: itemText) else {
             return finish(failure: "There was nothing in this share a shelf takes.")
         }
-        let pasteboard = sharePasteboard
-        pasteboard.clearContents()
-        let what: String
+        if case .files(let urls) = content, urls.contains(where: SharedFile.needsCopy) {
+            return forwardCopies(of: urls)
+        }
+        forward(content)
+    }
+
+    private func forward(_ content: ShareOffer.Forwarded) {
         switch content {
         case .files(let urls):
-            pasteboard.writeObjects(urls as [NSURL])
-            what = "\(urls.count) file(s)"
+            send("\(urls.count) file(s)") { $0.writeObjects(urls as [NSURL]) }
         case .image(let data, let type):
-            pasteboard.setData(data, forType: NSPasteboard.PasteboardType(type))
-            what = "a picture"
+            send("a picture") { $0.setData(data, forType: NSPasteboard.PasteboardType(type)) }
         case .links(let urls):
-            pasteboard.writeObjects(urls as [NSURL])
-            what = "\(urls.count) link(s)"
+            send("\(urls.count) link(s)") { $0.writeObjects(urls as [NSURL]) }
         case .text(let text):
-            pasteboard.setString(text, forType: .string)
-            what = "text"
+            send("text") { $0.setString(text, forType: .string) }
         }
-        log.notice("Share forwarding \(what, privacy: .public)")
-        whenTheAppIsRunning { [weak self] in self?.send(triesLeft: 20) }
+    }
+
+    private func forwardCopies(of urls: [URL]) {
+        Task { [weak self] in
+            let copies = await Task.detached { Result { try SharedFile.copies(of: urls) } }.value
+            guard let self else { return }
+            switch copies {
+            case .success(nil):
+                forward(.files(urls))
+            case .success(let files?):
+                send("\(files.count) copied file(s)") { SharedFile.write(files, to: $0) }
+            case .failure(SharedFile.Refusal.tooLarge):
+                finish(failure: "This is too large to share with Holdall. Drag it onto a shelf instead.")
+            case .failure(let error):
+                log.error("Share couldn't read a file: \(error.logCode, privacy: .public)")
+                finish(failure: "Holdall couldn't read what was shared. Drag it onto a shelf instead.")
+            }
+        }
+    }
+
+    /// Writes only once the app can take it: were this extension ended while it waits, the system would keep the files.
+    private func send(_ what: String, _ write: @escaping @MainActor (NSPasteboard) -> Bool) {
+        whenTheAppIsRunning { [weak self] in
+            guard let self else { return }
+            pasteboard.clearContents()
+            guard write(pasteboard) else { return finish(failure: "Holdall couldn't take this.") }
+            log.notice("Share forwarding \(what, privacy: .public)")
+            send(triesLeft: 20)
+        }
     }
 
     private var appHasLaunched: Bool {
@@ -137,19 +160,16 @@ final class ShareViewController: NSViewController {
     }
 
     private func send(triesLeft: Int) {
-        let pasteboard = sharePasteboard
         if NSPerformService(Self.serviceName, pasteboard) {
             // The app leaves its reason on the pasteboard when it refuses a share (too many at once, say). Read
             // here it is usually there already; if the app hasn't got to it yet, the app's log has it.
-            if let reason = pasteboard.string(forType: Self.refusalType) {
-                pasteboard.clearContents()
+            if let reason = pasteboard.string(forType: Self.shares.refusalType) {
                 return finish(failure: "Holdall didn't take this: \(reason).")
             }
             log.notice("Share sent")
             return finish(failure: nil)
         }
         guard triesLeft > 0 else {
-            pasteboard.clearContents()
             log.error("Share failed: the service \(Self.serviceName, privacy: .public) didn't take it")
             return finish(failure: "Holdall didn't answer.")
         }
@@ -160,12 +180,17 @@ final class ShareViewController: NSViewController {
 
     private func finish(failure: String?) {
         guard let failure else {
+            // The app may not have read the pasteboard yet, so letting go of it is up to the app.
             extensionContext?.completeRequest(returningItems: nil)
             return
         }
+        pasteboard.releaseGlobally()
         log.error("Share refused: \(failure, privacy: .public)")
-        extensionContext?.cancelRequest(
-            withError: NSError(
-                domain: Self.appIdentifier, code: 1, userInfo: [NSLocalizedDescriptionKey: failure]))
+        let error = NSError(domain: Self.appIdentifier, code: 1, userInfo: [NSLocalizedDescriptionKey: failure])
+        Task {
+            // Refused within milliseconds, the app that shared is told it worked (measured, ADR 0019).
+            try? await Task.sleep(until: began + .milliseconds(500))
+            extensionContext?.cancelRequest(withError: error)
+        }
     }
 }

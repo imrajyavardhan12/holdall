@@ -4,7 +4,7 @@ import Testing
 
 @Suite("Deferred shelf requests")
 struct ShelfRequestsTests {
-    @Test(arguments: [ShelfRequests.Wait.action, .bookmarks])
+    @Test(arguments: [ShelfRequests.Wait.action, .bookmarks, .answer(without: [])])
     func showingCancelsTheCloseButNotAPendingPin(_ wait: ShelfRequests.Wait) {
         var requests = ShelfRequests()
         requests.pinAfterBookmarks = true

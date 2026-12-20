@@ -35,6 +35,10 @@ public struct QuitFlow: Sendable {
 
     public init() {}
 
+    /// Whether a file that turns out to be lost while quitting waits calls the quit off, so that the shelf can say so. Not
+    /// once the user chose to quit without what is missing.
+    public var stopsForLostFiles: Bool { !accepted.contains(.missingItems) }
+
     public mutating func runOutOfPatience() { patience = nil }
 
     /// - Parameters:

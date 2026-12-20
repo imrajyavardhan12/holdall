@@ -134,7 +134,9 @@ public final class PinnedShelfStore {
                 unsaved.append(item)
             }
         }
-        if preparedOnly, !isOpen, !unsaved.isEmpty { throw ItemBookmark.NotPrepared() }
+        if preparedOnly, !isOpen, !unsaved.isEmpty {
+            throw ItemBookmark.NotPrepared(items: Set(unsaved.map(\.id)))
+        }
         let stillAway = insertUnavailable(of: id, into: &saved, items: items)
 
         let shelf = PinnedShelf(id: id, label: label, items: saved, placement: placement, isOpen: isOpen)

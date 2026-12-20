@@ -517,11 +517,12 @@ struct PinnedShelfStoreTests {
         #expect(saved.shelf.items.first?.movedTo == moved.path)
 
         let new = ShelfItem(url: try scratch.makeFile(named: "new.txt"), origin: .userFile)
-        #expect(throws: ItemBookmark.NotPrepared.self) {
+        let refusal = #expect(throws: ItemBookmark.NotPrepared.self) {
             try store.save(
                 id: id, label: ShelfLabel(), items: contents.items + [new], placement: nil, isOpen: false,
                 known: contents.bookmarks, preparedOnly: true)
         }
+        #expect(refusal?.items == [new.id])
         #expect(try reloaded().shelf(id: id) == saved.shelf)
     }
 

@@ -35,6 +35,8 @@ pointer a quick shake. Leave your files on the shelf, switch apps, then drag the
   file locations. If a save fails, you can retry, cancel or quit without all your changes.
 - Reopening preserves distinct link files even when they point to the same page. If you show a pinned
   shelf again while it's saving, it stays open when the save finishes.
+- A shelf with a file that can no longer be reached can be closed. Holdall asks first and keeps the other files.
+- Photos shared from the Photos app through the Share menu keep their preview and can be dragged out again.
 - Clearing Recent Shelves now asks for confirmation. The shelf returns to its original width when its list
   closes, and Copy Text handles large text files that begin with a byte-order mark.
 

@@ -13,13 +13,16 @@ stalled the UI for 830 ms. Even a single network file can take minutes.
 - The app uses the prepared-only path through both stores. A save uses the current bookmark and
   Finder name, or the last usable bookmark and a name from the URL after a move (ADR 0021). It never
   retries an item read on the main thread, even to reconcile unavailable pins.
-- Wait for mixed file drops to finish identification (ADR 0023), then for their bookmarks
-  while retaining access to the items. Pin before close
-  when both were requested. An open pin saves the other items, label and placement even when a new
-  file has no bookmark. Keep the unsaved item visible and report the failure. Closing or hiding still
-  needs a complete save. Showing a shelf again while its hide waits for bookmarks or an action cancels
-  the hide, not the save. A refused hide leaves the open save pending. The next explicit save retries
-  missing bookmarks and old ones standing in for moved items.
+- Wait for mixed file drops to finish identification (ADR 0023), then for their bookmarks while retaining access to
+  the items. Pin before close when both were requested. An open pin saves the other items, label and placement even
+  when a new file has no bookmark. Keep the unsaved item visible and report the failure. Closing or hiding still needs
+  a complete save, or the user's word (added 2026-12-19): a file that is gone for good kept its shelf open for good.
+  When files still can't be saved after another try, ask once for all the shelves being closed, whatever asked to
+  close them. Keep Open changes nothing. Close Anyway saves everything else and closes; the files stay on the shelf
+  until that save succeeded. The question says when Holdall has the only copy, which cleanup then deletes
+  (`CloseQuestion`). A store that can't be written still refuses, without a question. Showing a shelf again while its
+  hide waits for bookmarks, an action or that question cancels the hide, not the save. A refused hide leaves the open save pending.
+  The next explicit save retries missing bookmarks and old ones standing in for moved items.
 - A file that doesn't answer is the only one left without a bookmark (`BookmarkMaker`). Files used to be
   bookmarked a hundred to a call: one on a dead share lost its whole call, Retry sent the same call again
   and held another thread, and Quit Anyway dropped files that were fine. Each volume's files now take
