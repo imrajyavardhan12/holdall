@@ -23,10 +23,6 @@ struct PinnedShelfStoreTests {
         return store
     }
 
-    @Test func missingFileLoadsAsEmpty() throws {
-        #expect(try reloaded().shelves.isEmpty)
-    }
-
     @Test func aPinnedShelfSurvivesAReloadWithEverythingAboutIt() throws {
         let file = try scratch.makeFile(named: "invoice.pdf")
         let store = makeStore()
@@ -481,11 +477,6 @@ struct PinnedShelfStoreTests {
         let missing = ShelfItem(url: scratch.url.appendingPathComponent("never-existed.txt"), origin: .userFile)
         let result = try store.save(id: UUID(), label: ShelfLabel(), items: [missing], placement: nil, isOpen: true)
         #expect(result.unsaved == [missing])
-    }
-
-    @Test func aFileFromANewerVersionIsNotRead() throws {
-        try Data(#"{"version": 2, "shelves": []}"#.utf8).write(to: storeURL)
-        #expect(throws: PinnedShelfStore.StoreError.unsupportedVersion(2)) { try makeStore().load() }
     }
 
     @Test func aColorOrEdgeFromANewerVersionIsDroppedNotFatal() throws {

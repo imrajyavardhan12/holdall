@@ -17,12 +17,6 @@ struct RecentShelfArchiveTests {
         RecentShelfArchive(fileURL: archiveURL, capacity: capacity, policy: .plain)
     }
 
-    @Test func missingFileLoadsAsEmpty() throws {
-        let archive = makeArchive()
-        try archive.load()
-        #expect(archive.shelves.isEmpty)
-    }
-
     @Test func archivedShelvesSurviveAReload() throws {
         let file = try scratch.makeFile(named: "notes.txt")
         let archive = makeArchive()
@@ -254,9 +248,9 @@ struct RecentShelfArchiveTests {
         try body()
     }
 
-    /// What the archive holds on disk, read afresh.
-    private func onDisk(_ archive: RecentShelfArchive) throws -> [ArchivedShelf] {
-        let reloaded = RecentShelfArchive(fileURL: archive.fileURL, capacity: archive.capacity, policy: .plain)
+    /// What the archive in `folder` holds on disk, read afresh.
+    private func onDisk(_ folder: URL) throws -> [ArchivedShelf] {
+        let reloaded = RecentShelfArchive(fileURL: folder.appendingPathComponent("RecentShelves.json"), policy: .plain)
         try reloaded.load()
         return reloaded.shelves
     }
@@ -269,7 +263,7 @@ struct RecentShelfArchiveTests {
         let second = try #require(
             try archive.archive(items: [ShelfItem(url: try scratch.makeFile(named: "b.txt"), origin: .userFile)]))
         let before = archive.shelves
-        #expect(try onDisk(archive) == before)
+        #expect(try onDisk(folder) == before)
 
         let new = ShelfItem(url: try scratch.makeFile(named: "c.txt"), origin: .userFile)
         try whileReadOnly(folder) {
@@ -288,7 +282,7 @@ struct RecentShelfArchiveTests {
             #expect(throws: (any Error).self) { try archive.archive(id: second.id, items: [new]) }
             #expect(archive.shelves == before)
         }
-        #expect(try onDisk(archive) == before)
+        #expect(try onDisk(folder) == before)
     }
 
     @Test func aFailedSaveDoesNotEvictAShelfStillOnDisk() throws {
@@ -306,7 +300,7 @@ struct RecentShelfArchiveTests {
             }
         }
         #expect(archive.shelves.map(\.id) == [old.id])
-        #expect(try onDisk(archive).map(\.id) == [old.id])
+        #expect(try onDisk(folder).map(\.id) == [old.id])
 
         // Past the grace period, cleanup keeps what the saved shelf refers to.
         try storage.removeUnreferencedItems(
@@ -321,13 +315,6 @@ struct RecentShelfArchiveTests {
         let second = try #require(try archive.archive(items: [ShelfItem(url: file, origin: .userFile)]))
         try archive.remove(id: first.id)
         #expect(archive.shelves.map(\.id) == [second.id])
-    }
-
-    @Test func unknownFormatVersionIsRejected() throws {
-        try Data(#"{"version": 99, "shelves": []}"#.utf8).write(to: archiveURL)
-        #expect(throws: RecentShelfArchive.ArchiveError.self) {
-            try makeArchive().load()
-        }
     }
 
     // MARK: Bookmarks made ahead

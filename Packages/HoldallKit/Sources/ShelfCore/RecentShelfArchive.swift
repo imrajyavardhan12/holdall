@@ -240,49 +240,30 @@ public struct RestoredShelf: Sendable {
 /// before it shows in memory, so a failed save changes nothing: cleanup trusts `referencedFiles`, and a shelf still
 /// on disk must keep its files.
 public final class RecentShelfArchive {
-    private struct Envelope: Codable {
-        static let currentVersion = 1
-        var version: Int
+    private struct Contents: Codable {
+        var version = 1
         var shelves: [ArchivedShelf]
     }
 
-    public enum ArchiveError: Error {
-        case unsupportedVersion(Int)
-    }
-
-    public let fileURL: URL
+    private let file: VersionedFile<Contents>
     public let capacity: Int
     private let policy: BookmarkPolicy
     public private(set) var shelves: [ArchivedShelf] = []
 
     public init(fileURL: URL, capacity: Int = 20, policy: BookmarkPolicy) {
         precondition(capacity > 0)
-        self.fileURL = fileURL
+        file = VersionedFile(url: fileURL, writesDatesAsText: true)
         self.capacity = capacity
         self.policy = policy
     }
 
     /// Archive under Application Support, using security-scoped bookmarks.
-    public static func applicationDefault(fileManager: FileManager = .default) throws -> RecentShelfArchive {
-        let support = try fileManager.url(
-            for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true
-        )
-        return RecentShelfArchive(
-            fileURL: support.appendingPathComponent("RecentShelves.json"), policy: .securityScoped
-        )
+    public static func applicationDefault() throws -> RecentShelfArchive {
+        RecentShelfArchive(fileURL: try .inApplicationSupport("RecentShelves.json"), policy: .securityScoped)
     }
 
-    /// Loads the archive from disk. A missing file is an empty archive.
     public func load() throws {
-        guard FileManager.default.fileExists(atPath: fileURL.path) else {
-            shelves = []
-            return
-        }
-        let envelope = try Self.decoder.decode(Envelope.self, from: Data(contentsOf: fileURL))
-        guard envelope.version == Envelope.currentVersion else {
-            throw ArchiveError.unsupportedVersion(envelope.version)
-        }
-        shelves = envelope.shelves
+        shelves = try file.load()?.shelves ?? []
     }
 
     /// Saves a closing shelf. Items that can no longer be bookmarked are skipped.
@@ -432,23 +413,7 @@ public final class RecentShelfArchive {
 
     /// Writes `next`, then makes it the archive's shelves.
     private func save(_ next: [ArchivedShelf]) throws {
-        try FileManager.default.createDirectory(
-            at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true
-        )
-        let envelope = Envelope(version: Envelope.currentVersion, shelves: next)
-        try Self.encoder.encode(envelope).write(to: fileURL, options: .atomic)
+        try file.save(Contents(shelves: next))
         shelves = next
     }
-
-    private static let encoder: JSONEncoder = {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        return encoder
-    }()
-
-    private static let decoder: JSONDecoder = {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return decoder
-    }()
 }

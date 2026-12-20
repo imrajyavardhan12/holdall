@@ -23,10 +23,6 @@ struct WatchedFolderStoreTests {
         WatchedFolder(bookmark: Data(name.utf8), name: name, rules: rules)
     }
 
-    @Test func missingFileLoadsAsEmpty() throws {
-        #expect(try reloaded().folders.isEmpty)
-    }
-
     @Test func aWatchedFolderSurvivesAReloadWithEverythingAboutIt() throws {
         let store = WatchedFolderStore(fileURL: storeURL)
         var downloads = folder("Downloads", rules: WatchRules(match: .any, criteria: [.kind(is: true, .pdf)]))
@@ -54,20 +50,14 @@ struct WatchedFolderStoreTests {
         for number in 0..<WatchedFolderStore.limit {
             try store.add(folder("F\(number)"))
         }
-        #expect(throws: WatchedFolderStore.StoreError.tooMany) { try store.add(folder("one more")) }
+        #expect(throws: WatchedFolderStore.TooMany.self) { try store.add(folder("one more")) }
         #expect(try reloaded().folders.count == WatchedFolderStore.limit)
     }
 
-    @Test func aLaterVersionIsRefusedAndLeftAsItWas() throws {
-        let later = Data(#"{"version": 2, "folders": []}"#.utf8)
-        try later.write(to: storeURL)
-        let store = WatchedFolderStore(fileURL: storeURL)
-        #expect(throws: WatchedFolderStore.StoreError.unsupportedVersion(2)) { try store.load() }
-        #expect(try Data(contentsOf: storeURL) == later)
-    }
-
     @Test func aFailedWriteChangesNothing() throws {
-        let store = WatchedFolderStore(fileURL: scratch.url.appendingPathComponent("missing/WatchedFolders.json"))
+        // Its folder can't be made: a file is in the way.
+        let blocker = try scratch.makeFile(named: "blocker")
+        let store = WatchedFolderStore(fileURL: blocker.appendingPathComponent("WatchedFolders.json"))
         #expect(throws: (any Error).self) { try store.add(folder("A")) }
         #expect(store.folders.isEmpty)
     }

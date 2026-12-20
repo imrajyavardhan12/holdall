@@ -23,46 +23,29 @@ public struct SavedFolder: Codable, Identifiable, Equatable, Sendable {
 /// Persists the saved folders in a small versioned JSON file, most recently used first. Every change is written first
 /// and made only once written.
 public final class SavedFolderStore {
-    private struct Envelope: Codable {
-        static let currentVersion = 1
-        var version: Int
+    private struct Contents: Codable {
+        var version = 1
         var folders: [SavedFolder]
-    }
-
-    public enum StoreError: Error, Equatable {
-        case unsupportedVersion(Int)
     }
 
     /// The most folders remembered; choosing another forgets the one used longest ago.
     public static let limit = 10
 
-    public let fileURL: URL
+    private let file: VersionedFile<Contents>
     /// Most recently used first.
     public private(set) var folders: [SavedFolder] = []
 
     public init(fileURL: URL) {
-        self.fileURL = fileURL
+        file = VersionedFile(url: fileURL)
     }
 
     /// The store under Application Support.
-    public static func applicationDefault(fileManager: FileManager = .default) throws -> SavedFolderStore {
-        let support = try fileManager.url(
-            for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-        return SavedFolderStore(fileURL: support.appendingPathComponent("SavedFolders.json"))
+    public static func applicationDefault() throws -> SavedFolderStore {
+        SavedFolderStore(fileURL: try .inApplicationSupport("SavedFolders.json"))
     }
 
-    /// Loads the store. A missing file is an empty store. A file from a later version throws, and must then be left
-    /// alone: saving over it would lose what it holds.
     public func load() throws {
-        guard FileManager.default.fileExists(atPath: fileURL.path) else {
-            folders = []
-            return
-        }
-        let envelope = try JSONDecoder().decode(Envelope.self, from: Data(contentsOf: fileURL))
-        guard envelope.version == Envelope.currentVersion else {
-            throw StoreError.unsupportedVersion(envelope.version)
-        }
-        folders = Self.ordered(envelope.folders)
+        folders = Self.ordered(try file.load()?.folders ?? [])
     }
 
     public func folder(id: UUID) -> SavedFolder? {
@@ -107,10 +90,7 @@ public final class SavedFolderStore {
     }
 
     private func write(_ changed: [SavedFolder]) throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(Envelope(version: Envelope.currentVersion, folders: changed))
-            .write(to: fileURL, options: .atomic)
+        try file.save(Contents(folders: changed))
         folders = changed
     }
 }

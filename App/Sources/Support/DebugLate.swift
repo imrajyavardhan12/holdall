@@ -17,11 +17,7 @@
             let center = CGPoint(x: visible.midX, y: visible.midY)
 
             Task { @MainActor in
-                @MainActor func check(_ step: String, _ passed: Bool, _ detail: String) {
-                    Log.app.notice(
-                        "Late check \(passed ? "ok" : "UNEXPECTED", privacy: .public) \(step, privacy: .public): \(detail, privacy: .public)"
-                    )
-                }
+                let check = DebugCheck(name: "Late")
                 guard let link = URL(string: "https://example.com/"), let other = URL(string: "https://example.org/")
                 else { return }
 

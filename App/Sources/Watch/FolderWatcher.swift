@@ -155,17 +155,8 @@ final class FolderWatcher {
     }
 
     nonisolated private static func open(_ bookmark: Data) -> Opened? {
-        let policy = BookmarkPolicy.securityScoped
-        var stale = false
-        guard
-            let url = try? URL(
-                resolvingBookmarkData: bookmark, options: policy.resolutionOptions, relativeTo: nil,
-                bookmarkDataIsStale: &stale),
-            // In the Trash (`.Trashes` on other volumes) is as good as gone.
-            url.pathComponents.allSatisfy({ $0 != ".Trash" && $0 != ".Trashes" })
-        else { return nil }
-        let access = SecurityScopedAccess(url: url)
-        let fresh = stale ? policy.bookmark(for: url) : nil
+        guard let (access, fresh) = SecurityScopedAccess.reopening(folder: bookmark) else { return nil }
+        let url = access.url
         let descriptor = Darwin.open(url.path, O_EVTONLY)
         guard descriptor >= 0 else { return nil }
         guard let listing = try? FolderWatch.listing(of: url) else {

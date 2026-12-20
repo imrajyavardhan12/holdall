@@ -40,15 +40,15 @@
                     run.check("relaunch, first launch", false, "the folder couldn't be watched")
                     return
                 }
-                _ = await run.wait(seconds: 5) { folders.debugState(of: id) == .watching }
+                _ = await DebugCheck.wait(seconds: 5) { folders.debugState(of: id) == .watching }
                 await run.write("before quitting.txt")
                 await run.expect("relaunch, first launch", on: id, holding: ["before quitting.txt"])
                 Log.app.notice("Watch check relaunch: quit and launch again")
                 return
             }
-            let watching = await run.wait(seconds: 5) { folders.debugState(of: id) == .watching }
+            let watching = await DebugCheck.wait(seconds: 5) { folders.debugState(of: id) == .watching }
             run.check("relaunch: watching again", watching, "state \(String(describing: folders.debugState(of: id)))")
-            let readable = await run.wait(seconds: 5) {
+            let readable = await DebugCheck.wait(seconds: 5) {
                 run.shelf(of: id)?.items.contains { FileManager.default.isReadableFile(atPath: $0.url.path) } ?? false
             }
             run.check(
@@ -71,24 +71,12 @@
             let coordinator: ShelfCoordinator
             var root = FileManager.default.temporaryDirectory.appendingPathComponent("WatchCheck-\(UUID().uuidString)")
 
-            func check(_ what: String, _ passed: Bool, _ detail: String) {
-                Log.app.notice(
-                    "Watch check \(passed ? "ok" : "UNEXPECTED", privacy: .public) \(what, privacy: .public): \(detail, privacy: .public)"
-                )
-            }
+            let check = DebugCheck(name: "Watch")
 
             /// Written off the main thread, as another app would.
             func write(_ name: String, in folder: URL? = nil, _ contents: String = "x") async {
                 let url = (folder ?? root).appendingPathComponent(name)
                 await Task.detached { try? Data(contents.utf8).write(to: url) }.value
-            }
-
-            func wait(seconds: Double, until done: () -> Bool) async -> Bool {
-                for _ in 0..<Int(seconds * 10) {
-                    if done() { return true }
-                    try? await Task.sleep(for: .seconds(0.1))
-                }
-                return done()
             }
 
             func shelf(of id: UUID) -> ShelfController? {
@@ -103,7 +91,7 @@
             /// Waits for the folder's shelf to hold `expected`, in any order, and logs what it holds.
             func expect(_ what: String, on id: UUID, holding expected: [String], seconds: Double = 5) async {
                 let wanted = expected.sorted()
-                _ = await wait(seconds: seconds) { names(on: id).sorted() == wanted }
+                _ = await DebugCheck.wait(seconds: seconds) { names(on: id).sorted() == wanted }
                 let held = names(on: id).sorted()
                 check(
                     what, held == wanted,
@@ -118,7 +106,7 @@
                     check("watching", false, "the folder couldn't be watched")
                     return
                 }
-                let watching = await wait(seconds: 5) { folders.debugState(of: id) == .watching }
+                let watching = await DebugCheck.wait(seconds: 5) { folders.debugState(of: id) == .watching }
                 check("watching", watching, "state \(String(describing: folders.debugState(of: id)))")
 
                 await write("one.txt")
@@ -190,7 +178,7 @@
                 await write("while off.txt")
                 try? await Task.sleep(for: .seconds(2))
                 folders.setPaused(id, false)
-                _ = await wait(seconds: 5) { folders.debugState(of: id) == .watching }
+                _ = await DebugCheck.wait(seconds: 5) { folders.debugState(of: id) == .watching }
                 await write("after.txt")
                 held.append("after.txt")
                 await expect("turned off and on: only what came after", on: id, holding: held)
@@ -212,7 +200,7 @@
 
                 // A drive that stops answering, with files arriving meanwhile.
                 // The shelf's own reads of the files above are done first: only the watching is counted.
-                _ = await wait(seconds: 10) { shelf(of: id)?.isPreparingSave == false }
+                _ = await DebugCheck.wait(seconds: 10) { shelf(of: id)?.isPreparingSave == false }
                 DebugHangingVolume.hang(root)
                 for name in ["hung one.txt", "hung two.txt"] {
                     await write(name)
@@ -224,7 +212,7 @@
                     (1...VolumeHealth.callLimit).contains(blocked), "\(blocked) blocked")
                 DebugHangingVolume.answer()
                 held += ["hung one.txt", "hung two.txt"]
-                let recovered = await wait(seconds: 30) { Set(names(on: id)) == Set(held) }
+                let recovered = await DebugCheck.wait(seconds: 30) { Set(names(on: id)) == Set(held) }
                 check("its files, once it answers", recovered, "\(names(on: id).count) items (\(held.count))")
                 DebugHangingVolume.forget()
 
@@ -236,7 +224,7 @@
                     }
                 }.value
                 let before = held.count
-                let started = await wait(seconds: 15) { names(on: id).count > before }
+                let started = await DebugCheck.wait(seconds: 15) { names(on: id).count > before }
                 check(
                     "a slow drive's files arrive as they are read", started && names(on: id).count < before + 300,
                     "\(names(on: id).count - before) so far")
@@ -244,11 +232,11 @@
                 held += (1...300).map { "slow \($0).txt" } + ["after the slow ones.txt"]
                 await expect("all of them, and one after", on: id, holding: held, seconds: 75)
                 DebugHangingVolume.forget()
-                _ = await wait(seconds: 15) { shelf(of: id)?.isPreparingSave == false }
+                _ = await DebugCheck.wait(seconds: 15) { shelf(of: id)?.isPreparingSave == false }
 
                 // Hidden: shown again with what arrives.
                 shelf(of: id)?.close()
-                _ = await wait(seconds: 3) { shelf(of: id) == nil }
+                _ = await DebugCheck.wait(seconds: 3) { shelf(of: id) == nil }
                 await write("while hidden.txt")
                 held.append("while hidden.txt")
                 await expect("a hidden shelf shows again", on: id, holding: held)
@@ -268,7 +256,7 @@
                 // Moved: found again through its bookmark.
                 let moved = root.deletingLastPathComponent().appendingPathComponent(root.lastPathComponent + " moved")
                 await Task.detached { [root] in try? FileManager.default.moveItem(at: root, to: moved) }.value
-                _ = await wait(seconds: 5) {
+                _ = await DebugCheck.wait(seconds: 5) {
                     folders.debugState(of: id) == .watching && folders.rows.first { $0.id == id }?.path == moved.path
                 }
                 await write("after moving.txt", in: moved)
@@ -276,7 +264,7 @@
                     "a moved folder is followed", on: id, holding: ["after unpinning.txt", "after moving.txt"])
 
                 await Task.detached { try? FileManager.default.removeItem(at: moved) }.value
-                let missing = await wait(seconds: 5) { folders.debugState(of: id) == .missing }
+                let missing = await DebugCheck.wait(seconds: 5) { folders.debugState(of: id) == .missing }
                 check("a deleted folder is missing", missing, "state \(String(describing: folders.debugState(of: id)))")
 
                 folders.remove(id)

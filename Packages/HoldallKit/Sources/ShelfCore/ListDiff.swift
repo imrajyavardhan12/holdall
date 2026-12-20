@@ -19,65 +19,26 @@ public enum ListDiff {
         let delta = new.count - old.count
         guard abs(delta) <= maxChanges else { return .reload }
 
-        if delta == 0 {
-            var reloaded = IndexSet()
-            for index in old.indices {
-                guard id(old[index]) == id(new[index]) else { return .reload }
-                if old[index] != new[index] {
-                    reloaded.insert(index)
-                }
-            }
-            return .updates(removed: [], inserted: [], reloaded: reloaded)
-        }
-
-        if delta < 0 {
-            // Pure removal: `new` must be an order-preserving subsequence of `old`.
-            var removed = IndexSet()
-            var reloaded = IndexSet()
-            var oldIndex = 0
-            var newIndex = 0
-            while oldIndex < old.count && newIndex < new.count {
-                if id(old[oldIndex]) == id(new[newIndex]) {
-                    if old[oldIndex] != new[newIndex] {
-                        reloaded.insert(newIndex)
-                    }
-                    oldIndex += 1
-                    newIndex += 1
-                } else {
-                    removed.insert(oldIndex)
-                    oldIndex += 1
-                }
-            }
-            guard newIndex == new.count else { return .reload }
-            while oldIndex < old.count {
-                removed.insert(oldIndex)
-                oldIndex += 1
-            }
-            return .updates(removed: removed, inserted: [], reloaded: reloaded)
-        }
-
-        // Pure insertion: `old` must be an order-preserving subsequence of `new`.
+        // Only removals, only insertions or only changes: the items in both lists must be in the same order.
+        var removed = IndexSet()
         var inserted = IndexSet()
         var reloaded = IndexSet()
-        var oldIndex = 0
-        var newIndex = 0
-        while oldIndex < old.count && newIndex < new.count {
-            if id(old[oldIndex]) == id(new[newIndex]) {
-                if old[oldIndex] != new[newIndex] {
-                    reloaded.insert(newIndex)
-                }
+        var (oldIndex, newIndex) = (0, 0)
+        while oldIndex < old.count || newIndex < new.count {
+            if oldIndex < old.count, newIndex < new.count, id(old[oldIndex]) == id(new[newIndex]) {
+                if old[oldIndex] != new[newIndex] { reloaded.insert(newIndex) }
                 oldIndex += 1
                 newIndex += 1
-            } else {
+            } else if delta < 0, oldIndex < old.count {
+                removed.insert(oldIndex)
+                oldIndex += 1
+            } else if delta > 0, newIndex < new.count {
                 inserted.insert(newIndex)
                 newIndex += 1
+            } else {
+                return .reload
             }
         }
-        guard oldIndex == old.count else { return .reload }
-        while newIndex < new.count {
-            inserted.insert(newIndex)
-            newIndex += 1
-        }
-        return .updates(removed: [], inserted: inserted, reloaded: reloaded)
+        return .updates(removed: removed, inserted: inserted, reloaded: reloaded)
     }
 }

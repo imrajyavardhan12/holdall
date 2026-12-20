@@ -9,13 +9,6 @@ final class ItemGridBrowser: NSScrollView, ItemBrowser {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        drawsBackground = false
-        hasVerticalScroller = true
-        autohidesScrollers = true
-        scrollerStyle = .overlay
-        automaticallyAdjustsContentInsets = false
-        contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: 8, right: 0)
-
         let layout = NSCollectionViewFlowLayout()
         layout.itemSize = Self.tileSize
         layout.minimumInteritemSpacing = 4
@@ -35,7 +28,7 @@ final class ItemGridBrowser: NSScrollView, ItemBrowser {
         collectionView.setDraggingSourceOperationMask(ItemDragOperations.mask(for: .withinApplication), forLocal: true)
         collectionView.browser = self
         documentView = collectionView
-        observeVisibleRect(self, calling: #selector(visibleRectDidChange))
+        setUpAsBrowser(calling: #selector(visibleRectDidChange))
     }
 
     @objc private func visibleRectDidChange(_ notification: Notification) {

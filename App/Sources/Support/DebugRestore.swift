@@ -23,11 +23,7 @@
                     try? await Task.sleep(for: .seconds(0.3))
                     return shelf
                 }
-                @MainActor func check(_ step: String, _ passed: Bool, _ detail: String) {
-                    Log.app.notice(
-                        "Restore check \(passed ? "ok" : "UNEXPECTED", privacy: .public) \(step, privacy: .public): \(detail, privacy: .public)"
-                    )
-                }
+                let check = DebugCheck(name: "Restore")
 
                 // Two presses in a row reopen the two most recent shelves, not one twice.
                 let first = await shelf(holding: "Restore check: first")
@@ -152,7 +148,7 @@
 
         /// The real quit path with scripted choices and scratch stores, not the user's shelves or a modal alert.
         @MainActor
-        private static func checkQuit(at center: CGPoint, check: (String, Bool, String) -> Void) async throws {
+        private static func checkQuit(at center: CGPoint, check: DebugCheck) async throws {
             let fm = FileManager.default
             let root = fm.temporaryDirectory.appendingPathComponent("QuitCheck-\(UUID().uuidString)")
             let folder = root.appendingPathComponent("Recent")
@@ -295,7 +291,7 @@
 
         /// A shelf whose only file was moved out of reach stays in Recent, first. The shelves under it still reopen.
         @MainActor
-        private static func checkStuckShelves(at center: CGPoint, check: (String, Bool, String) -> Void) async throws {
+        private static func checkStuckShelves(at center: CGPoint, check: DebugCheck) async throws {
             let fm = FileManager.default
             let root = fm.temporaryDirectory.appendingPathComponent("StuckCheck-\(UUID().uuidString)")
             try fm.createDirectory(at: root, withIntermediateDirectories: true)

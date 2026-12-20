@@ -25,11 +25,7 @@
             let statusItem: StatusItemController
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("UXCheck-\(UUID().uuidString)")
 
-            func check(_ what: String, _ passed: Bool, _ detail: String) {
-                Log.app.notice(
-                    "UX check \(passed ? "ok" : "UNEXPECTED", privacy: .public) \(what, privacy: .public): \(detail, privacy: .public)"
-                )
-            }
+            let check = DebugCheck(name: "UX")
 
             func perform() async {
                 let clipboard = DebugClipboard.save()

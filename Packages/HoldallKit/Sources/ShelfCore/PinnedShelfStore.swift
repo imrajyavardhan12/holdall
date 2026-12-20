@@ -49,44 +49,27 @@ public struct PinnedShelf: Codable, Identifiable, Equatable, Sendable {
 /// Every change is saved at once: a pinned shelf must come back after a crash as it was. Items are kept as
 /// bookmarks, like recent shelves (`RecentShelfArchive`).
 public final class PinnedShelfStore {
-    private struct Envelope: Codable {
-        static let currentVersion = 1
-        var version: Int
+    private struct Contents: Codable {
+        var version = 1
         var shelves: [PinnedShelf]
     }
 
-    public enum StoreError: Error, Equatable {
-        case unsupportedVersion(Int)
-    }
-
-    public let fileURL: URL
+    private let file: VersionedFile<Contents>
     private let policy: BookmarkPolicy
     public private(set) var shelves: [PinnedShelf] = []
 
     public init(fileURL: URL, policy: BookmarkPolicy) {
-        self.fileURL = fileURL
+        file = VersionedFile(url: fileURL)
         self.policy = policy
     }
 
     /// Store under Application Support, using security-scoped bookmarks.
-    public static func applicationDefault(fileManager: FileManager = .default) throws -> PinnedShelfStore {
-        let support = try fileManager.url(
-            for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-        return PinnedShelfStore(fileURL: support.appendingPathComponent("PinnedShelves.json"), policy: .securityScoped)
+    public static func applicationDefault() throws -> PinnedShelfStore {
+        PinnedShelfStore(fileURL: try .inApplicationSupport("PinnedShelves.json"), policy: .securityScoped)
     }
 
-    /// Loads the store from disk. A missing file is an empty store. A file from a later version throws, and must
-    /// then be left alone: saving over it would lose what it holds.
     public func load() throws {
-        guard FileManager.default.fileExists(atPath: fileURL.path) else {
-            shelves = []
-            return
-        }
-        let envelope = try Self.decoder.decode(Envelope.self, from: Data(contentsOf: fileURL))
-        guard envelope.version == Envelope.currentVersion else {
-            throw StoreError.unsupportedVersion(envelope.version)
-        }
-        shelves = envelope.shelves
+        shelves = try file.load()?.shelves ?? []
     }
 
     public func shelf(id: UUID) -> PinnedShelf? {
@@ -281,13 +264,6 @@ public final class PinnedShelfStore {
     private var refreshed: [UUID: [UUID: ArchivedShelf.Item]] = [:]
 
     private func write(_ shelves: [PinnedShelf]) throws {
-        try FileManager.default.createDirectory(
-            at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let envelope = Envelope(version: Envelope.currentVersion, shelves: shelves)
-        try Self.encoder.encode(envelope).write(to: fileURL, options: .atomic)
+        try file.save(Contents(shelves: shelves))
     }
-
-    private static let encoder = JSONEncoder()
-
-    private static let decoder = JSONDecoder()
 }
