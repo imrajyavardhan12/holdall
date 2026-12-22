@@ -22,12 +22,12 @@ final class ShelfCoordinator {
     private let storage: ItemStorage
     private let preferences: Preferences
     private let thumbnails = ThumbnailProvider()
-    /// `nil` when the archive could not be loaded; shelves then simply are not remembered.
-    private let archive: RecentShelfArchive?
+    /// `nil` when the archive could not be loaded; shelves then are not remembered, and the menu says so.
+    private var archive: RecentShelfArchive?
     /// `nil` when the pinned shelves could not be loaded; shelves then can't be pinned (ADR 0010).
     private let pinned: PinnedShelfStore?
-    /// `nil` when nothing saves shelves. One for all of them, so it knows every file still stuck.
-    private let bookmarkMaker: BookmarkMaker?
+    /// One for all shelves, so it knows every file still stuck.
+    private let bookmarkMaker: BookmarkMaker
     private var shelves: [ShelfController] = [] {
         didSet {
             if shelves.isEmpty != oldValue.isEmpty { onOpenShelvesChange?() }
@@ -57,6 +57,19 @@ final class ShelfCoordinator {
         case .writeFailed:
             alert.informativeText =
                 "Holdall couldn’t write its shelf data. Check available disk space and retry. If you quit now, unsaved changes will be lost."
+        case .tooManyShelves(let excess):
+            let kept = RecentShelfArchive.defaultCapacity
+            alert.messageText =
+                excess == 1 ? "Quit and lose 1 shelf?" : "Quit and lose \(excess) shelves?"
+            alert.informativeText =
+                "Holdall keeps the newest \(kept) unpinned shelves when it quits, so "
+                + (excess == 1
+                    ? "1 older one would be lost. To keep it, cancel and pin it."
+                    : "\(excess) older ones would be lost. To keep them, cancel and pin the shelves you need.")
+            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: "Quit Anyway").hasDestructiveAction = true
+            NSApp.activate()
+            return alert.runModal() == .alertSecondButtonReturn ? .quit : .cancel
         }
         alert.addButton(withTitle: "Retry")
         alert.addButton(withTitle: "Cancel")
@@ -140,15 +153,14 @@ final class ShelfCoordinator {
         self.archive = archive
         self.pinned = pinned
         self.preferences = preferences
-        bookmarkMaker = (archive?.bookmarkPolicy ?? pinned?.bookmarkPolicy).map { policy in
-            #if DEBUG
-                BookmarkMaker(
-                    policy: policy, storage: storage, volume: { DebugHangingVolume.volume(of: $0) ?? VolumeKey.of($0) },
-                    beforeReading: { DebugHangingVolume.pause(reading: $0) })
-            #else
-                BookmarkMaker(policy: policy, storage: storage)
-            #endif
-        }
+        #if DEBUG
+            bookmarkMaker = BookmarkMaker(
+                policy: .securityScoped, storage: storage,
+                volume: { DebugHangingVolume.volume(of: $0) ?? VolumeKey.of($0) },
+                beforeReading: { DebugHangingVolume.pause(reading: $0) })
+        #else
+            bookmarkMaker = BookmarkMaker(policy: .securityScoped, storage: storage)
+        #endif
         ingestor.previews.onDrained = { [weak self] in self?.finishQuitIfReady() }
     }
 
@@ -158,6 +170,29 @@ final class ShelfCoordinator {
         var debugOpenShelves: [ShelfController] { shelves }
     #endif
     var canRestore: Bool { archive?.shelves.isEmpty == false }
+
+    /// Whether closed shelves are kept in Recent: not when it could not be loaded.
+    var remembersShelves: Bool { archive != nil }
+
+    /// Begins a new Recent when the old one can't be read, at the user's word. The old file is kept beside it, but not
+    /// what only its shelves held in Holdall's storage: nothing can say any more what that is.
+    @discardableResult
+    func startRecentOver(_ archive: @autoclosure () throws -> RecentShelfArchive = try .applicationDefault()) -> Bool {
+        guard !remembersShelves else { return true }
+        do {
+            let archive = try archive()
+            // It may only have been out of reach for a moment.
+            do { try archive.load() } catch { try archive.startOver() }
+            self.archive = archive
+            Log.shelf.notice("Recent shelves started over")
+            scheduleStorageCleanup()
+            return true
+        } catch {
+            Log.shelf.error("Could not start recent shelves over: \(error.logCode, privacy: .public)")
+            NSSound.beep()
+            return false
+        }
+    }
 
     /// Recently closed shelves, newest first.
     var recentShelves: [ArchivedShelf] { archive?.shelves ?? [] }
@@ -276,9 +311,10 @@ final class ShelfCoordinator {
         }
         reopeningForUser.insert(id)
         let policy = archive.bookmarkPolicy
+        let mounts = passed == nil || archive.mountsDrives(for: saved)
         Task { [weak self] in
             let restored = try? await BlockingIO.fileSystem.run(until: .now + Self.showDeadline) {
-                RecentShelfArchive.resolve(saved, policy: policy, mounts: true)
+                RecentShelfArchive.resolve(saved, policy: policy, mounts: mounts)
             }
             self?.finishRestoring(saved, restored: restored, passing: passed)
         }
@@ -289,6 +325,7 @@ final class ShelfCoordinator {
         reopeningForUser.remove(saved.id)
         guard let restored else {
             Log.shelf.error("A recent shelf's files didn't answer in time; it stays in Recent")
+            archive?.didNotAnswer(saved)
             NSSound.beep()
             return
         }
@@ -304,7 +341,7 @@ final class ShelfCoordinator {
             _ = restoreRecent(id: saved.id, passing: passed)
             return
         }
-        // Only the items that opened leave Recent when a moved file still needs its fallback.
+        // Only the items that opened leave Recent.
         do {
             try archive.didRestore(saved, restored)
         } catch {
@@ -313,10 +350,11 @@ final class ShelfCoordinator {
             return
         }
         if restored.unavailableCount > 0 {
-            Log.shelf.info("\(restored.unavailableCount) item(s) of the restored shelf are no longer available")
+            Log.shelf.notice(
+                "\(restored.unavailableCount, privacy: .public) unavailable item(s) of a recent shelf stay in Recent")
         }
         guard !restored.items.isEmpty else {
-            if restored.isOutOfReach, let passed, restoreMostRecent(passing: passed.union([saved.id])) { return }
+            if let passed, restoreMostRecent(passing: passed.union([saved.id])) { return }
             NSSound.beep()
             return
         }
@@ -325,6 +363,7 @@ final class ShelfCoordinator {
             id: saved.id, contents: ShelfContents(restoring: restored), label: saved.label ?? ShelfLabel()
         )
         present(shelf, at: nil)
+        if restored.unavailableCount > 0 { shelf.reportUnavailable(restored.unavailableCount) }
     }
 
     /// Reopens the most recently closed shelf for a link (ADR 0016), which must never remove anything: resolved off
@@ -628,13 +667,16 @@ final class ShelfCoordinator {
             if !saved.unsaved.isEmpty, !loss.contains(.missingItems), problem == nil { problem = .missingItems }
         }
         let recent = shelves.filter { !$0.isPinned && !$0.items.isEmpty }
+        let accepted = loss.compactMap { if case .tooManyShelves(let excess) = $0 { excess } else { nil } }.max() ?? 0
         if let problem { return problem }
         do {
             try archive?.archiveOnQuit(
                 recent.map { ($0.id, $0.label, $0.items, $0.bookmarksMadeAhead) },
-                skippingUnprepared: loss.contains(.missingItems))
+                skippingUnprepared: loss.contains(.missingItems), losing: accepted)
         } catch is ItemBookmark.NotPrepared {
             return .missingItems
+        } catch let error as RecentShelfArchive.TooManyShelves {
+            return .tooManyShelves(error.excess)
         } catch {
             Log.shelf.error("Could not save Recent at quit: \(error.logCode, privacy: .public)")
             if !loss.contains(.writeFailed) { return .writeFailed }
@@ -755,7 +797,7 @@ final class ShelfCoordinator {
             open.receive(items)
             return
         }
-        guard !items.isEmpty, let bookmarkMaker else { return }
+        guard !items.isEmpty else { return }
         guard archive != nil || pinned?.shelf(id: id) != nil else {
             saveLate(items, to: closed, prepared: [:])
             return

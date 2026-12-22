@@ -34,6 +34,7 @@
                     ("show supersedes a hide waiting for a bookmark", showDuringHide),
                     (unkept, unkeptShelf),
                     ("a shared file that can't be kept stops a close and a quit", unkeptCopy),
+                    ("quitting asks before it loses shelves Recent has no room for", tooManyShelves),
                     ("closing asks before it lets go of a file", { try await unreachableFile($0, pinned: false) }),
                     ("hiding a pin asks before it lets go of a file", { try await unreachableFile($0, pinned: true) }),
                 ]
@@ -424,6 +425,28 @@
             let accepted = await scene.quit([(.quit, { held.signal() })])
             await holding.value
             return expect(accepted, true, [.missingItems])
+        }
+
+        /// One shelf more than Recent keeps, beside a pinned and an empty one, which take no room there.
+        @MainActor
+        private static func tooManyShelves(_ scene: Scene) async throws -> String? {
+            let pinned = scene.shelf()
+            pinned.onPinChange?(pinned, true)
+            _ = scene.shelf()
+            let file = try scene.file("a.txt")
+            let capacity = RecentShelfArchive.defaultCapacity
+            let open = (0..<capacity).map { _ in scene.shelf([file]) }
+            let cancelled = scene.shelf([file])
+            await scene.settle { !scene.coordinator.debugOpenShelves.contains(where: \.isPreparingSave) }
+            let stayed = await scene.quit([(.cancel, {})])
+            let kept = { scene.recent?.shelves.map(\.id) ?? [] }
+            if let problem = expect(stayed, false, [.tooManyShelves(1)]) ?? expect(kept().count, 0) { return problem }
+            cancelled.onPinChange?(cancelled, true)
+            await scene.settle { cancelled.isPinned }
+            let last = scene.shelf([file])
+            let quit = await scene.quit([(.quit, {})])
+            return expect(quit, true, [.tooManyShelves(1)])
+                ?? (kept() == ([last] + open.dropFirst().reversed()).map(\.id) ? nil : "kept the wrong shelves")
         }
 
         /// A file that can never be saved is let go of only when the user says so, and takes nothing else with it.

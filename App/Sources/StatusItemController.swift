@@ -99,6 +99,14 @@ final class StatusItemController: NSObject {
 
     /// The most recently closed shelves; choosing one reopens it, Option-clicking forgets it.
     private func recentItems() -> [NSMenuItem] {
+        guard coordinator.remembersShelves else {
+            return [
+                item("Recent Shelves Unavailable", action: #selector(startRecentOver), enabled: false),
+                item("Closed shelves aren’t being kept", action: #selector(startRecentOver), enabled: false),
+                .separator(),
+                item("Start Over…", action: #selector(startRecentOver)),
+            ]
+        }
         let recent = coordinator.recentShelves.prefix(Self.recentLimit)
         guard !recent.isEmpty else {
             return [item("No Recent Shelves", action: #selector(restoreRecentShelf(_:)), enabled: false)]
@@ -195,6 +203,20 @@ final class StatusItemController: NSObject {
     @objc private func removeRecentShelf(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? UUID else { return }
         coordinator.removeRecent(id: id)
+    }
+
+    @objc private func startRecentOver() {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Start Recent Shelves over?"
+        alert.informativeText =
+            "Holdall can’t read its recent shelves, so closed shelves aren’t being kept. If a newer version of Holdall saved them, install that version instead.\n\nStarting over permanently removes text clips, pictures and links that only those shelves held. Your own files won’t be affected."
+        alert.addButton(withTitle: "Start Over").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate()
+        if alert.runModal() == .alertFirstButtonReturn {
+            coordinator.startRecentOver()
+        }
     }
 
     @objc private func clearRecentShelves() {

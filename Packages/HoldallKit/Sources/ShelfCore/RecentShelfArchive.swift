@@ -170,9 +170,8 @@ public struct RestoredShelf: Sendable {
     public var unavailableCount: Int { unavailableItems.count }
     /// Whether every saved item is within reach, so reopening loses nothing.
     public var isComplete: Bool { unavailableItems.isEmpty && !items.isEmpty }
-    /// Whether it holds nothing but moved files whose new place couldn't be bookmarked, none of them found: there is
-    /// nothing to open, yet it stays in Recent (`RecentShelfArchive.didRestore`).
-    public var isOutOfReach: Bool { items.isEmpty && unavailableItems.allSatisfy { $0.movedTo != nil } }
+    /// Whether there is nothing to open: a recent shelf then stays in Recent (`RecentShelfArchive.didRestore`).
+    public var isOutOfReach: Bool { items.isEmpty }
     /// Fresh bookmarks for items whose bookmark resolved but is stale (the file moved): saving them keeps the item
     /// findable.
     public let refreshedItems: [ArchivedShelf.Item]
@@ -245,12 +244,21 @@ public final class RecentShelfArchive {
         var shelves: [ArchivedShelf]
     }
 
+    /// Quitting with more shelves open than Recent keeps would lose the ones opened first.
+    public struct TooManyShelves: Error {
+        public let excess: Int
+    }
+
+    public static let defaultCapacity = 20
+
     private let file: VersionedFile<Contents>
     public let capacity: Int
     private let policy: BookmarkPolicy
     public private(set) var shelves: [ArchivedShelf] = []
+    /// Shelves in Recent whose drive was out of reach when last asked for, since launch.
+    private var outOfReach: Set<UUID> = []
 
-    public init(fileURL: URL, capacity: Int = 20, policy: BookmarkPolicy) {
+    public init(fileURL: URL, capacity: Int = defaultCapacity, policy: BookmarkPolicy) {
         precondition(capacity > 0)
         file = VersionedFile(url: fileURL, writesDatesAsText: true)
         self.capacity = capacity
@@ -264,6 +272,12 @@ public final class RecentShelfArchive {
 
     public func load() throws {
         shelves = try file.load()?.shelves ?? []
+    }
+
+    /// Gives up on a file that failed to load, keeping it beside the new one under another name.
+    public func startOver() throws {
+        try file.setAside()
+        shelves = []
     }
 
     /// Saves a closing shelf. Items that can no longer be bookmarked are skipped.
@@ -316,9 +330,10 @@ public final class RecentShelfArchive {
 
     /// One atomic write, newest shelf first. Cancel must not leave a still-open shelf in Recent.
     /// Only explicit permission to quit without unsaved items allows dropping a missing bookmark.
+    /// - Parameter accepted: How many shelves the user agreed to lose. More than that throws `TooManyShelves`.
     public func archiveOnQuit(
         _ closing: [(id: UUID, label: ShelfLabel, items: [ShelfItem], known: [UUID: ItemBookmark])],
-        skippingUnprepared: Bool = false
+        skippingUnprepared: Bool = false, losing accepted: Int = 0
     ) throws {
         let now = Date()
         let entries = try closing.reversed().compactMap { shelf -> ArchivedShelf? in
@@ -329,6 +344,8 @@ public final class RecentShelfArchive {
             guard !saved.isEmpty else { return nil }
             return Self.entry(id: shelf.id, saved: saved, label: shelf.label, closedAt: now)
         }
+        let excess = entries.count - capacity
+        if excess > accepted { throw TooManyShelves(excess: excess) }
         try prepend(entries)
     }
 
@@ -360,18 +377,28 @@ public final class RecentShelfArchive {
         shelves.first { !passed.contains($0.id) }
     }
 
-    /// A failed move fallback isn't a deletion. Keep it in Recent without duplicating any items now open.
+    /// What opened leaves Recent. What didn't stays, whatever the reason: nothing says for sure whether a file is
+    /// deleted, or on a drive, in a folder or with a cloud service that is away (ADR 0024).
     public func didRestore(_ shelf: ArchivedShelf, _ restored: RestoredShelf) throws {
-        let waiting = restored.unavailableItems.filter { $0.movedTo != nil }
-        guard let index = shelves.firstIndex(of: shelf), !restored.isOutOfReach else { return }
-        if waiting.isEmpty { return try remove(id: shelf.id) }
+        guard let index = shelves.firstIndex(of: shelf) else { return }
+        guard !restored.isOutOfReach else { return didNotAnswer(shelf) }
+        if restored.unavailableItems.isEmpty { return try remove(id: shelf.id) }
         var next = shelves
         // The open shelf keeps its ID for late arrivals and its next close.
         next[index] = ArchivedShelf(
-            id: restored.items.isEmpty ? shelf.id : UUID(), closedAt: shelf.closedAt, items: waiting, label: shelf.label
-        )
+            id: UUID(), closedAt: shelf.closedAt, items: restored.unavailableItems, label: shelf.label)
         try save(next)
+        didNotAnswer(next[index])
     }
+
+    /// Remembers that a shelf's drive couldn't be reached, or took too long.
+    public func didNotAnswer(_ shelf: ArchivedShelf) {
+        outOfReach.insert(shelf.id)
+    }
+
+    /// Whether "Reopen Last Shelf" mounts drives for this shelf: once, or a server that is off would hold up every
+    /// ⌃⌥⌘R. A shelf asked for by name always does.
+    public func mountsDrives(for shelf: ArchivedShelf) -> Bool { !outOfReach.contains(shelf.id) }
 
     public func remove(id: UUID) throws {
         try save(shelves.filter { $0.id != id })
@@ -415,5 +442,6 @@ public final class RecentShelfArchive {
     private func save(_ next: [ArchivedShelf]) throws {
         try file.save(Contents(shelves: next))
         shelves = next
+        outOfReach.formIntersection(next.map(\.id))
     }
 }

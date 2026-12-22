@@ -63,11 +63,21 @@ stalled the UI for 830 ms. Even a single network file can take minutes.
 - A pinned shelf saved at quit still reopens on launch. The menu schedules
   termination on the next run-loop turn: calling `terminate` inside a main-queue task enters AppKit's
   termination loop without releasing that queue, so bookmark completions cannot deliver the reply.
-- Reopening Recent doesn't consume an unresolved move fallback. If only part of a shelf opens, leave
-  the unresolved moves in its place with a separate ID, so closing the open part cannot overwrite them.
-  The existing rule for ordinary missing files is unchanged. After a move to another volume such an entry
-  may never open, so reopening the last shelf, by the user or a link, passes over one with nothing to open
-  for the shelf under it. It can still be asked for by name, or removed, in the menu.
+- Reopening a recent shelf takes only what opened out of Recent (changed 2026-12-22; until then only moved files
+  waited, and a file on a disconnected drive was forgotten). What doesn't open stays in its place with a separate ID,
+  so closing the open part cannot overwrite it. Holdall doesn't try to tell deleted files from ones that are away: a
+  first version did, by path, drive and drive ID, and still forgot files moved to a folder that may not be opened. The
+  system's own error says nothing either: in the sandbox a deleted file gives "not in the correct format", and a
+  refused folder "no such file". A leftover entry can be removed in the menu, and makes way for newer shelves.
+  Until then a shelf that opened in part takes two of the 20 places once it closes, which can push out the oldest one.
+- Reopening the last shelf, by the user or a link, passes over one with nothing to open for the shelf under it. It can
+  still be asked for by name. The shortcut mounts drives for such a shelf only once until the next launch, or a server
+  that is off would hold up every press; asking by name always tries.
+- Recent keeps 20 shelves. Quitting with more open would lose the ones opened first, and cleanup what only they held,
+  so it asks (added 2026-12-22). Consent covers that number of shelves, not more.
+- When Recent can't be read, the menu says so and offers to start over (added 2026-12-22): one bad entry would
+  otherwise turn Recent off for good, saying "No Recent Shelves". The unreadable file is set aside, never deleted.
+  Holdall's own copies that only its shelves held go in the next cleanup, and the question says so.
 - Files arriving after a close are bookmarked off the main thread. Check where the shelf is **after**
   that read: it can have reopened in the meantime. As before, late items with no usable bookmark
   are reported by count, never by path.

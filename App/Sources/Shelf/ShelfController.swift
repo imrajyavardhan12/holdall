@@ -65,8 +65,8 @@ final class ShelfController {
     private let preferences: Preferences
     private let thumbnails: ThumbnailProvider
     private let itemList: ItemListView
-    /// Makes the bookmarks the shelf's items are saved with, or `nil` when nothing saves shelves.
-    private let bookmarkMaker: BookmarkMaker?
+    /// Makes the bookmarks the shelf's items are saved with.
+    private let bookmarkMaker: BookmarkMaker
     /// Bookmarks made ahead for the shelf's items, off the main thread, so that pinning or closing it doesn't have to
     /// make them all at once, nor read every item's name again each time a pinned shelf is saved: a thousand took most
     /// of a second, during which nothing answered. Pinning, closing and quitting wait for these results.
@@ -125,7 +125,7 @@ final class ShelfController {
         id: UUID = UUID(),
         contents: ShelfContents,
         label: ShelfLabel = ShelfLabel(),
-        bookmarkMaker: BookmarkMaker?,
+        bookmarkMaker: BookmarkMaker,
         appearance: ShelfAppearance,
         docksAtEdges: Bool,
         ingestor: DropIngestor,
@@ -769,13 +769,18 @@ final class ShelfController {
         }
     }
 
+    /// Reopened without items that couldn't be found: they are still in Recent.
+    func reportUnavailable(_ count: Int) {
+        shelfView.showNotice(count == 1 ? "1 file unavailable" : "\(count) files unavailable")
+    }
+
     /// Makes bookmarks while their files are within reach through this shelf's access.
     private func bookmarkAhead(_ newItems: [ShelfItem]) {
         // A bookmark made before a move is only a fallback.
         let missing = newItems.filter { bookmarksMadeAhead[$0.id]?.isCurrent(for: $0) != true }
-        guard let bookmarkMaker, !missing.isEmpty else { return }
+        guard !missing.isEmpty else { return }
         let round = UUID()
-        bookmarkingAhead[round] = Task { [weak self] in
+        bookmarkingAhead[round] = Task { [weak self, bookmarkMaker] in
             _ = await bookmarkMaker.bookmarks(for: missing) { made in
                 // Closed: it was saved with what it had, and its access is gone.
                 guard let self, !self.isClosed else { return }

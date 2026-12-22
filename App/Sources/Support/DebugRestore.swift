@@ -52,7 +52,7 @@
                 check(
                     "menu, asked twice", asked == (true, true) && copies == 1, "started=\(asked) open copies=\(copies)")
 
-                // A shelf whose only file is gone: nothing to reopen, so it beeps, and it leaves Recent as before.
+                // A shelf whose only file is gone: nothing to reopen, so it beeps, and stays in Recent.
                 let file = FileManager.default.temporaryDirectory.appendingPathComponent("Restore check.txt")
                 try? Data("Restore check\n".utf8).write(to: file)
                 let gone = coordinator.openShelf(at: center)
@@ -66,8 +66,10 @@
                 let goneOpen = coordinator.debugOpenShelves.contains { $0.id == gone.id }
                 let goneRecent = coordinator.recentShelves.contains { $0.id == gone.id }
                 check(
-                    "file gone", goneStarted && !goneOpen && !goneRecent,
+                    "file gone", goneStarted && !goneOpen && goneRecent,
                     "started=\(goneStarted) opened=\(goneOpen) still in Recent=\(goneRecent)")
+
+                coordinator.removeRecent(id: gone.id)
 
                 // A link and the user reopening one shelf at once: each resolves on its own, and it opens once.
                 let raced = await shelf(holding: "Restore check: raced")
@@ -354,6 +356,19 @@
             let reply = forgetful.requestQuit { _ in }
             check(
                 "quits without asking when Recent didn't load", reply == .terminateNow && asked == 0, "asked=\(asked)")
+            // Started over, it keeps shelves again, those already open included.
+            let unreadable = root.appendingPathComponent("unreadable.json")
+            try Data("{".utf8).write(to: unreadable)
+            let fresh = RecentShelfArchive(fileURL: unreadable, policy: .securityScoped)
+            let kept = forgetful.openShelf(holding: .files([file]), at: center)
+            let startedOver = forgetful.startRecentOver(fresh)
+            await settle { !kept.isPreparingSave }
+            kept.close()
+            await settle { kept.isClosed }
+            check(
+                "keeps shelves once Recent is started over",
+                startedOver && forgetful.remembersShelves && fresh.shelves.map(\.id) == [kept.id],
+                "in Recent=\(fresh.shelves.count)")
             forgetful.closeAll()
         }
     }

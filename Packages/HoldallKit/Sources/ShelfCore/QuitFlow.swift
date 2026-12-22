@@ -3,7 +3,11 @@
 ///
 /// Nothing is undone or stopped before the app is sure to quit: any question may still be answered with Cancel.
 public struct QuitFlow: Sendable {
-    public enum Problem: Sendable { case missingItems, writeFailed, fileAction }
+    public enum Problem: Hashable, Sendable {
+        case missingItems, writeFailed, fileAction
+        /// This many open shelves are more than Recent keeps.
+        case tooManyShelves(Int)
+    }
     public enum Choice: Sendable { case retry, cancel, quit }
 
     /// How long to wait for what is being prepared.

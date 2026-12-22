@@ -36,13 +36,20 @@ pointer a quick shake. Leave your files on the shelf, switch apps, then drag the
 - Reopening preserves distinct link files even when they point to the same page. If you show a pinned
   shelf again while it's saving, it stays open when the save finishes.
 - A shelf with a file that can no longer be reached can be closed. Holdall asks first and keeps the other files.
+- Files that can't be found when a recent shelf reopens, such as those on a disconnected drive, stay in Recent Shelves
+  until they are back or you remove them.
+- Quitting with more than 20 unpinned shelves open asks first, as Holdall keeps 20.
+- If Holdall can't read its recent shelves, the menu says so and lets you start over.
 - Photos shared from the Photos app through the Share menu keep their preview and can be dragged out again.
 - Clearing Recent Shelves now asks for confirmation. The shelf returns to its original width when its list
   closes, and Copy Text handles large text files that begin with a byte-order mark.
 
-### Known limitation
+### Known limitations
 
-If you choose **Quit Anyway** while a pinned shelf is still waiting to hide, it may appear again at the next launch.
+- If you choose **Quit Anyway** while a pinned shelf is still waiting to hide, it may appear again at the next launch.
+- Finder may not offer **Put Back** for files moved to the Trash from Holdall, because macOS doesn't always record where
+  they came from. Drag them out of the Trash instead.
+- Dragging attachments out of Mail, and macOS 14, haven't been tested by hand.
 
 ## [v0.3] — More Ways In
 

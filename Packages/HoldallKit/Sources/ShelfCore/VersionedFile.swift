@@ -24,6 +24,18 @@ struct VersionedFile<Contents: Codable> {
         return try decoder.decode(Contents.self, from: data)
     }
 
+    /// Makes way for a new file without losing one that can't be read.
+    func setAside() throws {
+        let manager = FileManager.default
+        guard manager.fileExists(atPath: url.path) else { return }
+        let folder = url.deletingLastPathComponent()
+        let name = "\(url.deletingPathExtension().lastPathComponent) (unreadable).\(url.pathExtension)"
+        let free = FileNaming.unoccupied(name) {
+            manager.fileExists(atPath: folder.appendingPathComponent($0).path)
+        }
+        try manager.moveItem(at: url, to: folder.appendingPathComponent(free))
+    }
+
     func save(_ contents: Contents) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let encoder = JSONEncoder()

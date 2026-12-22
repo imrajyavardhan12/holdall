@@ -123,6 +123,75 @@ struct RecentShelfArchiveTests {
         #expect(restored.unavailableCount == 1)
     }
 
+    /// Nothing says for sure whether a file is deleted or only away, so whatever doesn't open stays.
+    @Test(arguments: [false, true])
+    func whatDoesNotOpenStaysInRecent(besideOthers: Bool) throws {
+        let drive = try DiskImage(in: scratch.url)
+        defer { drive.detach() }
+        let onDrive = drive.volume.appendingPathComponent("away.txt")
+        try Data("away".utf8).write(to: onDrive)
+        let deleted = try scratch.makeFile(named: "deleted.txt")
+        let files = (besideOthers ? [try scratch.makeFile(named: "kept.txt")] : []) + [deleted, onDrive]
+        let archive = makeArchive()
+        let shelf = try #require(
+            try archive.archive(items: files.map { ShelfItem(url: $0, origin: .userFile) }))
+        #expect(archive.mountsDrives(for: shelf))
+        try FileManager.default.removeItem(at: deleted)
+        drive.detach()
+
+        let restored = RecentShelfArchive.resolve(shelf, policy: .plain, mounts: false)
+        #expect(restored.items.map(\.url.lastPathComponent) == (besideOthers ? ["kept.txt"] : []))
+        #expect(restored.isOutOfReach == !besideOthers)
+        try archive.didRestore(shelf, restored)
+        let waiting = try #require(archive.shelves.first)
+        #expect(waiting.items.map(\.displayName) == ["deleted.txt", "away.txt"])
+        // Closing the part that opened mustn't overwrite the part that waits.
+        #expect((waiting.id == shelf.id) == !besideOthers)
+        #expect(!archive.mountsDrives(for: waiting))
+
+        try drive.attach()
+        var back = RecentShelfArchive.resolve(waiting, policy: .plain, mounts: false)
+        // For some milliseconds after a drive mounts, macOS may not find a file that is already there.
+        let deadline = Date().addingTimeInterval(5)
+        while back.items.isEmpty, Date() < deadline {
+            usleep(5000)
+            back = RecentShelfArchive.resolve(waiting, policy: .plain, mounts: false)
+        }
+        #expect(back.items.map(\.url.lastPathComponent) == ["away.txt"])
+        try archive.didRestore(waiting, back)
+        #expect(archive.shelves.map { $0.items.map(\.displayName) } == [["deleted.txt"]])
+    }
+
+    /// A server that is off is waited for once, not at every ⌃⌥⌘R. A shelf that opened and closed since starts again.
+    @Test func aDriveThatDidNotAnswerIsNotMountedAgain() throws {
+        let archive = makeArchive()
+        let items = [ShelfItem(url: try scratch.makeFile(named: "a.txt"), origin: .userFile)]
+        let shelf = try #require(try archive.archive(items: items))
+        archive.didNotAnswer(shelf)
+        #expect(!archive.mountsDrives(for: shelf))
+        try archive.didRestore(shelf, RecentShelfArchive.resolve(shelf, policy: .plain, mounts: false))
+        let again = try #require(try archive.archive(id: shelf.id, items: items))
+        #expect(archive.mountsDrives(for: again))
+    }
+
+    /// The file that couldn't be read is kept, and Recent works again.
+    @Test func startingOverSetsTheUnreadableFileAside() throws {
+        let archive = makeArchive()
+        for unreadable in ["{", #"{"version": 9}"#] {
+            try Data(unreadable.utf8).write(to: archiveURL)
+            #expect(throws: (any Error).self) { try archive.load() }
+            try archive.startOver()
+            #expect(archive.shelves.isEmpty)
+            try archive.archive(items: [ShelfItem(url: try scratch.makeFile(named: "a.txt"), origin: .userFile)])
+            try archive.load()
+            #expect(archive.shelves.count == 1)
+        }
+        let folder = archiveURL.deletingLastPathComponent()
+        let kept = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.contains("unreadable") }
+        #expect(Set(try kept.map { try String(contentsOf: $0, encoding: .utf8) }) == ["{", #"{"version": 9}"#])
+    }
+
     @Test func aShelfIsCompleteOnlyWhenEveryItemIsWithinReach() throws {
         // A link reopens a recent shelf only when nothing would be lost (ADR 0016).
         let first = try scratch.makeFile(named: "first.txt")
@@ -394,6 +463,29 @@ struct RecentShelfArchiveTests {
         #expect(archive.shelves.map(\.id) == [closing[1].id, closing[0].id, earlier.id])
         #expect(archive.shelves.first?.items.map(\.id) == [other.id])
         #expect(archive.shelves.first?.label?.name == "Keep")
+    }
+
+    /// Recent has room for `capacity`: the open shelves opened first would be lost, and nothing is written until the
+    /// user agrees to losing that many.
+    @Test func quittingWithMoreShelvesThanRecentKeepsNeedsConsent() throws {
+        let archive = makeArchive(capacity: 2)
+        let item = ShelfItem(url: try scratch.makeFile(named: "a.txt"), origin: .userFile)
+        let known = ArchivedShelf.Item.bookmarks(for: [item], policy: .plain)
+        let closing = (0..<4).map { _ in (id: UUID(), label: ShelfLabel(), items: [item], known: known) }
+        let earlier = try #require(try archive.archive(items: [item]))
+        for consent in [0, 1] {
+            let refusal = #expect(throws: RecentShelfArchive.TooManyShelves.self) {
+                try archive.archiveOnQuit(closing, losing: consent)
+            }
+            #expect(refusal?.excess == 2)
+        }
+        try archive.load()
+        #expect(archive.shelves == [earlier])
+        try archive.archiveOnQuit(closing, losing: 2)
+        #expect(archive.shelves.map(\.id) == [closing[3].id, closing[2].id])
+        // Exactly full is fine: only shelves closed before make way.
+        try archive.archiveOnQuit(Array(closing.prefix(2)))
+        #expect(archive.shelves.map(\.id) == [closing[1].id, closing[0].id])
     }
 
     @Test func aPreparedSaveCannotFallBackToOpeningFilesOrPartiallyReplaceRecent() throws {
