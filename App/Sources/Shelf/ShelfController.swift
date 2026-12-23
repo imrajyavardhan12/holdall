@@ -769,9 +769,10 @@ final class ShelfController {
         }
     }
 
-    /// Reopened without items that couldn't be found: they are still in Recent.
+    /// Reopened without items that couldn't be found: they are still in Recent. Shown for longer than other notices:
+    /// it starts while the shelf is still appearing, and whoever misses it takes the files for lost.
     func reportUnavailable(_ count: Int) {
-        shelfView.showNotice(count == 1 ? "1 file unavailable" : "\(count) files unavailable")
+        shelfView.showNotice(count == 1 ? "1 file unavailable" : "\(count) files unavailable", for: .seconds(8))
     }
 
     /// Makes bookmarks while their files are within reach through this shelf's access.

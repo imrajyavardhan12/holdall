@@ -71,6 +71,30 @@
 
                 coordinator.removeRecent(id: gone.id)
 
+                // One file of two gone: the rest opens, and says so for long enough to be seen.
+                try? Data("Restore check\n".utf8).write(to: file)
+                let partial = await shelf(holding: "Restore check: partial")
+                partial.ingest(.files([file]))
+                try? await Task.sleep(for: .seconds(0.3))
+                partial.close()
+                try? FileManager.default.removeItem(at: file)
+                try? await Task.sleep(for: .seconds(0.5))
+                let before = Set(coordinator.recentShelves.map(\.id))
+                _ = coordinator.restoreRecent(id: partial.id)
+                try? await Task.sleep(for: .seconds(5))
+                let reopened = coordinator.debugOpenShelves.first { $0.id == partial.id }
+                let caption = reopened?.debugShelfView?.debugCaption ?? "none"
+                // What stays behind is a recent shelf of its own.
+                let left = coordinator.recentShelves.filter { !before.contains($0.id) }
+                check(
+                    "one file of two gone",
+                    reopened?.items.count == 1 && caption == "1 file unavailable" && left.count == 1,
+                    "opened=\(reopened?.items.count ?? 0) says so after 5 s=\(caption == "1 file unavailable") left in Recent=\(left.count)"
+                )
+                reopened?.close()
+                try? await Task.sleep(for: .seconds(0.5))
+                for id in left.map(\.id) + [partial.id] { coordinator.removeRecent(id: id) }
+
                 // A link and the user reopening one shelf at once: each resolves on its own, and it opens once.
                 let raced = await shelf(holding: "Restore check: raced")
                 raced.close()
