@@ -65,7 +65,6 @@ Once, in the repository's settings:
 - [ ] Settings › General › Releases: turn on release immutability, so published files can't be swapped.
 - [ ] Settings › Rules: protect `main` (pull request, passing CI) and `v*` tags.
 - [ ] Settings › Security: turn on private vulnerability reporting, which `SECURITY.md` points to.
-- [ ] Replace the status note at the top of the README.
 
 ## With an Apple Developer membership
 
