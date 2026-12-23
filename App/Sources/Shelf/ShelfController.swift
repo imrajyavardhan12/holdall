@@ -15,6 +15,8 @@ final class ShelfController {
 
     /// Called once, after the shelf has closed.
     var onClose: ((ShelfController) -> Void)?
+    /// Called when shared files couldn't be kept.
+    var onUnkept: (() -> Void)?
     /// Called when something a pinned shelf saves changed: its items, label or place on screen.
     var onChange: ((ShelfController) -> Void)?
     /// Called when the user pins (`true`) or unpins the shelf from its menu.
@@ -63,8 +65,8 @@ final class ShelfController {
     private let preferences: Preferences
     private let thumbnails: ThumbnailProvider
     private let itemList: ItemListView
-    /// Makes the bookmarks the shelf's items are saved with, or `nil` when nothing saves shelves.
-    private let bookmarkMaker: BookmarkMaker?
+    /// Makes the bookmarks the shelf's items are saved with.
+    private let bookmarkMaker: BookmarkMaker
     /// Bookmarks made ahead for the shelf's items, off the main thread, so that pinning or closing it doesn't have to
     /// make them all at once, nor read every item's name again each time a pinned shelf is saved: a thousand took most
     /// of a second, during which nothing answered. Pinning, closing and quitting wait for these results.
@@ -123,7 +125,7 @@ final class ShelfController {
         id: UUID = UUID(),
         contents: ShelfContents,
         label: ShelfLabel = ShelfLabel(),
-        bookmarkMaker: BookmarkMaker?,
+        bookmarkMaker: BookmarkMaker,
         appearance: ShelfAppearance,
         docksAtEdges: Bool,
         ingestor: DropIngestor,
@@ -626,6 +628,29 @@ final class ShelfController {
         itemsChanged(bookmarking: replaced)
     }
 
+    /// Closes without the items that can't be saved, once `save` has kept the others: until then they stay on the shelf.
+    func closeAnyway(_ save: () -> Bool) {
+        guard !isClosed else { return }
+        // Something else began meanwhile. Close as usual, which asks again about what can't be saved by then.
+        if actions.isRunning || isPreparingSave { return close() }
+        shelfView.finishRenaming()
+        if save() { finishClose() }
+    }
+
+    /// Shared files Holdall couldn't write: the app they came from may have deleted its copies already.
+    /// The shelf stays to say so, whatever was waiting to close it.
+    private func reportUnkept(_ count: Int) {
+        requests.closeAfter = nil
+        onUnkept?()
+        NSSound.beep()
+        let files = count == 1 ? "1 file" : "\(count) files"
+        if isExpanded {
+            itemList.showReport("Couldn’t keep \(files). The disk may be full.", isError: true)
+        } else {
+            shelfView.showNotice("Couldn’t keep \(files)")
+        }
+    }
+
     private func remove(_ ids: Set<UUID>, recordUndo: Bool = false) {
         let removedCount = contents.remove(ids, recordUndo: recordUndo)
         guard removedCount > 0 else { return }
@@ -744,13 +769,19 @@ final class ShelfController {
         }
     }
 
+    /// Reopened without items that couldn't be found: they are still in Recent. Shown for longer than other notices:
+    /// it starts while the shelf is still appearing, and whoever misses it takes the files for lost.
+    func reportUnavailable(_ count: Int) {
+        shelfView.showNotice(count == 1 ? "1 file unavailable" : "\(count) files unavailable", for: .seconds(8))
+    }
+
     /// Makes bookmarks while their files are within reach through this shelf's access.
     private func bookmarkAhead(_ newItems: [ShelfItem]) {
         // A bookmark made before a move is only a fallback.
         let missing = newItems.filter { bookmarksMadeAhead[$0.id]?.isCurrent(for: $0) != true }
-        guard let bookmarkMaker, !missing.isEmpty else { return }
+        guard !missing.isEmpty else { return }
         let round = UUID()
-        bookmarkingAhead[round] = Task { [weak self] in
+        bookmarkingAhead[round] = Task { [weak self, bookmarkMaker] in
             _ = await bookmarkMaker.bookmarks(for: missing) { made in
                 // Closed: it was saved with what it had, and its access is gone.
                 guard let self, !self.isClosed else { return }
@@ -1168,12 +1199,19 @@ extension ShelfController {
         }
         // Held strongly until it settles (promises and link previews have deadlines): a shelf closed meanwhile then
         // passes what arrives on through `onLateItems`, rather than drop it.
-        // Mixed file drops are already in hand. Wait for their bounded identification before saving,
+        // Mixed file drops and copies are already in hand. Wait for them to be identified or written before saving,
         // but don't wait for promises from another app. Quit skips previews through the shared ingestor.
-        let isFileDrop = if case .files = content { true } else { false }
-        let ingestion = ingestor.ingest(content) { [self] delivered, settles in
+        let isFileDrop: Bool
+        var copyCount = 0
+        switch content {
+        case .files: isFileDrop = true
+        case .copies(let files): (isFileDrop, copyCount) = (true, files.count)
+        default: isFileDrop = false
+        }
+        let ingestion = ingestor.ingest(content) { [self, copyCount] delivered, settles in
             if settles { pendingDeliveries -= 1 }
             add(delivered)
+            if delivered.count < copyCount { reportUnkept(copyCount - delivered.count) }
             if isFileDrop, settles {
                 identifyingDrops -= 1
                 if !isPreparingSave { onSavePrepared?(self) }
@@ -1213,6 +1251,7 @@ extension DroppedContent {
     var kind: String {
         switch self {
         case .files(let urls): "\(urls.count) file(s)"
+        case .copies(let files): "\(files.count) copied file(s)"
         case .promises(let receivers, let fallback): "\(receivers.count) promise(s), fallback: \(fallback != nil)"
         case .image(let image): "inline \(image.type.identifier)"
         case .webLinks(let urls): "\(urls.count) web link(s)"

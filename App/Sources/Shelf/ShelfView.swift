@@ -286,6 +286,7 @@ final class ShelfView: NSView {
         }
 
         var debugPileSummary: String { pileView.debugLayerSummary }
+        var debugCaption: String { captionField.stringValue }
         /// Content previews the pile holds.
         var debugThumbnailCount: Int { made.count }
 
@@ -520,12 +521,12 @@ final class ShelfView: NSView {
     }
 
     /// Shows `text` in place of the caption for a moment, such as "Already on Shelf".
-    func showNotice(_ text: String) {
+    func showNotice(_ text: String, for duration: Duration = .seconds(2)) {
         notice = text
         renderChrome()
         noticeResetTask?.cancel()
         noticeResetTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(for: duration)
             guard let self, !Task.isCancelled else { return }
             notice = nil
             renderChrome()

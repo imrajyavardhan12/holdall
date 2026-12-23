@@ -16,7 +16,7 @@ public final class BlockingIO: Sendable {
     public struct TimedOut: Error {}
 
     // Each limit trades threads against waiting: stuck calls pin up to `limit` threads until they return, and
-    // once that many are stuck every later call waits, even a healthy one. The six total 46, under three
+    // once that many are stuck every later call waits, even a healthy one. The seven total 47, under three
     // quarters of the pool; a new lane, or other code that blocks Dispatch threads, eats into what remains.
 
     /// Folder listings. Ten listings stuck on unresponsive volumes block the next one, even of a local folder.
@@ -40,6 +40,9 @@ public final class BlockingIO: Sendable {
     /// nothing stuck elsewhere may keep them from being saved. Two for the disk, as for any volume, and one for
     /// Holdall's own.
     static let startupBookmarks = BlockingIO(name: "startup-bookmarks", limit: 3)
+    /// Copies of shared files on their way into Holdall's own storage (``SharedFile``), in memory only until then:
+    /// nothing stuck elsewhere may keep them from being written.
+    public static let sharedCopies = BlockingIO(name: "shared-copies", limit: 1)
 
     /// Calls running and calls waiting, first come first served. A list can queue thousands of calls and cancel them
     /// all at once from the main thread, so joining, leaving and taking the next turn each cost O(1) on average.

@@ -18,6 +18,8 @@ public struct InlineImage: Sendable {
 /// The content of a drag or paste, decoded from a pasteboard according to ``DropPlan``.
 public enum DroppedContent {
     case files([URL])
+    /// What is in files that won't last where they are. Never on a drag: the share extension sends it (`SharedFile`).
+    case copies([SharedFile])
     /// File promises to receive. `fallback` is used if a single promise fails or stalls.
     case promises([NSFilePromiseReceiver], fallback: InlineImage?)
     case image(InlineImage)

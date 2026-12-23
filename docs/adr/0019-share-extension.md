@@ -31,8 +31,16 @@ Measured on 2026-11-11 with a throwaway build under its own bundle ID, sharing f
 - A shared file registers as plain text (its contents), a file address and an address, in no fixed order. The same
   request is answered with an address, bytes or a string depending on who shares.
 
-Not measured yet: what Finder, Safari, Photos, Preview and Notes send, whether their files are the originals or
-temporary copies, and whether anything shows on screen during a share. Those need the Share menus of real apps.
+Measured on 2026-12-19, from the Share menus of real apps on macOS 27: Finder sends the original, Safari the page's
+address, and selected text arrives as text. **Photos sends a temporary copy in its own container**
+(`…/com.apple.Photos/Data/tmp/TemporaryItems/ShareKit-Exports/…`). macOS keeps other apps out of that folder whatever
+access the share carried, so the shelf showed no picture, gave nothing to drag out, and couldn't be saved. A sandboxed
+test tool sharing from its own temporary folder showed the same, and showed that the extension itself can read the file.
+In the same runs, one pasteboard item took 255 MB and refused 257 MB, where several items together took 1 GB; and a
+share refused within a few milliseconds was reported to the sharing app as done, where one refused after half a second
+was reported as refused.
+
+Not measured yet: what Preview and Notes send.
 
 ## Decision
 
@@ -42,14 +50,29 @@ temporary copies, and whether anything shows on screen during a share. Those nee
 - **No App Group, no new entitlement.** The extension's only entitlement is the sandbox, which every extension must
   have. An App Group would have meant a new entitlement, a team signature for every build that tests it (and so a
   locked container, ADR 0018), copies in place of originals, and cleaning up shares the app never collected.
+- **A file that won't last, or won't open, where it is goes across whole** (added 2026-12-19). When any shared file is
+  in a temporary folder, a cache, an app's container or a photo library (`SharedFile.needsCopy`, by path), the
+  extension reads the files and puts their contents and names on the pasteboard, in pieces of 64 MB, and the app keeps
+  them in its own storage like any dropped picture. This needs no App Group. It goes through memory, so a share holds
+  at most 500 MB this way. A folder, or more than that, goes as the files themselves where Holdall can read them; from
+  another app's own folder it is refused, with the advice to drag it instead, before anything is read. The share says how
+  large each of its files is: one that arrives with a file or a piece missing is refused whole, never kept cut short.
+  The app reads the pieces once the share is admitted (90 ms for 480 MB) and joins and writes them off the main
+  thread; a file it can't write is counted on the shelf, which stays open, and Holdall running, to say so. Whether a
+  share is copied is decided in `SharedFile.copies(of:)`.
+- **A refusal waits** until half a second after the share began, so that the sharing app hears of it.
 - **One kind of thing per share**, as a drop gives a shelf: the files if there are any, else the first picture, else
   web links (`http` and `https` only), else text. Each item is asked for as a file first, then an address, a picture,
   text, taking the first that gives something a shelf takes (`ShareOffer` in `ShelfCore`, tested).
 - **The extension opens the app first** when it isn't running, behind whatever is in front, waits until it has
   finished launching (ten seconds at most), then sends, trying again for five seconds if the service isn't taken.
-- **One pasteboard, named after the extension, emptied by the app** once it has read it. The system keeps a named
-  pasteboard until someone empties it, and the extension may be ended as soon as it reports done, so the reader does
-  it. Two shares within the same instant could cross; a person sharing can't do that.
+- **A pasteboard for each share, named after the extension, released by the app** once it has read it
+  (`SharePasteboard`). The system keeps a named pasteboard until someone releases it, and the extension may be ended as
+  soon as it reports done, so the reader does it. The extension releases it when the share failed. All shares used one pasteboard until 2026-12-20. Two could cross on it,
+  above all while the app was still opening: two processes writing and reading one pasteboard gave a share the other's
+  files, or only some of its own.
+- **The extension writes only once the app is running.** Ended in the moment between writing and the app's reading, it
+  leaves what was shared with the system until the user logs out; waiting for the app keeps that moment short.
 - **A share is limited as any service is** (5 in 10 seconds, ADR 0017). Any app can send a pasteboard by that name,
   so the name can't be what lifts the limit, and a person choosing Share doesn't come near it.
 - **Files Holdall can only read are bookmarked for reading** (`BookmarkPolicy.bookmark(for:)`): the usual bookmark is

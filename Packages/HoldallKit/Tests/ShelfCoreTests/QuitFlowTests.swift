@@ -76,4 +76,22 @@ struct QuitFlowTests {
         var flow = QuitFlow()
         #expect(flow.chose(.cancel, about: .missingItems) == .cancel)
     }
+
+    @Test func aLostFileStopsAQuitUntilTheUserAcceptsLosingFiles() {
+        var flow = QuitFlow()
+        #expect(flow.stopsForLostFiles)
+        _ = flow.chose(.quit, about: .writeFailed)
+        #expect(flow.stopsForLostFiles)
+        _ = flow.chose(.quit, about: .missingItems)
+        #expect(!flow.stopsForLostFiles)
+        _ = flow.chose(.retry, about: .writeFailed)
+        #expect(flow.stopsForLostFiles)
+    }
+
+    @Test func consentToLosingSomeShelvesIsNoneToLosingMore() {
+        var flow = QuitFlow()
+        #expect(flow.chose(.quit, about: .tooManyShelves(1)) == .carryOn)
+        #expect(flow.next(isPreparing: false, hasArrivals: false) == .save(accepting: [.tooManyShelves(1)]))
+        #expect(flow.stopsForLostFiles)
+    }
 }

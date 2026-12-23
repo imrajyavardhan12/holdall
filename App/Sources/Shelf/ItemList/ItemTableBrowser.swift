@@ -8,13 +8,6 @@ final class ItemTableBrowser: NSScrollView, ItemBrowser {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        drawsBackground = false
-        hasVerticalScroller = true
-        autohidesScrollers = true
-        scrollerStyle = .overlay
-        automaticallyAdjustsContentInsets = false
-        contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: 8, right: 0)
-
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("Item"))
         column.resizingMask = .autoresizingMask
         tableView.addTableColumn(column)
@@ -34,7 +27,7 @@ final class ItemTableBrowser: NSScrollView, ItemBrowser {
         tableView.setDraggingSourceOperationMask(ItemDragOperations.mask(for: .withinApplication), forLocal: true)
         tableView.browser = self
         documentView = tableView
-        observeVisibleRect(self, calling: #selector(visibleRectDidChange))
+        setUpAsBrowser(calling: #selector(visibleRectDidChange))
     }
 
     @objc private func visibleRectDidChange(_ notification: Notification) {

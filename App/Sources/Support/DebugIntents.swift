@@ -29,11 +29,7 @@
                 try? await Task.sleep(for: .seconds(0.5))
                 let visible = NSScreen.main?.visibleFrame ?? .zero
 
-                @MainActor func check(_ what: String, _ passed: Bool, _ detail: String = "") {
-                    Log.app.notice(
-                        "Intent check \(passed ? "ok" : "UNEXPECTED", privacy: .public) \(what, privacy: .public) \(detail, privacy: .public)"
-                    )
-                }
+                let check = DebugCheck(name: "Intent")
                 @MainActor func newest() -> ShelfController? { coordinator.debugOpenShelves.last }
                 @MainActor func opened() -> Int { coordinator.debugOpenShelves.count }
                 @MainActor func message(of action: () async throws -> Void) async -> String? {

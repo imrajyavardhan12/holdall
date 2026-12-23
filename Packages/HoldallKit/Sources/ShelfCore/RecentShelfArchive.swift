@@ -132,7 +132,10 @@ extension ArchivedShelf.Item {
 /// A shelf item's bookmark and name, made ahead of the shelf being saved (`ArchivedShelf.Item.bookmarks`).
 public struct ItemBookmark: Equatable, Sendable {
     /// Closing would lose an item that has no usable bookmark.
-    public struct NotPrepared: Error {}
+    public struct NotPrepared: Error {
+        /// The items that can't be saved.
+        public let items: Set<UUID>
+    }
 
     /// Where the item's file was when this was made. A save takes the name from here only while the item is still
     /// there: one renamed since has its name read again.
@@ -167,9 +170,8 @@ public struct RestoredShelf: Sendable {
     public var unavailableCount: Int { unavailableItems.count }
     /// Whether every saved item is within reach, so reopening loses nothing.
     public var isComplete: Bool { unavailableItems.isEmpty && !items.isEmpty }
-    /// Whether it holds nothing but moved files whose new place couldn't be bookmarked, none of them found: there is
-    /// nothing to open, yet it stays in Recent (`RecentShelfArchive.didRestore`).
-    public var isOutOfReach: Bool { items.isEmpty && unavailableItems.allSatisfy { $0.movedTo != nil } }
+    /// Whether there is nothing to open: a recent shelf then stays in Recent (`RecentShelfArchive.didRestore`).
+    public var isOutOfReach: Bool { items.isEmpty }
     /// Fresh bookmarks for items whose bookmark resolved but is stale (the file moved): saving them keeps the item
     /// findable.
     public let refreshedItems: [ArchivedShelf.Item]
@@ -237,49 +239,45 @@ public struct RestoredShelf: Sendable {
 /// before it shows in memory, so a failed save changes nothing: cleanup trusts `referencedFiles`, and a shelf still
 /// on disk must keep its files.
 public final class RecentShelfArchive {
-    private struct Envelope: Codable {
-        static let currentVersion = 1
-        var version: Int
+    private struct Contents: Codable {
+        var version = 1
         var shelves: [ArchivedShelf]
     }
 
-    public enum ArchiveError: Error {
-        case unsupportedVersion(Int)
+    /// Quitting with more shelves open than Recent keeps would lose the ones opened first.
+    public struct TooManyShelves: Error {
+        public let excess: Int
     }
 
-    public let fileURL: URL
+    public static let defaultCapacity = 20
+
+    private let file: VersionedFile<Contents>
     public let capacity: Int
     private let policy: BookmarkPolicy
     public private(set) var shelves: [ArchivedShelf] = []
+    /// Shelves in Recent whose drive was out of reach when last asked for, since launch.
+    private var outOfReach: Set<UUID> = []
 
-    public init(fileURL: URL, capacity: Int = 20, policy: BookmarkPolicy) {
+    public init(fileURL: URL, capacity: Int = defaultCapacity, policy: BookmarkPolicy) {
         precondition(capacity > 0)
-        self.fileURL = fileURL
+        file = VersionedFile(url: fileURL, writesDatesAsText: true)
         self.capacity = capacity
         self.policy = policy
     }
 
     /// Archive under Application Support, using security-scoped bookmarks.
-    public static func applicationDefault(fileManager: FileManager = .default) throws -> RecentShelfArchive {
-        let support = try fileManager.url(
-            for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true
-        )
-        return RecentShelfArchive(
-            fileURL: support.appendingPathComponent("RecentShelves.json"), policy: .securityScoped
-        )
+    public static func applicationDefault() throws -> RecentShelfArchive {
+        RecentShelfArchive(fileURL: try .inApplicationSupport("RecentShelves.json"), policy: .securityScoped)
     }
 
-    /// Loads the archive from disk. A missing file is an empty archive.
     public func load() throws {
-        guard FileManager.default.fileExists(atPath: fileURL.path) else {
-            shelves = []
-            return
-        }
-        let envelope = try Self.decoder.decode(Envelope.self, from: Data(contentsOf: fileURL))
-        guard envelope.version == Envelope.currentVersion else {
-            throw ArchiveError.unsupportedVersion(envelope.version)
-        }
-        shelves = envelope.shelves
+        shelves = try file.load()?.shelves ?? []
+    }
+
+    /// Gives up on a file that failed to load, keeping it beside the new one under another name.
+    public func startOver() throws {
+        try file.setAside()
+        shelves = []
     }
 
     /// Saves a closing shelf. Items that can no longer be bookmarked are skipped.
@@ -293,11 +291,17 @@ public final class RecentShelfArchive {
         id: UUID = UUID(), items: [ShelfItem], label: ShelfLabel = ShelfLabel(), closedAt: Date = Date(),
         known: [UUID: ItemBookmark] = [:], preparedOnly: Bool = false
     ) throws -> ArchivedShelf? {
-        let archivedItems = items.compactMap {
-            ArchivedShelf.Item.saving($0, known: known, policy: preparedOnly ? nil : policy)
+        var saved: [ArchivedShelf.Item] = []
+        var unsaved: Set<UUID> = []
+        for item in items {
+            if let archived = ArchivedShelf.Item.saving(item, known: known, policy: preparedOnly ? nil : policy) {
+                saved.append(archived)
+            } else {
+                unsaved.insert(item.id)
+            }
         }
-        if preparedOnly, archivedItems.count != items.count { throw ItemBookmark.NotPrepared() }
-        return try archive(id: id, saved: archivedItems, label: label, closedAt: closedAt)
+        if preparedOnly, !unsaved.isEmpty { throw ItemBookmark.NotPrepared(items: unsaved) }
+        return try archive(id: id, saved: saved, label: label, closedAt: closedAt)
     }
 
     @discardableResult
@@ -326,17 +330,22 @@ public final class RecentShelfArchive {
 
     /// One atomic write, newest shelf first. Cancel must not leave a still-open shelf in Recent.
     /// Only explicit permission to quit without unsaved items allows dropping a missing bookmark.
+    /// - Parameter accepted: How many shelves the user agreed to lose. More than that throws `TooManyShelves`.
     public func archiveOnQuit(
         _ closing: [(id: UUID, label: ShelfLabel, items: [ShelfItem], known: [UUID: ItemBookmark])],
-        skippingUnprepared: Bool = false
+        skippingUnprepared: Bool = false, losing accepted: Int = 0
     ) throws {
         let now = Date()
         let entries = try closing.reversed().compactMap { shelf -> ArchivedShelf? in
             let saved = shelf.items.compactMap { ArchivedShelf.Item.saving($0, known: shelf.known, policy: nil) }
-            if !skippingUnprepared, saved.count != shelf.items.count { throw ItemBookmark.NotPrepared() }
+            if !skippingUnprepared, saved.count != shelf.items.count {
+                throw ItemBookmark.NotPrepared(items: Set(shelf.items.map(\.id)).subtracting(saved.compactMap(\.id)))
+            }
             guard !saved.isEmpty else { return nil }
             return Self.entry(id: shelf.id, saved: saved, label: shelf.label, closedAt: now)
         }
+        let excess = entries.count - capacity
+        if excess > accepted { throw TooManyShelves(excess: excess) }
         try prepend(entries)
     }
 
@@ -368,18 +377,28 @@ public final class RecentShelfArchive {
         shelves.first { !passed.contains($0.id) }
     }
 
-    /// A failed move fallback isn't a deletion. Keep it in Recent without duplicating any items now open.
+    /// What opened leaves Recent. What didn't stays, whatever the reason: nothing says for sure whether a file is
+    /// deleted, or on a drive, in a folder or with a cloud service that is away (ADR 0024).
     public func didRestore(_ shelf: ArchivedShelf, _ restored: RestoredShelf) throws {
-        let waiting = restored.unavailableItems.filter { $0.movedTo != nil }
-        guard let index = shelves.firstIndex(of: shelf), !restored.isOutOfReach else { return }
-        if waiting.isEmpty { return try remove(id: shelf.id) }
+        guard let index = shelves.firstIndex(of: shelf) else { return }
+        guard !restored.isOutOfReach else { return didNotAnswer(shelf) }
+        if restored.unavailableItems.isEmpty { return try remove(id: shelf.id) }
         var next = shelves
         // The open shelf keeps its ID for late arrivals and its next close.
         next[index] = ArchivedShelf(
-            id: restored.items.isEmpty ? shelf.id : UUID(), closedAt: shelf.closedAt, items: waiting, label: shelf.label
-        )
+            id: UUID(), closedAt: shelf.closedAt, items: restored.unavailableItems, label: shelf.label)
         try save(next)
+        didNotAnswer(next[index])
     }
+
+    /// Remembers that a shelf's drive couldn't be reached, or took too long.
+    public func didNotAnswer(_ shelf: ArchivedShelf) {
+        outOfReach.insert(shelf.id)
+    }
+
+    /// Whether "Reopen Last Shelf" mounts drives for this shelf: once, or a server that is off would hold up every
+    /// ⌃⌥⌘R. A shelf asked for by name always does.
+    public func mountsDrives(for shelf: ArchivedShelf) -> Bool { !outOfReach.contains(shelf.id) }
 
     public func remove(id: UUID) throws {
         try save(shelves.filter { $0.id != id })
@@ -421,23 +440,8 @@ public final class RecentShelfArchive {
 
     /// Writes `next`, then makes it the archive's shelves.
     private func save(_ next: [ArchivedShelf]) throws {
-        try FileManager.default.createDirectory(
-            at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true
-        )
-        let envelope = Envelope(version: Envelope.currentVersion, shelves: next)
-        try Self.encoder.encode(envelope).write(to: fileURL, options: .atomic)
+        try file.save(Contents(shelves: next))
         shelves = next
+        outOfReach.formIntersection(next.map(\.id))
     }
-
-    private static let encoder: JSONEncoder = {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        return encoder
-    }()
-
-    private static let decoder: JSONDecoder = {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return decoder
-    }()
 }

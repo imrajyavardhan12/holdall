@@ -44,17 +44,16 @@ Built. Two checks need doing by hand before it counts as done, marked below.
 - [x] `holdall://` links: open, reopen and show shelves, add text and web links; Copy Link for pinned shelves (ADR 0016)
 - [x] "Add to Holdall Shelf" in the Services menu: files, text, links and images (ADR 0017)
 - [x] Shortcuts actions: new, add (files, folders, text, pictures), add links, show pinned, reopen, close all (ADR 0018)
-- [x] "Holdall" in the Share menu: files, pictures, links and text (ADR 0019). Checked with scripted shares; shares
-  from Finder, Safari, Photos and selected text still need a pass by hand
+- [x] "Holdall" in the Share menu: files, pictures, links and text (ADR 0019). Checked with scripted shares and
+  by hand from Finder, Safari, Photos and selected text
 - [x] Watched folders with rules (name, extension, kind, size, screenshot); each fills a pinned shelf of its own (ADR 0020)
-- [x] Screenshot shelf: "Watch Screenshots…" in Settings › Folders (ADR 0020). A real screenshot and a real browser
-  download still need a check by hand
+- [x] Screenshot shelf: "Watch Screenshots…" in Settings › Folders (ADR 0020)
 
 ## v0.4 — Actions
 
 - [x] Command palette over shelf items (⌘K), and an Actions submenu in the item and shelf menus (ADR 0021)
-- [x] Files: compress (zip), copy/move to a saved folder, move to Trash, copy path/text (ADR 0021). Moving real
-  files to the Trash, and Put Back, still need a check by hand
+- [x] Files: compress (zip), copy/move to a saved folder, move to Trash, copy path/text (ADR 0021).
+  Finder doesn't always offer Put Back for files an app moved to the Trash
 - [x] Files: batch rename (Holdall-created items, with live preview)
 - [x] Image: convert (PNG, JPEG, HEIC), to PDF, strip metadata, extract text (OCR), resize presets, shrink (JPEG)
 - Image: stitch

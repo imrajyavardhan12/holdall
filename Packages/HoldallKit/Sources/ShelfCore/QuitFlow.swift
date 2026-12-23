@@ -3,7 +3,11 @@
 ///
 /// Nothing is undone or stopped before the app is sure to quit: any question may still be answered with Cancel.
 public struct QuitFlow: Sendable {
-    public enum Problem: Sendable { case missingItems, writeFailed, fileAction }
+    public enum Problem: Hashable, Sendable {
+        case missingItems, writeFailed, fileAction
+        /// This many open shelves are more than Recent keeps.
+        case tooManyShelves(Int)
+    }
     public enum Choice: Sendable { case retry, cancel, quit }
 
     /// How long to wait for what is being prepared.
@@ -34,6 +38,10 @@ public struct QuitFlow: Sendable {
     private var patience: Patience? = .full
 
     public init() {}
+
+    /// Whether a file that turns out to be lost while quitting waits calls the quit off, so that the shelf can say so. Not
+    /// once the user chose to quit without what is missing.
+    public var stopsForLostFiles: Bool { !accepted.contains(.missingItems) }
 
     public mutating func runOutOfPatience() { patience = nil }
 

@@ -88,12 +88,19 @@ protocol ItemBrowser: NSView {
 }
 
 extension NSScrollView {
-    /// Has `selector` called on `observer` whenever other content may come into view: scrolling, or resizing.
-    func observeVisibleRect(_ observer: Any, calling selector: Selector) {
+    /// What both browsers are as scroll views. `selector` is called on them whenever other content may come into view:
+    /// scrolling, or resizing.
+    func setUpAsBrowser(calling selector: Selector) {
+        drawsBackground = false
+        hasVerticalScroller = true
+        autohidesScrollers = true
+        scrollerStyle = .overlay
+        automaticallyAdjustsContentInsets = false
+        contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: 8, right: 0)
         contentView.postsBoundsChangedNotifications = true
         contentView.postsFrameChangedNotifications = true
         for name in [NSView.boundsDidChangeNotification, NSView.frameDidChangeNotification] {
-            NotificationCenter.default.addObserver(observer, selector: selector, name: name, object: contentView)
+            NotificationCenter.default.addObserver(self, selector: selector, name: name, object: contentView)
         }
     }
 }

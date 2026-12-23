@@ -34,19 +34,7 @@
             var destination: URL { root.appendingPathComponent("Destination") }
             var bin: URL { root.appendingPathComponent("Bin") }
 
-            func check(_ what: String, _ passed: Bool, _ detail: String) {
-                Log.app.notice(
-                    "Actions check \(passed ? "ok" : "UNEXPECTED", privacy: .public) \(what, privacy: .public): \(detail, privacy: .public)"
-                )
-            }
-
-            func wait(seconds: Double, until done: () -> Bool) async -> Bool {
-                for _ in 0..<Int(seconds * 20) {
-                    if done() { return true }
-                    try? await Task.sleep(for: .seconds(0.05))
-                }
-                return done()
-            }
+            let check = DebugCheck(name: "Actions")
 
             func contents(of folder: URL) -> [String] {
                 ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted()
@@ -63,7 +51,7 @@
             /// Runs `action` on the named items and waits for it to end.
             func run(_ action: ShelfAction, on names: [String], of shelf: ShelfController) async {
                 shelf.debugActions.run(action, on: targets(shelf, named: names))
-                _ = await wait(seconds: 60) { !shelf.debugActions.isRunning }
+                _ = await DebugCheck.wait(seconds: 60) { !shelf.debugActions.isRunning }
             }
 
             func makeFixtures() throws {
@@ -112,7 +100,7 @@
                 let shelf = coordinator.openShelf(
                     holding: .files(names.map { root.appendingPathComponent($0) }), at: nil)
                 shelf.ingest(.text("Hello palette"))
-                let arrived = await wait(seconds: 5) { shelf.items.count == names.count + 1 }
+                let arrived = await DebugCheck.wait(seconds: 5) { shelf.items.count == names.count + 1 }
                 check("the shelf holds the files and a text", arrived, "\(shelf.items.count) item(s)")
                 guard let textName = shelf.items.first(where: { $0.origin == .materialized })?.url.lastPathComponent
                 else { return }
@@ -203,7 +191,7 @@
                 check(
                     "Esc stops once; a second Esc does what Esc otherwise does", firstStop && !secondStop,
                     "first \(firstStop), second \(secondStop)")
-                let ended = await wait(seconds: 5) { !shelf.debugActions.isRunning }
+                let ended = await DebugCheck.wait(seconds: 5) { !shelf.debugActions.isRunning }
                 // Cleanup only removes, so anything new is what the stopped archive left.
                 let leftovers = itemDirectories().subtracting(directoriesBefore)
                 check(
@@ -310,7 +298,7 @@
                 if pdfs.count >= 2 {
                     let pdfTargets = pdfs.prefix(2).map { ActionRunner.Target(url: $0.url, item: $0) }
                     shelf.debugActions.run(.mergePDFs, on: pdfTargets)
-                    _ = await wait(seconds: 30) { !shelf.debugActions.isRunning }
+                    _ = await DebugCheck.wait(seconds: 30) { !shelf.debugActions.isRunning }
                     let merged = shelf.items.last {
                         $0.origin == .materialized && $0.url.pathExtension.lowercased() == "pdf"
                             && !pdfs.contains($0)

@@ -108,18 +108,7 @@ final class SavedFolders: ObservableObject {
         }
         let bookmark = folder.bookmark
         let opened = try? await BlockingIO.fileSystem.run(until: .now + .seconds(20)) {
-            () -> (SecurityScopedAccess, Data?)? in
-            let policy = BookmarkPolicy.securityScoped
-            var stale = false
-            guard
-                let url = try? URL(
-                    resolvingBookmarkData: bookmark, options: policy.resolutionOptions, relativeTo: nil,
-                    bookmarkDataIsStale: &stale),
-                url.pathComponents.allSatisfy({ $0 != ".Trash" && $0 != ".Trashes" })
-            else { return nil }
-            let access = SecurityScopedAccess(url: url)
-            guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-            return (access, stale ? policy.bookmark(for: url) : nil)
+            SecurityScopedAccess.reopening(folder: bookmark)
         }
         guard let opened else {
             Log.actions.notice("Saved folder \(id, privacy: .public) can't be reached")

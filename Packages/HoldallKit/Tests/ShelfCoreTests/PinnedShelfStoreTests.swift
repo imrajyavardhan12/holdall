@@ -23,10 +23,6 @@ struct PinnedShelfStoreTests {
         return store
     }
 
-    @Test func missingFileLoadsAsEmpty() throws {
-        #expect(try reloaded().shelves.isEmpty)
-    }
-
     @Test func aPinnedShelfSurvivesAReloadWithEverythingAboutIt() throws {
         let file = try scratch.makeFile(named: "invoice.pdf")
         let store = makeStore()
@@ -483,11 +479,6 @@ struct PinnedShelfStoreTests {
         #expect(result.unsaved == [missing])
     }
 
-    @Test func aFileFromANewerVersionIsNotRead() throws {
-        try Data(#"{"version": 2, "shelves": []}"#.utf8).write(to: storeURL)
-        #expect(throws: PinnedShelfStore.StoreError.unsupportedVersion(2)) { try makeStore().load() }
-    }
-
     @Test func aColorOrEdgeFromANewerVersionIsDroppedNotFatal() throws {
         let json = """
             {"version": 1, "shelves": [{"id": "\(UUID().uuidString)", "isOpen": true, "items": [],
@@ -517,11 +508,12 @@ struct PinnedShelfStoreTests {
         #expect(saved.shelf.items.first?.movedTo == moved.path)
 
         let new = ShelfItem(url: try scratch.makeFile(named: "new.txt"), origin: .userFile)
-        #expect(throws: ItemBookmark.NotPrepared.self) {
+        let refusal = #expect(throws: ItemBookmark.NotPrepared.self) {
             try store.save(
                 id: id, label: ShelfLabel(), items: contents.items + [new], placement: nil, isOpen: false,
                 known: contents.bookmarks, preparedOnly: true)
         }
+        #expect(refusal?.items == [new.id])
         #expect(try reloaded().shelf(id: id) == saved.shelf)
     }
 

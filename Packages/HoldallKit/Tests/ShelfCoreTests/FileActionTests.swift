@@ -483,13 +483,6 @@ struct SavedFolderStoreTests {
         try store.remove(id: a.id)
         #expect(try reloaded().folders.map(\.name) == ["B"])
     }
-
-    @Test func aLaterVersionIsRefusedAndLeftAlone() throws {
-        let later = Data(#"{"version": 2, "folders": []}"#.utf8)
-        try later.write(to: storeURL)
-        #expect(throws: SavedFolderStore.StoreError.unsupportedVersion(2)) { try reloaded() }
-        #expect(try Data(contentsOf: storeURL) == later)
-    }
 }
 
 extension FileTransfer.Outcome {

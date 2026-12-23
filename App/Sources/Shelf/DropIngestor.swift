@@ -61,6 +61,24 @@ final class DropIngestor {
                     deliver(identified ?? byPath(), true)
                 }
                 return Ingestion(immediate: [], pendingCount: 1)
+            case .copies(let files):
+                let storage = storage
+                Task {
+                    var stored: [ShelfItem] = []
+                    for file in files {
+                        do {
+                            let item = try await BlockingIO.sharedCopies.runToEnd { _ in
+                                ShelfItem(reading: try storage.store(file), origin: .materialized)
+                            }
+                            stored.append(item)
+                        } catch {
+                            Log.shelf.error("Could not store a shared file: \(error.logCode, privacy: .public)")
+                        }
+                    }
+                    // The shelf says how many are missing (`ShelfController.ingest`).
+                    deliver(stored, true)
+                }
+                return Ingestion(immediate: [], pendingCount: 1)
             case .promises(let receivers, let fallback):
                 // One folder for the whole drop: AppKit requires every receiver of a drag to write to the same place.
                 let destination = Result { try storage.makeItemDirectory() }

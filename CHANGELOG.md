@@ -4,37 +4,52 @@ All notable changes to Holdall are documented here. Versions before 0.4.0 were m
 
 ## [Unreleased]
 
-### Added
-- **Batch Rename with live preview** for Holdall-created shelf items: Replace Text (case-insensitive or case-sensitive), Add Text (prefix or suffix before extension), and sequential Format numbering with automatic zero-padding and atomic same-folder swap/chain handling.
-- **Image actions**: Resize presets (`50%`, `1920 px`, `1280 px`), Shrink Image (JPEG), Convert to PNG/JPEG/HEIC, Strip Metadata (EXIF/GPS), Extract Text (OCR), and Images to PDF.
-- **PDF actions**: Merge PDFs and Password-Protect PDF (non-destructive encrypted copies).
-- **In-shelf instant filter (`⌘F`)** from collapsed or expanded shelves with layered `Esc` navigation.
-- **Move to New Shelf** action transferring selected items, security-scoped access tokens, warm bookmarks, and known link keys onto a new shelf.
-- **Shelf ergonomics**: Undo last item removal (`⌘Z`) with quiet status hints, paste onto shelf (`⌘V`), copy all (`⌘C`), edge docking shortcuts (`⌘←` / `⌘→`), label-tinted drop rings and hover highlights, sort options, and menu-bar icon drop target.
-- **Accessibility & onboarding**: Live Increase Contrast and Reduce Transparency backdrop support, VoiceOver parity in grid/list views and collapsed shelf custom actions, Welcome window, and About window.
-- **CI Release check**: GitHub Actions now verifies both Debug and Release builds alongside strict formatting lint and unit tests.
-- **Downloads**: Releases come as a disk image for Apple silicon and Intel, and "Check for Updates…" in the menu opens the newest one.
+## [0.4.0] - 2026-12-15
 
-### Performance & Reliability
-- **Sub-20ms large-shelf responsiveness**: Kept warm security-scoped bookmarks across restored shelves, switched shelf archives to compact JSON, animated incremental grid/list diffs (`ListDiff`) respecting Reduce Motion, and eliminated main-thread disk/UTF-16 scans on 1,000-item drops and table refreshes.
-- **Hung-volume resilience**: Hardened volume backoff, off-screen/on-screen read promotion, dead-drive open guards, and non-blocking scroll retries (ADR 0022).
-- **Recent Shelves safety**: Added confirmation prompt before clearing Recent Shelves.
-- **Saving never freezes the app**: Closing, pinning and quitting wait for files in the background (ADR 0024). Closing right after dropping 1,000 files no longer stalls Holdall for most of a second.
-- **Quitting asks before it loses anything**: When some files are unavailable or shelves can't be written, Holdall offers Retry, Cancel and Quit Anyway, and Cancel leaves every shelf open.
-- **One bad file no longer affects the rest**: A file that is missing or on a drive that stopped answering is the only one left out of a save, on pinned shelves too.
+This is the first version of Holdall you can download without building it yourself. During a drag, give the
+pointer a quick shake. Leave your files on the shelf, switch apps, then drag them out when you're ready.
 
-### Fixed
-- Moved files stay on their shelf when their new location can't be reached, after undo and repeated moves too, and a different file in the old place is never taken for them.
-- Files that arrive after their shelf closed are kept even while a network drive is stuck.
-- Reopen Last Shelf passes over a shelf whose files are out of reach instead of stopping at it.
-- Quitting right after dropping files together with a link file keeps them all.
-- Quit waits for files sent to a hidden pinned shelf. If the shelf can't open, the files go to a new shelf.
-- Quitting during a link preview keeps the link. Quitting during Move, Rename or Trash waits for the result.
-- Reopening a shelf keeps distinct link files accepted from a slow drive even if they point to the same page.
-- Showing a pinned shelf while it is still saving cancels the pending hide.
-- Watched folders retry unreadable files and keep making progress through large batches on slow drives.
-- A shelf returns to its own width when its list closes, and docks flush with the screen edge again.
-- Copy Text no longer crashes on a very large text file that starts with a byte-order mark.
+### Try it with a few photos
+
+1. Drop the photos onto a shelf and double-click it to see the grid.
+2. Press **⌘K** and choose **Resize to 50%** to make smaller copies.
+3. Select the copies and use **⌘K → Images to PDF**. Select the PDF, press **Return** to rename it, then drag it into your message.
+
+### What's new
+
+- **Work with files in place.** Use **⌘F** to filter a shelf, sort its items, or move a selection to a new shelf.
+  Paste with **⌘V**, copy with **⌘C**, and undo an accidental removal with **⌘Z**.
+- **Rename a batch.** Preview names before replacing text, adding a prefix or suffix, or numbering files.
+  Rename is limited to files Holdall created.
+- **Prepare images and PDFs.** Resize, shrink or convert images, strip metadata, extract text, combine images
+  into a PDF, merge PDFs or password-protect a copy. These actions leave the originals alone.
+- **Keep a shelf handy.** Drop onto the menu bar icon or dock a collapsed shelf with **⌘←** or **⌘→**.
+  The grid and list support VoiceOver, Increase Contrast and Reduce Transparency.
+- **Check for Updates…** opens the latest GitHub release in your browser. Updates are manual.
+
+### Saving and recovery
+
+- Holdall prepares files for saving in the background so you can keep working during a large drop.
+  Watched folders retry unreadable files and keep making progress through large batches.
+- Quitting during a preview keeps the link. Holdall waits for Move, Rename and Trash to finish before saving
+  file locations. If a save fails, you can retry, cancel or quit without all your changes.
+- Reopening preserves distinct link files even when they point to the same page. If you show a pinned
+  shelf again while it's saving, it stays open when the save finishes.
+- A shelf with a file that can no longer be reached can be closed. Holdall asks first and keeps the other files.
+- Files that can't be found when a recent shelf reopens, such as those on a disconnected drive, stay in Recent Shelves
+  until they are back or you remove them.
+- Quitting with more than 20 unpinned shelves open asks first, as Holdall keeps 20.
+- If Holdall can't read its recent shelves, the menu says so and lets you start over.
+- Photos shared from the Photos app through the Share menu keep their preview and can be dragged out again.
+- Clearing Recent Shelves now asks for confirmation. The shelf returns to its original width when its list
+  closes, and Copy Text handles large text files that begin with a byte-order mark.
+
+### Known limitations
+
+- If you choose **Quit Anyway** while a pinned shelf is still waiting to hide, it may appear again at the next launch.
+- Finder may not offer **Put Back** for files moved to the Trash from Holdall, because macOS doesn't always record where
+  they came from. Drag them out of the Trash instead.
+- Dragging attachments out of Mail, and macOS 14, haven't been tested by hand.
 
 ## [v0.3] — More Ways In
 

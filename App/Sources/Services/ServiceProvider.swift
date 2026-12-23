@@ -9,10 +9,10 @@ import ShelfCore
 final class ServiceProvider: NSObject {
     /// The `NSMessage` this build's `Info.plist` declares for the service.
     static let message = "addToShelf"
-    /// The pasteboard the share extension sends (ADR 0019), named after the extension. Any app could send one by
-    /// this name, so a share is limited as every service is.
-    static let sharePasteboard = NSPasteboard.Name("\(Bundle.main.bundleIdentifier ?? "").Share")
-    static let shareRefusalType = NSPasteboard.PasteboardType("\(sharePasteboard.rawValue).refused")
+    /// The share extension's bundle ID (ADR 0019). Any app could send a pasteboard named as the extension's are, so a
+    /// share is limited as every service is.
+    static let shareExtension = "\(Bundle.main.bundleIdentifier ?? "").Share"
+    static let shares = SharePasteboard(extensionID: shareExtension)
 
     /// What became of a service request, for the log.
     enum Outcome: CustomStringConvertible {
@@ -47,12 +47,16 @@ final class ServiceProvider: NSObject {
     @discardableResult
     func receive(_ pasteboard: NSPasteboard) -> Outcome {
         let outcome = open(pasteboard)
-        let shared = pasteboard.name == Self.sharePasteboard
-        // The share extension's pasteboard is kept by the system until someone empties it, and what it held is on a
-        // shelf now, or refused: then the reason is left for the extension, which tells the app that shared.
+        let shared = Self.shares.isShare(pasteboard)
+        // The system keeps a share's pasteboard until someone lets go of it, and the extension may have ended by now.
+        // Refused, it is left holding the reason for the extension, which tells the app that shared.
         if shared {
-            pasteboard.clearContents()
-            if case .refused(let reason) = outcome { pasteboard.setString(reason, forType: Self.shareRefusalType) }
+            if case .refused(let reason) = outcome {
+                pasteboard.clearContents()
+                pasteboard.setString(reason, forType: Self.shares.refusalType)
+            } else {
+                pasteboard.releaseGlobally()
+            }
         }
         Log.services.notice(
             "\(shared ? "Share" : "Service", privacy: .public) \(outcome.description, privacy: .public)")
@@ -62,11 +66,19 @@ final class ServiceProvider: NSObject {
     private func open(_ pasteboard: NSPasteboard) -> Outcome {
         // Read first: a service that sent nothing a shelf takes doesn't count against the limit. Not a drag, so a
         // promise on it would never be answered.
-        guard let content = DroppedContent.read(from: pasteboard, includingPromises: false) else {
-            return .refused("nothing a shelf takes")
-        }
+        let holdsCopies = Self.shares.isShare(pasteboard) && SharedFile.areOn(pasteboard)
+        let dropped = holdsCopies ? nil : DroppedContent.read(from: pasteboard, includingPromises: false)
+        guard holdsCopies || dropped != nil else { return .refused("nothing a shelf takes") }
         guard limiter.admit(at: ProcessInfo.processInfo.systemUptime) else {
             return .refused("more than \(limiter.limit) services in \(Int(limiter.window)) s")
+        }
+        let content: DroppedContent
+        if let dropped {
+            content = dropped
+        } else {
+            // Up to 500 MB: only once it is admitted.
+            guard let copies = try? SharedFile.read(from: pasteboard) else { return .refused("part of it was missing") }
+            content = .copies(copies)
         }
         coordinator.openShelf(holding: content, at: nil)
         return .opened(content.kind)

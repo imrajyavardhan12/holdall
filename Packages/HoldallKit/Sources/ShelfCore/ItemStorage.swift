@@ -64,6 +64,23 @@ public struct ItemStorage: Sendable {
         try write(data, named: Self.sanitizedFileName(name, fallback: "File"))
     }
 
+    /// Writes a shared file piece by piece. One that can't be written whole leaves nothing behind.
+    public func store(_ file: SharedFile) throws -> URL {
+        let directory = try makeItemDirectory()
+        let url = directory.appendingPathComponent(
+            Self.sanitizedFileName(file.name, fallback: "File"), isDirectory: false)
+        do {
+            try Data().write(to: url)
+            let handle = try FileHandle(forWritingTo: url)
+            defer { try? handle.close() }
+            for piece in file.pieces { try handle.write(contentsOf: piece) }
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            throw error
+        }
+        return url
+    }
+
     /// Copies a file or folder that won't last where it is.
     public func store(copyOf source: URL, named name: String) throws -> URL {
         let url = try makeItemDirectory().appendingPathComponent(Self.sanitizedFileName(name, fallback: "File"))

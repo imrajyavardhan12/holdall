@@ -23,11 +23,7 @@
                     try? await Task.sleep(for: .seconds(0.3))
                     return shelf
                 }
-                @MainActor func check(_ step: String, _ passed: Bool, _ detail: String) {
-                    Log.app.notice(
-                        "Restore check \(passed ? "ok" : "UNEXPECTED", privacy: .public) \(step, privacy: .public): \(detail, privacy: .public)"
-                    )
-                }
+                let check = DebugCheck(name: "Restore")
 
                 // Two presses in a row reopen the two most recent shelves, not one twice.
                 let first = await shelf(holding: "Restore check: first")
@@ -56,7 +52,7 @@
                 check(
                     "menu, asked twice", asked == (true, true) && copies == 1, "started=\(asked) open copies=\(copies)")
 
-                // A shelf whose only file is gone: nothing to reopen, so it beeps, and it leaves Recent as before.
+                // A shelf whose only file is gone: nothing to reopen, so it beeps, and stays in Recent.
                 let file = FileManager.default.temporaryDirectory.appendingPathComponent("Restore check.txt")
                 try? Data("Restore check\n".utf8).write(to: file)
                 let gone = coordinator.openShelf(at: center)
@@ -70,8 +66,34 @@
                 let goneOpen = coordinator.debugOpenShelves.contains { $0.id == gone.id }
                 let goneRecent = coordinator.recentShelves.contains { $0.id == gone.id }
                 check(
-                    "file gone", goneStarted && !goneOpen && !goneRecent,
+                    "file gone", goneStarted && !goneOpen && goneRecent,
                     "started=\(goneStarted) opened=\(goneOpen) still in Recent=\(goneRecent)")
+
+                coordinator.removeRecent(id: gone.id)
+
+                // One file of two gone: the rest opens, and says so for long enough to be seen.
+                try? Data("Restore check\n".utf8).write(to: file)
+                let partial = await shelf(holding: "Restore check: partial")
+                partial.ingest(.files([file]))
+                try? await Task.sleep(for: .seconds(0.3))
+                partial.close()
+                try? FileManager.default.removeItem(at: file)
+                try? await Task.sleep(for: .seconds(0.5))
+                let before = Set(coordinator.recentShelves.map(\.id))
+                _ = coordinator.restoreRecent(id: partial.id)
+                try? await Task.sleep(for: .seconds(5))
+                let reopened = coordinator.debugOpenShelves.first { $0.id == partial.id }
+                let caption = reopened?.debugShelfView?.debugCaption ?? "none"
+                // What stays behind is a recent shelf of its own.
+                let left = coordinator.recentShelves.filter { !before.contains($0.id) }
+                check(
+                    "one file of two gone",
+                    reopened?.items.count == 1 && caption == "1 file unavailable" && left.count == 1,
+                    "opened=\(reopened?.items.count ?? 0) says so after 5 s=\(caption == "1 file unavailable") left in Recent=\(left.count)"
+                )
+                reopened?.close()
+                try? await Task.sleep(for: .seconds(0.5))
+                for id in left.map(\.id) + [partial.id] { coordinator.removeRecent(id: id) }
 
                 // A link and the user reopening one shelf at once: each resolves on its own, and it opens once.
                 let raced = await shelf(holding: "Restore check: raced")
@@ -152,7 +174,7 @@
 
         /// The real quit path with scripted choices and scratch stores, not the user's shelves or a modal alert.
         @MainActor
-        private static func checkQuit(at center: CGPoint, check: (String, Bool, String) -> Void) async throws {
+        private static func checkQuit(at center: CGPoint, check: DebugCheck) async throws {
             let fm = FileManager.default
             let root = fm.temporaryDirectory.appendingPathComponent("QuitCheck-\(UUID().uuidString)")
             let folder = root.appendingPathComponent("Recent")
@@ -295,7 +317,7 @@
 
         /// A shelf whose only file was moved out of reach stays in Recent, first. The shelves under it still reopen.
         @MainActor
-        private static func checkStuckShelves(at center: CGPoint, check: (String, Bool, String) -> Void) async throws {
+        private static func checkStuckShelves(at center: CGPoint, check: DebugCheck) async throws {
             let fm = FileManager.default
             let root = fm.temporaryDirectory.appendingPathComponent("StuckCheck-\(UUID().uuidString)")
             try fm.createDirectory(at: root, withIntermediateDirectories: true)
@@ -358,6 +380,19 @@
             let reply = forgetful.requestQuit { _ in }
             check(
                 "quits without asking when Recent didn't load", reply == .terminateNow && asked == 0, "asked=\(asked)")
+            // Started over, it keeps shelves again, those already open included.
+            let unreadable = root.appendingPathComponent("unreadable.json")
+            try Data("{".utf8).write(to: unreadable)
+            let fresh = RecentShelfArchive(fileURL: unreadable, policy: .securityScoped)
+            let kept = forgetful.openShelf(holding: .files([file]), at: center)
+            let startedOver = forgetful.startRecentOver(fresh)
+            await settle { !kept.isPreparingSave }
+            kept.close()
+            await settle { kept.isClosed }
+            check(
+                "keeps shelves once Recent is started over",
+                startedOver && forgetful.remembersShelves && fresh.shelves.map(\.id) == [kept.id],
+                "in Recent=\(fresh.shelves.count)")
             forgetful.closeAll()
         }
     }

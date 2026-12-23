@@ -69,3 +69,21 @@ public final class SecurityScopedAccess: Sendable {
         }
     }
 }
+
+extension SecurityScopedAccess {
+    /// Opens a folder the user chose earlier, with a new bookmark when its old one is stale. `nil` when it can't be
+    /// found. In the Trash (`.Trashes` on other volumes) is as good as gone. Blocks on a drive that doesn't answer.
+    public static func reopening(folder bookmark: Data) -> (access: SecurityScopedAccess, freshBookmark: Data?)? {
+        let policy = BookmarkPolicy.securityScoped
+        var isStale = false
+        guard
+            let url = try? URL(
+                resolvingBookmarkData: bookmark, options: policy.resolutionOptions, relativeTo: nil,
+                bookmarkDataIsStale: &isStale),
+            url.pathComponents.allSatisfy({ $0 != ".Trash" && $0 != ".Trashes" })
+        else { return nil }
+        let access = SecurityScopedAccess(url: url)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return (access, isStale ? policy.bookmark(for: url) : nil)
+    }
+}
