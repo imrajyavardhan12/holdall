@@ -10,17 +10,18 @@ struct ImageNamingTests {
         ImageNaming.suggestedName(promisedName: promised, imageHTML: html, pageURL: page.flatMap(URL.init(string:)))
     }
 
-    /// What Brave offers for a picture in a post on X (recorded 2026-10-16): the alt text is X's placeholder.
+    /// What Brave offers for a picture in a post on X (recorded 2026-10-16, with the picture's ID made up): the alt
+    /// text is X's placeholder.
     private let postOnX = """
         <meta http-equiv="Content-Type" content="text/html;charset=UTF-8"><img alt="Image" draggable="true" \
-        class="css-9pa8cd" src="https://pbs.twimg.com/media/HUuCz69bgAAQrZl?format=jpg&amp;name=small">
+        class="css-9pa8cd" src="https://pbs.twimg.com/media/GExAmpLe12AAbCd?format=jpg&amp;name=small">
         """
 
     @Test func picturesFromXAreNamedLikeTheirSourceFile() {
-        let suggested = name(html: postOnX, page: "https://x.com/fayazara/status/2110924793570902112/photo/1")
-        #expect(suggested == "HUuCz69bgAAQrZl")
+        let suggested = name(html: postOnX, page: "https://x.com/someone/status/1234567890/photo/1")
+        #expect(suggested == "GExAmpLe12AAbCd")
         // The same name Safari gives when it saves the picture, with the extension of the bytes.
-        #expect(ItemStorage.imageFileName(suggestedName: suggested, type: .jpeg) == "HUuCz69bgAAQrZl.jpeg")
+        #expect(ItemStorage.imageFileName(suggestedName: suggested, type: .jpeg) == "GExAmpLe12AAbCd.jpeg")
     }
 
     @Test func aNameTheSourceSuggestsWins() {

@@ -20,7 +20,7 @@ Built. Two checks need doing by hand before it counts as done, marked below.
 - [x] Item pile: newest in front, older items fanned at alternating angles, photo-card previews, drop-in spring
 - [x] Drop feedback: animated accent ring with glow, pile lift, "Drop to Add" caption, flash on drop
 - [x] Count badge, hover-only close button, fade in/out, dimmed pile while dragging out; Reduce Motion respected
-- [ ] Manual QA pass on real drags (Finder ✅, Safari ✅, Brave ✅, Photos, Mail)
+- [ ] Manual QA pass on real drags (Finder ✅, Safari ✅, Brave ✅, Photos ✅, Mail)
 - [ ] Verify quarantine attributes on materialized files never trigger Gatekeeper prompts when opened
   (debug build on macOS 27, 2026-10-22: the sandbox quarantines every file Holdall writes, and a quarantined
   `.webloc` and `.txt` open without a prompt; ADR 0007 lists what is still to check, including a downloaded

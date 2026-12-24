@@ -12,3 +12,4 @@ xcuserdata/
 # Private, never committed
 research/
 CLAUDE.local.md
+.claude/settings.local.json
