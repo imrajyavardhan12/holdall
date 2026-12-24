@@ -24,9 +24,9 @@ Measured on 2026-11-25 with a throwaway sandboxed build under its own bundle ID,
 - **Screenshots are marked.** macOS writes the Spotlight attribute `kMDItemIsScreenCapture` (a property list `true`)
   on each screenshot it saves. It is an extended attribute, readable wherever the file is. A screenshot's name is in
   the user's language and its folder can be changed, so the mark is what tells one apart.
-- Not measured: real downloads from Safari and other browsers, and a real screenshot as macOS writes it (this terminal
-  can't take one). Browsers' partial names (`.download`, `.crdownload`, `.part`) are public behaviour. The checks write
-  files the same ways, but the first real ones are a hand check.
+- Not measured: real downloads from Safari and other browsers, and a real screenshot as macOS writes it. Browsers'
+  partial names (`.download`, `.crdownload`, `.part`) are public behaviour. The checks write files the same ways, but
+  the first real ones are a hand check.
 
 ## Decision
 

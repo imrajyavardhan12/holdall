@@ -38,7 +38,7 @@ target that is always there, with no gesture to learn and nothing taking up room
     such drags for the shake, and now reports their positions and their end (`DragActivationMonitor`, tested).
   - Only a rest opens it, and only right under the notch: opening for any drag nearby would put the zone over the
     top of the window below and catch drops meant for it (a Safari tab, a toolbar), so the drop the user meant would
-    not happen. The user chose this over opening for any nearby drag, and over opening only at the notch.
+    not happen. Opening only at the notch itself was considered too, and turned down.
   - The zone also opens when a drag comes over the panel itself (a drag from a shelf, which the monitor doesn't see).
     It stays open while either is so, and closes once neither is.
 - **A drop** is read as any drop is (`DroppedContent`): files, promises, images, links, text. It opens a new shelf

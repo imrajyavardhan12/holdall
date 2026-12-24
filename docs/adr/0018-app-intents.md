@@ -102,8 +102,7 @@ All run without opening a window of Holdall's own, and none needs a setting.
   which is also the way back if a signature misbehaves.
 - **Debug builds stay ad-hoc**, so their folder stays readable for the snapshot and other QA checks. They run each action's
   `perform` in-process (below), which needs no team.
-- **The Debug folder the trial already locked is replaced:** the user deletes it in Finder, or Debug builds move to a new
-  bundle ID (ADR 0008) if Finder can't.
+- **The Debug folder the trial already locked is left behind:** Debug builds moved to a new bundle ID (ADR 0008).
 - **End-to-end Shortcuts checks use a signed test copy with a bundle ID of its own** (`make qa-signed`). Its folder is
   locked from the start, but there is nothing in it to inspect: logs still work.
 - Releases are still signed with Developer ID (ADR 0002), which has a team.
@@ -114,7 +113,7 @@ All run without opening a window of Holdall's own, and none needs a setting.
   path that worked. Before that, `make install` copies its data folder once to `~/Library/Application Support/Holdall
   Backups`, if it can still be read, and always says what happened; a copy that fails stops the install, under a
   `.partial` name that is then removed. If the new signature misbehaves, installing ad-hoc gets the app back with its shelves.
-- From then on the terminal can't read the installed copy's folder, and neither can a script or an agent working from it.
+- From then on the terminal can't read the installed copy's folder, and neither can a script run from it.
   Logs and the app itself are unaffected. Giving the terminal Full Disk Access may allow reads; that isn't tested and is
   the user's choice, and no feature depends on it (ADR 0002).
 - `codesign` asks for the keychain's permission to use the signing key; "Always Allow" stops it asking at every install.
@@ -123,8 +122,8 @@ All run without opening a window of Holdall's own, and none needs a setting.
   automation goes away then. `shortcuts run` with no `-i` waits on standard input if it is open, so scripts give it
   `</dev/null`: that, not Holdall or the system, was what stalled runs during testing.
 - The installed login item is checked by hand after the first signed install, and turned on again if macOS dropped it.
-- The Apple Development certificate on this Mac expires on February 22, 2027. Renewing it keeps the team, so the folder
-  should stay usable; that isn't tested. Moving to Developer ID later may ask about the folder once more.
+- An Apple Development certificate expires after a year. Renewing it keeps the team, so the folder should stay usable;
+  that isn't tested. Moving to Developer ID later may ask about the folder once more.
 - QA: `-HoldallDebugIntents YES` runs each action's `perform` in the app, with files, folders, text, a pinned shelf by
   id and by name, and refusals, and logs `Intent check` lines. End to end, `Scripts/qa/shortcuts.py` writes signed
   shortcuts that call each action; the user imports them once, then `shortcuts run "Holdall QA …"` drives them.

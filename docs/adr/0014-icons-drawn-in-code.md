@@ -12,7 +12,6 @@ or a binary file only one person can edit. The artwork must also be Holdall's ow
 
 - **The motif** is the shelf's own: a small fanned pile of cards. The front card stands straight and shows a picture
   above two lines of text; the cards behind it tilt in alternate directions. It sits on warm amber, lighter at the top.
-  The user chose the motif and the colour.
 - **The app icon is drawn by a script**, `Scripts/icon/render.swift` (CoreGraphics, no dependencies), into the asset
   catalog's icon set (`App/Assets.xcassets/AppIcon.appiconset`) with `make icon`. The script is the source: the PNGs
   are its output and are committed, so a build needs nothing but Xcode.
