@@ -41,6 +41,10 @@ person publishes it. Why it works this way: [ADR 0025](adr/0025-releases-without
 
 5. **Publish** the draft on GitHub. Nobody can see it before that.
 
+6. **Update the Homebrew cask.** In [homebrew-tap](https://github.com/imrajyavardhan12/homebrew-tap), set `version` and
+   `sha256` in `Casks/holdall.rb`, the latter from the release's `SHA256SUMS`, and push. Then
+   `brew audit --cask --online imrajyavardhan12/tap/holdall` checks the download against it.
+
 The copy you use every day can stay on `make install`, which also has Shortcuts actions.
 
 ## When something goes wrong
@@ -76,4 +80,5 @@ Then, in this order, each tried on a draft before it is published:
    staple the ticket. In `verify.sh`, expect that authority instead of `adhoc`, and add `spctl` and `stapler validate`.
 3. Check that an existing copy's shelves survive the change of signature (ADR 0018), starting from a backup.
 4. Remove the System Settings steps from the README, `Scripts/release/install-notes.md` and the disk image.
-5. Decide on Sparkle in an ADR, with the sandbox exceptions it needs, and offer a Homebrew cask.
+5. Decide on Sparkle in an ADR, with the sandbox exceptions it needs, and offer the cask to
+   Homebrew's own list.
