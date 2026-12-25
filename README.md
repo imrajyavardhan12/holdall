@@ -12,15 +12,21 @@ Holdall is free and open source, and needs no special permissions.
 ## Install
 
 1. Download the `.dmg` from [Releases](https://github.com/imrajyavardhan12/holdall/releases/latest), open it, and drag
-   Holdall onto Applications. It runs on Apple silicon and Intel.
+   Holdall onto Applications. It runs on Apple silicon and Intel. Or, with [Homebrew](https://brew.sh):
+
+   ```sh
+   brew install --cask imrajyavardhan12/tap/holdall
+   ```
+
 2. Open Holdall. The first time, and after each update, macOS says it could not verify it: Holdall isn't notarized by
    Apple, which needs a paid developer account. Click **Done**, open **System Settings › Privacy & Security**, scroll
    down, and click **Open Anyway** next to Holdall.
 3. Drag any file, shake the pointer, and drop the file on the shelf that appears.
 
 Every release is built by GitHub from this repository, and you can check that yours was: see [SECURITY.md](SECURITY.md).
-Holdall doesn't update itself; **Check for Updates…** in its menu opens the newest release. Shortcuts actions don't work
-in the download yet, only in a copy you build and sign yourself (`make install`).
+Holdall doesn't update itself; **Check for Updates…** in its menu opens the newest release, and `brew upgrade` installs
+it if you used Homebrew. Shortcuts actions don't work in the download yet, only in a copy you build and sign yourself
+(`make install`).
 
 ## Features
 

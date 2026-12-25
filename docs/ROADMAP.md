@@ -68,6 +68,8 @@ Built. Two checks need doing by hand before it counts as done, marked below.
 ## v1.0 — Release
 
 - [x] Release pipeline: universal disk image, built, checked and drafted by GitHub from a tag (ADR 0025)
-- Signed with Developer ID, notarized DMG, Sparkle auto-updates, Homebrew cask (needs a paid Apple membership)
+- [x] Homebrew cask, in a tap of our own
+- Signed with Developer ID, notarized DMG, Sparkle auto-updates, Homebrew's own cask list (need a paid Apple
+  membership)
 - Onboarding, localization, accessibility audit
 - On-device shelf naming with Apple Intelligence (macOS 26+, metadata only, opt-in)
