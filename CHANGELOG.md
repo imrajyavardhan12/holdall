@@ -4,7 +4,7 @@ All notable changes to Holdall are documented here. Versions before 0.4.0 were m
 
 ## [Unreleased]
 
-## [0.4.0] - 2026-12-24
+## [0.4.0] - 2026-12-25
 
 This is the first version of Holdall you can download without building it yourself. During a drag, give the
 pointer a quick shake. Leave your files on the shelf, switch apps, then drag them out when you're ready.
