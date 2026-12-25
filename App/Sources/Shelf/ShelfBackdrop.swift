@@ -66,6 +66,9 @@ final class ShelfBackdrop {
         let glass = NSGlassEffectView()
         glass.cornerRadius = cornerRadius
         glass.wantsLayer = true
+        // For the Increase Contrast outline, which the layer draws: the glass's own radius doesn't round it.
+        glass.layer?.cornerRadius = cornerRadius
+        glass.layer?.cornerCurve = .circular
         return ShelfBackdrop(
             view: glass,
             drawsOwnShadow: true,

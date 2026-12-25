@@ -59,12 +59,12 @@ The copy you use every day can stay on `make install`, which also has Shortcuts 
 
 ## Before the first release
 
-Once, in the repository's settings:
+Once, in the repository's settings (done on 2026-12-24):
 
-- [ ] Make the repository public. Downloads and attestations need it, and it can't really be undone.
-- [ ] Settings › General › Releases: turn on release immutability, so published files can't be swapped.
-- [ ] Settings › Rules: protect `main` (pull request, passing CI) and `v*` tags.
-- [ ] Settings › Security: turn on private vulnerability reporting, which `SECURITY.md` points to.
+- [x] Make the repository public. Downloads and attestations need it, and it can't really be undone.
+- [x] Settings › General › Releases: turn on release immutability, so published files can't be swapped.
+- [x] Settings › Rules: protect `main` (pull request, passing CI) and `v*` tags.
+- [x] Settings › Security: turn on private vulnerability reporting, which `SECURITY.md` points to.
 
 ## With an Apple Developer membership
 

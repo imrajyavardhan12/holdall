@@ -3,8 +3,8 @@
     import ShelfCore
 
     /// QA hook, Debug builds only: exercises shelf UX features end to end — welcome suppression, undo removal (⌘Z),
-    /// clipboard paste (⌘V), list sorting, inline filter (⌘F), and menu-bar icon click/drop — and logs `UX check ok`
-    /// or `UNEXPECTED` lines.
+    /// clipboard paste (⌘V), list sorting, inline filter (⌘F), the shelf's rounded outline, and menu-bar icon
+    /// click/drop — and logs `UX check ok` or `UNEXPECTED` lines.
     ///
     ///     open HoldallDebug.app --args -HoldallDebugUX YES
     @MainActor
@@ -75,7 +75,9 @@
                     "items \(countBeforePaste)→\(shelf.items.count)")
 
                 // 4. List sorting & inline ⌘F filter.
+                checkOutline(of: shelf, "closed")
                 shelf.expand()
+                checkOutline(of: shelf, "open")
                 let list = shelf.debugItemList
                 let savedSort = list.sort
                 list.sort = .name
@@ -104,6 +106,7 @@
                 check(
                     "closing the list restores the shelf's size", size == ShelfController.size,
                     "\(Int(size.width))x\(Int(size.height))")
+                checkOutline(of: shelf, "closed again")
                 shelf.close()
 
                 // 5. Menu-bar icon overlay, menu rebuild, and drop-to-open-shelf.
@@ -122,6 +125,13 @@
                     openAfterDrop == openBeforeDrop + 1 && droppedShelf?.items.count == 1,
                     "open \(openBeforeDrop)→\(openAfterDrop)")
                 droppedShelf?.close()
+            }
+
+            /// Nothing shows outside the shelf's rounded corners. The snapshots can't tell: they paint a stand-in for
+            /// the glass, which only the window server draws.
+            private func checkOutline(of shelf: ShelfController, _ state: String) {
+                let outline = shelf.debugShelfView?.debugOutline
+                check("rounded outline, list \(state)", outline?.isRounded == true, outline?.summary ?? "no shelf")
             }
         }
     }

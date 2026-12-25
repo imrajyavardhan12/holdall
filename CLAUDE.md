@@ -118,8 +118,8 @@ Open-source macOS drag-and-drop shelf app. Swift 6 + AppKit, sandboxed, macOS 14
   Move to Trash goes to a folder of the check's own (`ActionRunner.trash`), never the user's Trash. The snapshot run
   renders the palette (`palette-*.png`).
 - Shelf UX: `-HoldallDebugUX YES` checks welcome-window suppression during debug launches, undo removal (⌘Z), clipboard
-  paste (⌘V), list sorting, inline filter (⌘F), and menu-bar icon drop/menu rebuild, logging `UX check ok` or
-  `UNEXPECTED` lines.
+  paste (⌘V), list sorting, inline filter (⌘F), that the shelf is cut to its rounded shape (snapshots don't draw the
+  glass, so they can't show it), and menu-bar icon drop/menu rebuild, logging `UX check ok` or `UNEXPECTED` lines.
 - Snapshot, drop, dock-check, pin-check, link, service, share, watch, actions, hung, restore, late, promise, memory and intent runs leave the installed copy running.
   `make run`, and drag and shake tests, need it quit: it would open shelves for the same shakes. For tests, quit it
   normally (`make quit-installed`) so its shelves are archived, and relaunch it afterwards

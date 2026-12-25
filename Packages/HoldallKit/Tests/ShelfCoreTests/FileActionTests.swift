@@ -253,6 +253,27 @@ struct ArchiverTests {
         #expect(FileManager.default.fileExists(atPath: one.path))
     }
 
+    /// Archives `items` and stops once `hasBegun`, returning when the work has ended. A machine that stalls can finish
+    /// the archive before the stop lands, which shows nothing about stopping: that attempt is made again.
+    private func stopPartWay(_ items: [URL], to archive: URL, once hasBegun: () -> Bool) async throws {
+        let staging = staging
+        for _ in 0..<3 {
+            let task = Task { try await Archiver.archive(items, to: archive, staging: staging) }
+            try await waitUntil(before: .now + .seconds(60), "archiving never began") {
+                hasBegun() || FileManager.default.fileExists(atPath: archive.path)
+            }
+            task.cancel()
+            switch await task.result {
+            case .failure(let error):
+                #expect(error is CancellationError)
+                return
+            case .success:
+                try FileManager.default.removeItem(at: archive)
+            }
+        }
+        Issue.record("The archive was finished every time, though it was stopped")
+    }
+
     @Test func stoppingPartWayLeavesNothing() async throws {
         // A large sparse file takes `ditto` seconds to read and costs no disk.
         let big = scratch.url.appendingPathComponent("big.bin")
@@ -261,11 +282,7 @@ struct ArchiverTests {
         try handle.truncate(atOffset: 8_000_000_000)
         try handle.close()
         let archive = scratch.url.appendingPathComponent("big.zip")
-        let staging = staging
-        let task = Task { try await Archiver.archive([big], to: archive, staging: staging) }
-        try await waitUntil("ditto never started writing") { FileManager.default.fileExists(atPath: archive.path) }
-        task.cancel()
-        await #expect(throws: CancellationError.self) { try await task.value }
+        try await stopPartWay([big], to: archive) { FileManager.default.fileExists(atPath: archive.path) }
         #expect(!FileManager.default.fileExists(atPath: archive.path))
     }
 
@@ -277,13 +294,9 @@ struct ArchiverTests {
             try Data("\(number)".utf8).write(to: big.appendingPathComponent("\(number).txt"))
         }
         let archive = scratch.url.appendingPathComponent("Archive.zip")
-        let staging = staging
-        let task = Task { try await Archiver.archive([a, big], to: archive, staging: staging) }
-        try await waitUntil("staging never began") {
+        try await stopPartWay([a, big], to: archive) {
             FileManager.default.fileExists(atPath: staging.appendingPathComponent("a.txt").path)
         }
-        task.cancel()
-        await #expect(throws: CancellationError.self) { try await task.value }
         // Gone by the time it returned, not later.
         #expect(!FileManager.default.fileExists(atPath: staging.path))
         #expect(!FileManager.default.fileExists(atPath: archive.path))
