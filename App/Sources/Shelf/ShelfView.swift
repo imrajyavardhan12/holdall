@@ -285,6 +285,21 @@ final class ShelfView: NSView {
             }
         }
 
+        /// Whether the shelf is cut to its rounded shape, and its outline and shadow follow it.
+        var debugOutline: (isRounded: Bool, summary: String) {
+            // Before Liquid Glass, the blurred backdrop cuts itself and the window draws the shadow.
+            let cut = backdrop.drawsOwnShadow ? layer : backdrop.view.layer
+            guard let cut, let surface = backdrop.view.layer else { return (false, "no layer") }
+            let isRounded =
+                cut.masksToBounds && cut.cornerRadius == Self.cornerRadius && surface.cornerRadius == cut.cornerRadius
+                && surface.cornerCurve == cut.cornerCurve && window?.hasShadow == !backdrop.drawsOwnShadow
+            return (
+                isRounded,
+                "cut=\(cut.masksToBounds) radius=\(cut.cornerRadius) outline=\(surface.cornerRadius) "
+                    + "curve=\(cut.cornerCurve.rawValue)/\(surface.cornerCurve.rawValue) shadow=\(window?.hasShadow == true)"
+            )
+        }
+
         var debugPileSummary: String { pileView.debugLayerSummary }
         var debugCaption: String { captionField.stringValue }
         /// Content previews the pile holds.
@@ -397,6 +412,13 @@ final class ShelfView: NSView {
 
     private func configureSubviews() {
         wantsLayer = true
+        if backdrop.drawsOwnShadow {
+            // The glass draws a shadow while its window is key. The window is exactly the shelf's size, so only bits of
+            // it would show, as a square behind the round corners. The glass's corners are circular, not continuous.
+            clipsToBounds = true
+            layer?.cornerRadius = Self.cornerRadius
+            layer?.cornerCurve = .circular
+        }
         content.wantsLayer = true
 
         emptyStateView.image = NSImage(systemSymbolName: "tray.and.arrow.down", accessibilityDescription: nil)?
