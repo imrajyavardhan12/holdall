@@ -81,10 +81,18 @@ public struct ItemStorage: Sendable {
         return url
     }
 
-    /// Copies a file or folder that won't last where it is.
-    public func store(copyOf source: URL, named name: String) throws -> URL {
-        let url = try makeItemDirectory().appendingPathComponent(Self.sanitizedFileName(name, fallback: "File"))
-        try FileManager.default.copyItem(at: source, to: url)
+    /// Copies a file or folder that won't last where it is, under a name it was sent with, else its own as it is. One that
+    /// can't be copied whole leaves nothing behind.
+    public func store(copyOf source: URL, named name: String? = nil) throws -> URL {
+        let directory = try makeItemDirectory()
+        let url = directory.appendingPathComponent(
+            name.map { Self.sanitizedFileName($0, fallback: "File") } ?? source.lastPathComponent)
+        do {
+            try FileManager.default.copyItem(at: source, to: url)
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            throw error
+        }
         return url
     }
 

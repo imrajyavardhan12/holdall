@@ -37,17 +37,17 @@ public enum ShortcutFiles {
         return URL(fileURLWithPath: "/" + url.path.dropFirst(noFollowPrefix.count))
     }
 
-    /// Whether a file lives where it won't last: Shortcuts' own storage, or the system's temporary folders.
+    /// Whether a file lives where it won't last: Shortcuts' own storage, or the system's temporary folders. `/tmp` counts
+    /// here, unlike for a drop (`DroppedFiles.isTemporary`): a shortcut's steps put files there, not a person.
     public static func isTemporary(path: String) -> Bool {
         let shortcutsStorage = [
             "/Library/Group Containers/group.com.apple.shortcuts",
             "/Library/Group Containers/group.is.workflow.shortcuts",
             "/Library/Containers/com.apple.shortcuts", "/Library/Containers/com.apple.WorkflowKit",
         ]
-        let temporaryFolders = [
-            "/tmp/", "/private/tmp/", "/var/tmp/", "/private/var/tmp/", "/var/folders/", "/private/var/folders/",
-        ]
-        return shortcutsStorage.contains { path.contains($0) } || temporaryFolders.contains { path.hasPrefix($0) }
+        let sharedFolders = ["/tmp/", "/private/tmp/", "/var/tmp/", "/private/var/tmp/"]
+        return DroppedFiles.isTemporary(URL(fileURLWithPath: path)) || shortcutsStorage.contains { path.contains($0) }
+            || sharedFolders.contains { path.hasPrefix($0) }
     }
 
     /// The web links among `urls`: a shelf holds no other kind of address, as with a drop.

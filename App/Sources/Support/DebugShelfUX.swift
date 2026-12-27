@@ -3,8 +3,8 @@
     import ShelfCore
 
     /// QA hook, Debug builds only: exercises shelf UX features end to end — welcome suppression, undo removal (⌘Z),
-    /// clipboard paste (⌘V), list sorting, inline filter (⌘F), the shelf's rounded outline, and menu-bar icon
-    /// click/drop — and logs `UX check ok` or `UNEXPECTED` lines.
+    /// clipboard paste (⌘V), list sorting, inline filter (⌘F), the shelf's rounded outline, menu-bar icon click/drop,
+    /// and a dropped file that macOS then deletes — and logs `UX check ok` or `UNEXPECTED` lines.
     ///
     ///     open HoldallDebug.app --args -HoldallDebugUX YES
     @MainActor
@@ -125,6 +125,46 @@
                     openAfterDrop == openBeforeDrop + 1 && droppedShelf?.items.count == 1,
                     "open \(openBeforeDrop)→\(openAfterDrop)")
                 droppedShelf?.close()
+
+                await checkTemporaryFile()
+            }
+
+            /// 6. A file dropped from macOS's temporary folder, as a screenshot's floating preview is, outlives it. The
+            /// cache folder is there too, and is the one part of it a sandboxed app is given: its own temporary folder is
+            /// in its container.
+            private func checkTemporaryFile() async {
+                let name = "a dropped file outlives macOS's temporary folder"
+                var path = [CChar](repeating: 0, count: Int(PATH_MAX))
+                guard confstr(_CS_DARWIN_USER_CACHE_DIR, &path, path.count) > 1 else {
+                    check(name, false, "no temporary folder")
+                    return
+                }
+                let folder = URL(fileURLWithFileSystemRepresentation: path, isDirectory: true, relativeTo: nil)
+                    .appendingPathComponent("UXCheck-\(UUID().uuidString)", isDirectory: true)
+                defer { try? FileManager.default.removeItem(at: folder) }
+                let file = folder.appendingPathComponent("Screenshot.txt")
+                guard DroppedFiles.isTemporary(file) else {
+                    check(name, false, "the check's own file isn't in a temporary folder")
+                    return
+                }
+                do {
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    try Data("screenshot".utf8).write(to: file)
+                } catch {
+                    check(name, false, error.logCode)
+                    return
+                }
+                let shelf = coordinator.openShelf(holding: .files([file]), at: nil)
+                try? await Task.sleep(for: .seconds(0.5))
+                try? FileManager.default.removeItem(at: folder)
+                let item = shelf.items.first
+                let contents = item.flatMap { try? String(contentsOf: $0.url, encoding: .utf8) }
+                check(
+                    name,
+                    shelf.items.count == 1 && contents == "screenshot"
+                        && item?.url.lastPathComponent == "Screenshot.txt" && item?.origin == .materialized,
+                    "items=\(shelf.items.count), readable=\(contents != nil), kept=\(item?.origin == .materialized)")
+                shelf.close()
             }
 
             /// Nothing shows outside the shelf's rounded corners. The snapshots can't tell: they paint a stand-in for

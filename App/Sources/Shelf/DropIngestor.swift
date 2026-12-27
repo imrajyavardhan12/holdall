@@ -46,19 +46,20 @@ final class DropIngestor {
         do {
             switch content {
             case .files(let urls):
-                let byPath = { urls.map { ShelfItem(url: $0, origin: .userFile) } }
-                guard urls.contains(where: ShelfItem.isLinkFile) else {
-                    return Ingestion(immediate: byPath(), pendingCount: 0)
+                guard DroppedFiles.needReading(urls) else {
+                    return Ingestion(immediate: urls.map { ShelfItem(url: $0, origin: .userFile) }, pendingCount: 0)
                 }
-                // Deliver a mixed drop in order. If a volume stops answering, keep the files by path.
+                let storage = storage
                 Task {
-                    let identified = try? await BlockingIO.fileSystem.run(until: .now + .seconds(3)) {
+                    let taken = await DroppedFiles.take(urls, into: storage) { url in
                         #if DEBUG
-                            urls.forEach(DebugHangingVolume.pause(reading:))
+                            DebugHangingVolume.pause(reading: url)
                         #endif
-                        return urls.map { ShelfItem(reading: $0, origin: .userFile) }
                     }
-                    deliver(identified ?? byPath(), true)
+                    for error in taken.copyFailures {
+                        Log.shelf.error("Could not keep a temporary file: \(error.logCode, privacy: .public)")
+                    }
+                    deliver(taken.items, true)
                 }
                 return Ingestion(immediate: [], pendingCount: 1)
             case .copies(let files):
