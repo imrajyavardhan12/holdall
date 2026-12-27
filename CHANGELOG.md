@@ -4,6 +4,9 @@ All notable changes to Holdall are documented here. Versions before 0.4.0 were m
 
 ## [Unreleased]
 
+- A screenshot dragged straight from its floating preview stays on the shelf. macOS keeps only a temporary file of it,
+  which could disappear, so Holdall now keeps a copy.
+
 ## [0.4.0] - 2026-12-25
 
 This is the first version of Holdall you can download without building it yourself. During a drag, give the

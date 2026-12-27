@@ -40,8 +40,8 @@ public final class BlockingIO: Sendable {
     /// nothing stuck elsewhere may keep them from being saved. Two for the disk, as for any volume, and one for
     /// Holdall's own.
     static let startupBookmarks = BlockingIO(name: "startup-bookmarks", limit: 3)
-    /// Copies of shared files on their way into Holdall's own storage (``SharedFile``), in memory only until then:
-    /// nothing stuck elsewhere may keep them from being written.
+    /// Copies on their way into Holdall's own storage of shared files (``SharedFile``), in memory only until then, and of
+    /// files macOS may delete (``DroppedFiles``): nothing stuck elsewhere may keep them from being written.
     public static let sharedCopies = BlockingIO(name: "shared-copies", limit: 1)
 
     /// Calls running and calls waiting, first come first served. A list can queue thousands of calls and cancel them

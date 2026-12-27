@@ -35,6 +35,7 @@ in what they accept, and almost every app accepts a file.
 - AppKit calls a promise's reader on the operation queue it is given, not the main thread. The reader is
   `@Sendable` and only hops to the main actor: written as a main-actor closure, Swift 6 trapped as soon as a
   promise-only drop (Photos) answered.
+- A dropped file in macOS's temporary folders is copied in, since it won't last (ADR 0026).
 - Items are tagged `userFile` (never deleted by Holdall) or `materialized` (owned by Holdall and eligible for cleanup).
 
 ## Consequences
